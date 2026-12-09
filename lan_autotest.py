@@ -1,0 +1,614 @@
+#!/usr/bin/env python3
+"""
+Autotest LAN – silnik testów dla testera na PocketTerm35 (Raspberry Pi 4).
+
+Uruchomienie (wymaga roota: ethtool, nmap, tcpdump, arp-scan, SO_BINDTODEVICE):
+    sudo python3 lan_autotest.py            # tabela wyników
+    sudo python3 lan_autotest.py -v         # tabela + szczegóły każdego testu
+    sudo python3 lan_autotest.py --json     # cały wynik w JSON
+    sudo python3 lan_autotest.py --stream   # wyniki na bieżąco (używa tego lan_gui.py)
+
+Wszystkie testy sieciowe są przypięte do interfejsu eth0, więc wynik jest
+poprawny także wtedy, gdy tester jest równocześnie połączony przez Wi-Fi.
+Tylko odczyt i pomiary: skrypt niczego nie zmienia w konfiguracji systemu.
+"""
+
+import argparse
+import concurrent.futures as cf
+import json
+import os
+import random
+import re
+import shutil
+import socket
+import struct
+import subprocess
+import sys
+import time
+from dataclasses import dataclass, field, asdict
+
+OK, WARN, FAIL, SKIP = "OK", "UWAGA", "BŁĄD", "POMINIĘTO"
+
+# ---------------------------------------------------------------- ustawienia
+INTERNET_PING = "1.1.1.1"
+DNS_TEST_NAME = "www.google.com"
+TCP_TARGETS = [("1.1.1.1", 443), ("www.google.com", 443), ("www.google.com", 80)]
+LLDP_WAIT_S = 35          # switche wysyłają LLDP zwykle co 30 s
+VLAN_CAPTURE_S = 8
+DHCP_DISCOVER_S = 5
+ARP_SCAN_MIN_PREFIX = 22  # większych podsieci nie skanujemy (za długo)
+
+
+@dataclass
+class Result:
+    layer: str
+    name: str
+    status: str
+    summary: str
+    details: dict = field(default_factory=dict)
+    duration_s: float = 0.0
+    short: str = ""          # 1–2 krótkie linie na kafelek w interfejsie
+
+
+# ---------------------------------------------------------------- narzędzia
+def run(cmd, timeout=15):
+    """Uruchamia polecenie, zwraca (kod, stdout+stderr). Nigdy nie rzuca wyjątku."""
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        return p.returncode, p.stdout + p.stderr
+    except subprocess.TimeoutExpired as e:
+        out = (e.stdout or b"")
+        out = out.decode(errors="replace") if isinstance(out, bytes) else out
+        return 124, out
+    except FileNotFoundError:
+        return 127, f"brak programu: {cmd[0]}"
+
+
+def have(tool):
+    return shutil.which(tool) is not None
+
+
+def sysfs(path, default=None):
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return default
+
+
+def bound_socket(ifname, kind=socket.SOCK_DGRAM):
+    s = socket.socket(socket.AF_INET, kind)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, ifname.encode())
+    return s
+
+
+def _skip_name(data, pos):
+    """Przeskakuje nazwę DNS (etykiety i/lub wskaźnik kompresji)."""
+    while True:
+        n = data[pos]
+        if n == 0:
+            return pos + 1
+        if n & 0xC0 == 0xC0:
+            return pos + 2
+        pos += n + 1
+
+
+def dns_query(server, name, ifname, timeout=2.0):
+    """Minimalne zapytanie DNS typu A przez UDP, przypięte do interfejsu.
+    Zwraca (czas_ms, [adresy]) albo rzuca wyjątek."""
+    qid = random.randint(0, 0xFFFF)
+    header = struct.pack("!HHHHHH", qid, 0x0100, 1, 0, 0, 0)
+    qname = b"".join(bytes([len(p)]) + p.encode() for p in name.split(".")) + b"\0"
+    packet = header + qname + struct.pack("!HH", 1, 1)
+    s = bound_socket(ifname)
+    s.settimeout(timeout)
+    try:
+        t0 = time.monotonic()
+        s.sendto(packet, (server, 53))
+        data, _ = s.recvfrom(1500)
+        ms = (time.monotonic() - t0) * 1000
+    finally:
+        s.close()
+    rid, flags, qd, an = struct.unpack("!HHHH", data[:8])
+    if rid != qid:
+        raise ValueError("niezgodny identyfikator odpowiedzi")
+    rcode = flags & 0x000F
+    if rcode != 0:
+        raise ValueError(f"serwer zwrócił kod błędu {rcode}")
+    pos = 12
+    for _ in range(qd):                      # pomiń sekcję pytań
+        pos = _skip_name(data, pos) + 4
+    addrs = []
+    for _ in range(an):
+        pos = _skip_name(data, pos)
+        rtype, _, _, rdlen = struct.unpack("!HHIH", data[pos:pos + 10])
+        pos += 10
+        if rtype == 1 and rdlen == 4:
+            addrs.append(socket.inet_ntoa(data[pos:pos + 4]))
+        pos += rdlen
+    return ms, addrs
+
+
+def ping(target, ifname, count=10, interval=0.2):
+    rc, out = run(["ping", "-n", "-q", "-I", ifname, "-c", str(count),
+                   "-i", str(interval), "-W", "1", target], timeout=count * interval + 5)
+    loss = re.search(r"([\d.]+)% packet loss", out)
+    rtt = re.search(r"= ([\d.]+)/([\d.]+)/([\d.]+)/([\d.]+) ms", out)
+    res = {"loss_pct": float(loss.group(1)) if loss else 100.0}
+    if rtt:
+        res.update(min_ms=float(rtt.group(1)), avg_ms=float(rtt.group(2)),
+                   max_ms=float(rtt.group(3)), jitter_ms=float(rtt.group(4)))
+    return res
+
+
+def fmt_ms(v):
+    return f"{v:.1f}".replace(".", ",") + " ms"
+
+
+# ---------------------------------------------------------------- kontekst
+class Ctx:
+    """Wspólne dane zebrane raz na początku (adres, brama, DNS)."""
+
+    def __init__(self, ifname):
+        self.ifname = ifname
+        self.ip = self.prefix = self.gateway = None
+        self.dns = []
+        self.dhcp_opts = {}
+        rc, out = run(["ip", "-4", "-o", "addr", "show", "dev", ifname])
+        m = re.search(r"inet (\d+\.\d+\.\d+\.\d+)/(\d+)", out)
+        if m:
+            self.ip, self.prefix = m.group(1), int(m.group(2))
+        rc, out = run(["ip", "-4", "route", "show", "default", "dev", ifname])
+        m = re.search(r"default via (\S+)", out)
+        if m:
+            self.gateway = m.group(1)
+        if have("nmcli"):
+            rc, out = run(["nmcli", "-t", "-f", "IP4.DNS,DHCP4", "device", "show", ifname])
+            for line in out.splitlines():
+                if line.startswith("IP4.DNS"):
+                    self.dns.append(line.split(":", 1)[1])
+                elif line.startswith("DHCP4.OPTION"):
+                    kv = line.split(":", 1)[1]
+                    if " = " in kv:
+                        k, v = kv.split(" = ", 1)
+                        self.dhcp_opts[k.strip()] = v.strip()
+        if not self.dns:
+            self.dns = re.findall(r"^nameserver\s+(\S+)", sysfs("/etc/resolv.conf", "") or "", re.M)
+
+
+# ---------------------------------------------------------------- testy L1
+def t_link(ctx):
+    rc, out = run(["ethtool", ctx.ifname])
+    get = lambda k: (re.search(rf"{k}:\s*(.+)", out) or [None, None])[1]
+    speed, duplex, link = get("Speed"), get("Duplex"), get("Link detected")
+    det = {"speed": speed, "duplex": duplex, "link": link,
+           "auto_negotiation": get("Auto-negotiation"), "mdix": get("MDI-X")}
+    if link != "yes":
+        return Result("L1", "Link", FAIL, "brak linku – sprawdź kabel i port", det)
+    sp = int(re.sub(r"\D", "", speed or "0") or 0)
+    summary = f"{sp} Mb/s · {'Full' if duplex == 'Full' else duplex} duplex"
+    if duplex != "Full":
+        return Result("L1", "Link", FAIL, summary + " (half duplex!)", det)
+    if sp < 1000:
+        return Result("L1", "Link", WARN, summary + " (poniżej 1 Gb/s)", det)
+    return Result("L1", "Link", OK, summary, det)
+
+
+def t_autoneg(ctx):
+    rc, out = run(["ethtool", ctx.ifname])
+    m = re.search(r"Link partner advertised link modes:\s*(.+?)\n\s*Link partner advertised pause",
+                  out, re.S)
+    if not m:
+        return Result("L1", "Autonegocjacja", OK, "partner nie raportuje swoich trybów",
+                      {"note": "sterownik bcmgenet może nie pokazywać trybów partnera"})
+    modes = m.group(1).split()
+    speeds = sorted({int(re.match(r"\d+", x).group()) for x in modes if re.match(r"\d+", x)})
+    summary = "partner: " + "/".join(str(s) for s in speeds)
+    status = OK if 1000 in speeds else WARN
+    return Result("L1", "Autonegocjacja", status, summary, {"partner_modes": modes})
+
+
+def t_counters(ctx):
+    base = f"/sys/class/net/{ctx.ifname}/statistics/"
+    keys = ["rx_crc_errors", "rx_errors", "rx_dropped", "rx_frame_errors",
+            "rx_length_errors", "tx_errors", "tx_dropped", "collisions"]
+    vals = {k: int(sysfs(base + k, "0") or 0) for k in keys}
+    flaps = int(sysfs(f"/sys/class/net/{ctx.ifname}/carrier_changes", "0") or 0)
+    vals["carrier_changes"] = flaps
+    bad = {k: v for k, v in vals.items() if v and k != "carrier_changes"}
+    summary = f"CRC {vals['rx_crc_errors']} · drop {vals['rx_dropped']} · zmiany linku {flaps}"
+    status = OK
+    if vals["rx_crc_errors"] or vals["rx_frame_errors"] or vals["collisions"]:
+        status = WARN
+    vals["note"] = "liczniki od startu systemu; zmiany linku liczą też wpięcia kabla"
+    return Result("L1", "Błędy karty", status, summary, vals)
+
+
+# ---------------------------------------------------------------- testy L2
+def t_lldp(ctx, wait_s):
+    if not have("lldpctl"):
+        return Result("L2", "Switch (LLDP)", SKIP, "brak lldpd (sudo apt install lldpd)")
+    deadline = time.monotonic() + wait_s
+    while True:
+        rc, out = run(["lldpctl", "-f", "json", ctx.ifname])
+        try:
+            data = json.loads(out)
+            iface = data.get("lldp", {}).get("interface")
+        except (json.JSONDecodeError, AttributeError):
+            iface = None
+        if iface:
+            break
+        if time.monotonic() > deadline:
+            return Result("L2", "Switch (LLDP)", WARN,
+                          f"brak ramek LLDP/CDP przez {wait_s} s",
+                          {"note": "switch niezarządzalny albo LLDP wyłączone"})
+        time.sleep(2)
+    if isinstance(iface, list):
+        iface = iface[0]
+    if isinstance(iface, dict) and ctx.ifname in iface:
+        iface = iface[ctx.ifname]
+    chassis = iface.get("chassis", {})
+    sysname = next(iter(chassis), "?") if isinstance(chassis, dict) else "?"
+    ch = chassis.get(sysname, {}) if isinstance(chassis, dict) else {}
+    port = iface.get("port", {})
+    pid = port.get("id", {})
+    port_id = pid.get("value", "?")
+    port_descr = port.get("descr")
+    # UniFi i część innych switchy wysyła jako ID portu adres MAC – wtedy opis
+    # portu mówi więcej niż ID.
+    port_label = port_descr if pid.get("type") == "mac" and port_descr else port_id
+    vlan = iface.get("vlan", {})
+    if isinstance(vlan, list):
+        vlan = next((v for v in vlan if v.get("pvid")), vlan[0] if vlan else {})
+    mgmt = ch.get("mgmt-ip")
+    caps = ch.get("capability", [])
+    caps = [caps] if isinstance(caps, dict) else [c for c in caps if isinstance(c, dict)]
+    det = {
+        "protocol": iface.get("via"),
+        "system_name": sysname,
+        "system_description": ch.get("descr"),
+        "port_id": port_id,
+        "port_id_type": pid.get("type"),
+        "port_description": port_descr,
+        "pvid": (vlan.get("vlan-id") if isinstance(vlan, dict) and vlan.get("vlan-id")
+                 else "switch nie podaje"),
+        "mgmt_ip": mgmt if not isinstance(mgmt, list) else ", ".join(mgmt),
+        "capabilities": [c.get("type") for c in caps if c.get("enabled")],
+        "ttl": port.get("ttl") or iface.get("ttl"),
+    }
+    return Result("L2", "Switch (LLDP)", OK, f"{sysname} · {port_label}", det)
+
+
+def t_vlan(ctx):
+    if not have("tcpdump"):
+        return Result("L2", "VLAN", SKIP, "brak tcpdump")
+    rc, out = run(["timeout", "-s", "INT", str(VLAN_CAPTURE_S),
+                   "tcpdump", "-l", "-i", ctx.ifname, "-nn", "-e", "-c", "300", "vlan"],
+                  timeout=VLAN_CAPTURE_S + 5)
+    ids = sorted({int(x) for x in re.findall(r"vlan (\d+)", out)})
+    if not ids:
+        return Result("L2", "VLAN", OK, f"brak tagów w {VLAN_CAPTURE_S} s (port access)",
+                      {"tagged_vlans_seen": []})
+    return Result("L2", "VLAN", OK, "widoczne tagi: " + ", ".join(map(str, ids)),
+                  {"tagged_vlans_seen": ids,
+                   "note": "port przenosi ruch tagowany (trunk albo VLAN głosowy)"})
+
+
+def t_dhcp_servers(ctx):
+    if not have("nmap"):
+        return Result("L2", "Serwery DHCP", SKIP, "brak nmap")
+    t0 = time.monotonic()
+    rc, out = run(["nmap", "-e", ctx.ifname, "--script", "broadcast-dhcp-discover",
+                   "--script-args", f"broadcast-dhcp-discover.timeout={DHCP_DISCOVER_S}s"],
+                  timeout=DHCP_DISCOVER_S + 25)
+    servers = sorted(set(re.findall(r"Server Identifier:\s*(\S+)", out)))
+    offers = re.findall(r"IP Offered:\s*(\S+)", out)
+    det = {"servers": servers, "offered": offers,
+           "probe_s": round(time.monotonic() - t0, 1)}
+    if not servers:
+        return Result("L2", "Serwery DHCP", FAIL, "żaden serwer nie odpowiedział", det)
+    if len(servers) > 1:
+        return Result("L2", "Serwery DHCP", WARN,
+                      f"{len(servers)} serwery odpowiadają: " + ", ".join(servers), det)
+    return Result("L2", "Serwery DHCP", OK, f"1 serwer: {servers[0]}", det)
+
+
+OUI_FILES = ["/usr/share/nmap/nmap-mac-prefixes",      # "001122 Producent"
+             "/usr/share/ieee-data/oui.txt",          # "00-11-22   (hex)\t\tProducent"
+             "/usr/share/arp-scan/ieee-oui.txt"]      # "001122\tProducent"
+_oui = None
+
+
+def oui_vendor(mac):
+    """Producent karty po pierwszych 3 bajtach MAC (z baz nmap / ieee-data)."""
+    global _oui
+    if _oui is None:
+        _oui = {}
+        for f in OUI_FILES:
+            try:
+                with open(f, encoding="utf-8", errors="replace") as fh:
+                    for line in fh:
+                        m = re.match(r"([0-9A-Fa-f]{2})[-:]?([0-9A-Fa-f]{2})[-:]?([0-9A-Fa-f]{2})"
+                                     r"(?:\s+\(hex\))?\s+(.+)", line)
+                        if m:
+                            _oui.setdefault("".join(m.group(1, 2, 3)).upper(), m.group(4).strip())
+            except OSError:
+                pass
+    mac = mac.lower()
+    try:
+        if int(mac[:2], 16) & 0x02:
+            return "losowy MAC (telefon/laptop)"
+    except ValueError:
+        return ""
+    return _oui.get(mac.replace(":", "")[:6].upper(), "")
+
+
+def t_arp(ctx):
+    if not have("arp-scan"):
+        return Result("L2", "Sąsiedzi (ARP)", SKIP, "brak arp-scan")
+    if ctx.prefix is None:
+        return Result("L2", "Sąsiedzi (ARP)", SKIP, "brak adresu IP")
+    if ctx.prefix < ARP_SCAN_MIN_PREFIX:
+        return Result("L2", "Sąsiedzi (ARP)", SKIP, f"podsieć /{ctx.prefix} – za duża do skanu")
+    rc, out = run(["arp-scan", "-I", ctx.ifname, "--localnet", "-x"], timeout=60)
+    hosts = [l.split("\t") for l in out.splitlines() if re.match(r"\d+\.\d+\.\d+\.\d+\t", l)]
+    dups = [h for h in hosts if "DUP" in " ".join(h)]
+    own = set(re.findall(r"inet (\d+\.\d+\.\d+\.\d+)", run(["ip", "-4", "-o", "addr"])[1]))
+    lst = []
+    for h in hosts:
+        vendor = h[2].strip() if len(h) > 2 else ""
+        if not vendor or vendor.startswith("(Unknown"):
+            vendor = oui_vendor(h[1]) if len(h) > 1 else ""
+        vendor = re.sub(r"\s*\(DUP: \d+\)", "", vendor)[:28]
+        if "DUP" in " ".join(h):
+            vendor = "DUPLIKAT IP · " + vendor
+        if h[0] in own:
+            vendor = (vendor + " · " if vendor else "") + "ten tester"
+        lst.append({"ip": h[0], "mac": h[1] if len(h) > 1 else "", "vendor": vendor})
+    lst.sort(key=lambda x: tuple(int(p) for p in x["ip"].split(".")))
+    det = {"hosts": lst, "duplicates": len(dups)}
+    if dups:
+        return Result("L2", "Sąsiedzi (ARP)", WARN,
+                      f"{len(hosts)} urządzeń · duplikaty IP: {len(dups)}", det)
+    return Result("L2", "Sąsiedzi (ARP)", OK, f"{len(hosts)} urządzeń w segmencie", det)
+
+
+# ---------------------------------------------------------------- testy L3
+def t_address(ctx):
+    if not ctx.ip:
+        return Result("L3", "Adres IP", FAIL, "brak adresu IPv4 na " + ctx.ifname)
+    o = ctx.dhcp_opts
+    det = {"ip": ctx.ip, "prefix": ctx.prefix, "gateway": ctx.gateway, "dns": ctx.dns,
+           "dhcp_server": o.get("dhcp_server_identifier"),
+           "lease_s": o.get("dhcp_lease_time"), "domain": o.get("domain_name")}
+    src = "DHCP" if o else "statyczny"
+    lease = o.get("dhcp_lease_time")
+    tail = f" · dzierżawa {int(lease) // 3600} h" if lease and lease.isdigit() else ""
+    status = WARN if ctx.ip.startswith("169.254.") else OK
+    return Result("L3", "Adres IP", status, f"{ctx.ip}/{ctx.prefix} · {src}{tail}", det)
+
+
+def t_gateway(ctx):
+    if not ctx.gateway:
+        return Result("L3", "Brama", FAIL, "brak bramy domyślnej na " + ctx.ifname)
+    p = ping(ctx.gateway, ctx.ifname)
+    if "avg_ms" not in p:
+        return Result("L3", "Brama", FAIL, f"{ctx.gateway} nie odpowiada", p)
+    s = f"{ctx.gateway} · {fmt_ms(p['avg_ms'])} · {p['loss_pct']:.0f}% strat"
+    st = OK if p["loss_pct"] == 0 and p["avg_ms"] < 10 else WARN
+    return Result("L3", "Brama", st, s, p)
+
+
+def t_dns(ctx):
+    if not ctx.dns:
+        return Result("L3", "DNS", FAIL, "brak serwerów DNS")
+    det, times, okc = {}, [], 0
+    for srv in ctx.dns:
+        try:
+            ms, addrs = dns_query(srv, DNS_TEST_NAME, ctx.ifname)
+            det[srv] = {"ms": round(ms, 1), "answer": addrs}
+            times.append(ms)
+            okc += 1
+        except Exception as e:  # noqa: BLE001
+            det[srv] = {"error": str(e)}
+    if okc == 0:
+        return Result("L3", "DNS", FAIL, f"0/{len(ctx.dns)} serwerów odpowiada", det)
+    s = f"{okc}/{len(ctx.dns)} serwery · {fmt_ms(sum(times) / len(times))}"
+    return Result("L3", "DNS", OK if okc == len(ctx.dns) else WARN, s, det)
+
+
+def t_internet(ctx):
+    p = ping(INTERNET_PING, ctx.ifname)
+    if "avg_ms" not in p:
+        return Result("L3", "Internet", FAIL, f"brak odpowiedzi od {INTERNET_PING}", p)
+    s = f"ping {fmt_ms(p['avg_ms'])} · jitter {fmt_ms(p['jitter_ms'])} · {p['loss_pct']:.0f}%"
+    st = OK
+    if p["loss_pct"] > 20:
+        st = FAIL
+    elif p["loss_pct"] > 0 or p["avg_ms"] > 100:
+        st = WARN
+    return Result("L3", "Internet", st, s, p)
+
+
+# ---------------------------------------------------------------- testy L4
+def t_tcp(ctx):
+    det, okc = {}, 0
+    for host, port in TCP_TARGETS:
+        key = f"{host}:{port}"
+        try:
+            ip = host
+            if not re.match(r"^\d+\.\d+\.\d+\.\d+$", host):
+                if not ctx.dns:
+                    raise OSError("brak DNS")
+                _, addrs = dns_query(ctx.dns[0], host, ctx.ifname)
+                if not addrs:
+                    raise OSError("nazwa nie rozwiązana")
+                ip = addrs[0]
+            s = bound_socket(ctx.ifname, socket.SOCK_STREAM)
+            s.settimeout(3)
+            t0 = time.monotonic()
+            s.connect((ip, port))
+            det[key] = {"ip": ip, "ms": round((time.monotonic() - t0) * 1000, 1)}
+            s.close()
+            okc += 1
+        except Exception as e:  # noqa: BLE001
+            det[key] = {"error": str(e)}
+    n = len(TCP_TARGETS)
+    st = OK if okc == n else (WARN if okc else FAIL)
+    return Result("L4", "Porty TCP", st, f"{okc}/{n} połączeń otwartych", det)
+
+
+# ---------------------------------------------------------------- przebieg
+def shorten(r):
+    """Krótka wersja wyniku na kafelek (do ok. 2 × 16 znaków)."""
+    d = r.details or {}
+    if r.status == SKIP or (r.status == FAIL and not d):
+        return r.summary
+    n = r.name
+    try:
+        if n == "Link":
+            if d.get("link") != "yes":
+                return "brak linku"
+            sp = re.sub(r"\D", "", d.get("speed") or "")
+            return f"{sp} Mb/s\n{d.get('duplex')} duplex"
+        if n == "Autonegocjacja":
+            modes = d.get("partner_modes")
+            if not modes:
+                return "brak danych\npartnera"
+            top = max(int(re.match(r"\d+", m).group()) for m in modes if re.match(r"\d+", m))
+            return f"partner do\n{top} Mb/s"
+        if n == "Błędy karty":
+            return f"CRC {d.get('rx_crc_errors', 0)} · drop {d.get('rx_dropped', 0)}"
+        if n == "Switch (LLDP)":
+            if "system_name" not in d:
+                return "brak LLDP"
+            port = d.get("port_description") if d.get("port_id_type") == "mac" else d.get("port_id")
+            return f"{d['system_name']}\n{port or ''}"
+        if n == "VLAN":
+            ids = d.get("tagged_vlans_seen") or []
+            return "brak tagów" if not ids else "tagi: " + ", ".join(map(str, ids[:4]))
+        if n == "Serwery DHCP":
+            k = len(d.get("servers") or [])
+            return {0: "brak serwera", 1: "1 serwer"}.get(k, f"{k} serwery!")
+        if n == "Sąsiedzi (ARP)":
+            t = f"{len(d.get('hosts') or [])} urządzeń"
+            return t + (f"\nduplikaty: {d['duplicates']}" if d.get("duplicates") else "")
+        if n == "Adres IP":
+            return f"{d.get('ip')}/{d.get('prefix')}\n{'DHCP' if d.get('dhcp_server') else 'statyczny'}"
+        if n in ("Brama", "Internet"):
+            if "avg_ms" not in d:
+                return "brak odpowiedzi"
+            return f"{fmt_ms(d['avg_ms'])}\nstraty {d['loss_pct']:.0f}%"
+        if n == "DNS":
+            ok = [v["ms"] for v in d.values() if isinstance(v, dict) and "ms" in v]
+            return f"{len(ok)}/{len(d)} odpowiada" + (f"\n{fmt_ms(sum(ok) / len(ok))}" if ok else "")
+        if n == "Porty TCP":
+            ok = sum(1 for v in d.values() if isinstance(v, dict) and "ms" in v)
+            return f"{ok}/{len(d)} otwarte"
+    except Exception:  # noqa: BLE001
+        pass
+    return r.summary
+
+
+PLAN = [("L1", "Link"), ("L1", "Autonegocjacja"), ("L1", "Błędy karty"),
+        ("L2", "Switch (LLDP)"), ("L2", "VLAN"), ("L2", "Serwery DHCP"),
+        ("L2", "Sąsiedzi (ARP)"), ("L3", "Adres IP"), ("L3", "Brama"), ("L3", "DNS"),
+        ("L3", "Internet"), ("L4", "Porty TCP")]
+
+
+def autotest(ifname, lldp_wait, on_result=None):
+    """Wykonuje testy. on_result(idx, Result) jest wołane, gdy test się skończy
+    (idx = pozycja w PLAN). Zwraca (lista wyników w kolejności PLAN, czas)."""
+    t_start = time.monotonic()
+    emit = on_result or (lambda i, r: None)
+
+    def timed(fn, *a):
+        t0 = time.monotonic()
+        try:
+            r = fn(*a)
+        except Exception as e:  # noqa: BLE001
+            r = Result("?", fn.__name__, FAIL, f"wyjątek: {e}")
+        r.duration_s = round(time.monotonic() - t0, 2)
+        r.short = shorten(r)
+        return r
+
+    ctx = Ctx(ifname)
+    link = timed(t_link, ctx)
+    results = [link]
+    emit(0, link)
+    if link.status == FAIL:
+        for i, (layer, name) in enumerate(PLAN[1:], start=1):
+            r = Result(layer, name, SKIP, "brak linku")
+            r.short = "brak linku"
+            results.append(r)
+            emit(i, r)
+        return results, time.monotonic() - t_start
+
+    jobs = [(t_autoneg, ctx), (t_counters, ctx), (t_lldp, ctx, lldp_wait), (t_vlan, ctx),
+            (t_dhcp_servers, ctx), (t_arp, ctx), (t_address, ctx), (t_gateway, ctx),
+            (t_dns, ctx), (t_internet, ctx), (t_tcp, ctx)]
+    slots = [None] * len(jobs)
+    with cf.ThreadPoolExecutor(max_workers=len(jobs)) as ex:
+        futs = {ex.submit(timed, fn, *args): i for i, (fn, *args) in enumerate(jobs)}
+        for f in cf.as_completed(futs):
+            i = futs[f]
+            slots[i] = f.result()
+            emit(i + 1, slots[i])
+    return results + slots, time.monotonic() - t_start
+
+
+COLORS = {OK: "\033[32m", WARN: "\033[33m", FAIL: "\033[31m", SKIP: "\033[90m"}
+
+
+def print_table(results, total_s, ifname, verbose):
+    tty = sys.stdout.isatty()
+    c = (lambda st: COLORS[st]) if tty else (lambda st: "")
+    rst = "\033[0m" if tty else ""
+    print(f"Autotest LAN · {ifname} · {time.strftime('%Y-%m-%d %H:%M')}\n")
+    for r in results:
+        print(f" {c(r.status)}{r.status:<10}{rst}{r.layer} · {r.name:<17} {r.summary}")
+        if verbose and r.details:
+            for k, v in r.details.items():
+                print(f"{'':16}{k}: {v}")
+    counts = {s: sum(r.status == s for r in results) for s in (OK, WARN, FAIL)}
+    print(f"\n {counts[OK]} OK · {counts[WARN]} uwag · {counts[FAIL]} błędów · "
+          f"czas {total_s:.1f} s".replace(".", ","))
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Autotest LAN (L1–L4)")
+    ap.add_argument("-i", "--interface", default="eth0")
+    ap.add_argument("-v", "--verbose", action="store_true", help="pokaż szczegóły testów")
+    ap.add_argument("--json", action="store_true", help="wynik w JSON")
+    ap.add_argument("--stream", action="store_true",
+                    help="wyniki na bieżąco, jedna linia JSON na test (dla interfejsu)")
+    ap.add_argument("--lldp-wait", type=int, default=LLDP_WAIT_S,
+                    help=f"ile sekund czekać na LLDP (domyślnie {LLDP_WAIT_S})")
+    args = ap.parse_args()
+
+    if os.geteuid() != 0:
+        sys.exit("Uruchom przez sudo: sudo python3 lan_autotest.py")
+    if not os.path.exists(f"/sys/class/net/{args.interface}"):
+        sys.exit(f"Nie ma interfejsu {args.interface}")
+
+    if args.stream:
+        def out(obj):
+            print(json.dumps(obj, ensure_ascii=False), flush=True)
+        out({"type": "plan", "interface": args.interface,
+             "tests": [{"layer": l, "name": n} for l, n in PLAN]})
+        _, total = autotest(args.interface, args.lldp_wait,
+                            lambda i, r: out({"type": "result", "idx": i, **asdict(r)}))
+        out({"type": "done", "duration_s": round(total, 1)})
+        return
+
+    results, total = autotest(args.interface, args.lldp_wait)
+    if args.json:
+        print(json.dumps({"interface": args.interface, "duration_s": round(total, 1),
+                          "results": [asdict(r) for r in results]},
+                         ensure_ascii=False, indent=2))
+    else:
+        print_table(results, total, args.interface, args.verbose)
+
+
+if __name__ == "__main__":
+    main()
