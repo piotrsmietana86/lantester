@@ -313,34 +313,70 @@ def t_dhcp_servers(ctx):
     return Result("L2", "Serwery DHCP", OK, f"1 serwer: {servers[0]}", det)
 
 
-OUI_FILES = ["/usr/share/nmap/nmap-mac-prefixes",      # "001122 Producent"
-             "/usr/share/ieee-data/oui.txt",          # "00-11-22   (hex)\t\tProducent"
-             "/usr/share/arp-scan/ieee-oui.txt"]      # "001122\tProducent"
+HERE = os.path.dirname(os.path.abspath(__file__))
+# Najpierw baza Wiresharka (pobierana przez install.sh, rejestry IEEE MA-L/MA-M/MA-S,
+# aktualizowana codziennie), potem bazy z pakietów jako zapas.
+OUI_FILES = [os.path.join(HERE, "manuf"),                # "00:1B:C5:00:00:00/36\tKrótka\tPełna"
+             "/usr/share/nmap/nmap-mac-prefixes",       # "001122 Producent"
+             "/usr/share/ieee-data/oui.txt",            # "00-11-22   (hex)\t\tProducent"
+             "/usr/share/arp-scan/ieee-oui.txt"]        # "001122\tProducent"
 _oui = None
+_CORP = re.compile(r"[,.]?\s+(inc\.?|corporation|corp\.?|co\.?,?\s*ltd\.?|ltd\.?|limited|llc|"
+                   r"gmbh|s\.?a\.?|ag|b\.?v\.?|technologies|technology|electronics)\s*$", re.I)
+
+
+def _clean_vendor(v):
+    v = v.strip().strip('"')
+    for _ in range(3):
+        v = _CORP.sub("", v).strip(" ,.")
+    return v
+
+
+def _load_oui():
+    db = {24: {}, 28: {}, 36: {}}
+    for f in OUI_FILES:
+        try:
+            with open(f, encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    if not line.strip() or line.startswith("#"):
+                        continue
+                    if "\t" in line and ":" in line.split("\t", 1)[0]:          # Wireshark manuf
+                        cols = line.rstrip("\n").split("\t")
+                        pref, _, bits = cols[0].partition("/")
+                        hexs = pref.replace(":", "").replace("-", "")
+                        bits = int(bits) if bits else 24
+                        if bits not in db or len(hexs) * 4 < bits:
+                            continue
+                        name = cols[2] if len(cols) > 2 and cols[2].strip() else cols[1]
+                        key = int(hexs[:12].ljust(12, "0"), 16) >> (48 - bits)
+                        db[bits].setdefault(key, _clean_vendor(name))
+                        continue
+                    m = re.match(r"([0-9A-Fa-f]{2})[-:]?([0-9A-Fa-f]{2})[-:]?([0-9A-Fa-f]{2})"
+                                 r"(?:\s+\(hex\))?\s+(.+)", line)
+                    if m and "(base 16)" not in m.group(4):
+                        db[24].setdefault(int("".join(m.group(1, 2, 3)), 16),
+                                          _clean_vendor(m.group(4)))
+        except OSError:
+            pass
+    return db
 
 
 def oui_vendor(mac):
-    """Producent karty po pierwszych 3 bajtach MAC (z baz nmap / ieee-data)."""
+    """Producent karty po prefiksie MAC: 24 bity (MA-L), 28 (MA-M) albo 36 (MA-S)."""
     global _oui
     if _oui is None:
-        _oui = {}
-        for f in OUI_FILES:
-            try:
-                with open(f, encoding="utf-8", errors="replace") as fh:
-                    for line in fh:
-                        m = re.match(r"([0-9A-Fa-f]{2})[-:]?([0-9A-Fa-f]{2})[-:]?([0-9A-Fa-f]{2})"
-                                     r"(?:\s+\(hex\))?\s+(.+)", line)
-                        if m:
-                            _oui.setdefault("".join(m.group(1, 2, 3)).upper(), m.group(4).strip())
-            except OSError:
-                pass
-    mac = mac.lower()
+        _oui = _load_oui()
     try:
-        if int(mac[:2], 16) & 0x02:
-            return "losowy MAC (telefon/laptop)"
+        v = int(mac.replace(":", "").replace("-", ""), 16)
     except ValueError:
         return ""
-    return _oui.get(mac.replace(":", "")[:6].upper(), "")
+    if (v >> 40) & 0x02:
+        return "losowy MAC"
+    for bits in (36, 28, 24):
+        name = _oui[bits].get(v >> (48 - bits))
+        if name:
+            return name
+    return ""
 
 
 def t_arp(ctx):
@@ -356,9 +392,9 @@ def t_arp(ctx):
     own = set(re.findall(r"inet (\d+\.\d+\.\d+\.\d+)", run(["ip", "-4", "-o", "addr"])[1]))
     lst = []
     for h in hosts:
-        vendor = h[2].strip() if len(h) > 2 else ""
-        if not vendor or vendor.startswith("(Unknown"):
-            vendor = oui_vendor(h[1]) if len(h) > 1 else ""
+        vendor = oui_vendor(h[1]) if len(h) > 1 else ""
+        if not vendor and len(h) > 2 and not h[2].startswith("(Unknown"):
+            vendor = _clean_vendor(h[2])
         vendor = re.sub(r"\s*\(DUP: \d+\)", "", vendor)[:28]
         if "DUP" in " ".join(h):
             vendor = "DUPLIKAT IP · " + vendor
@@ -392,6 +428,7 @@ def t_gateway(ctx):
     if not ctx.gateway:
         return Result("L3", "Brama", FAIL, "brak bramy domyślnej na " + ctx.ifname)
     p = ping(ctx.gateway, ctx.ifname)
+    p["target"] = ctx.gateway
     if "avg_ms" not in p:
         return Result("L3", "Brama", FAIL, f"{ctx.gateway} nie odpowiada", p)
     s = f"{ctx.gateway} · {fmt_ms(p['avg_ms'])} · {p['loss_pct']:.0f}% strat"
@@ -419,6 +456,7 @@ def t_dns(ctx):
 
 def t_internet(ctx):
     p = ping(INTERNET_PING, ctx.ifname)
+    p["target"] = INTERNET_PING
     if "avg_ms" not in p:
         return Result("L3", "Internet", FAIL, f"brak odpowiedzi od {INTERNET_PING}", p)
     s = f"ping {fmt_ms(p['avg_ms'])} · jitter {fmt_ms(p['jitter_ms'])} · {p['loss_pct']:.0f}%"
@@ -459,55 +497,135 @@ def t_tcp(ctx):
 
 
 # ---------------------------------------------------------------- przebieg
+def _n(v, dec=1):
+    return f"{v:.{dec}f}".replace(".", ",")
+
+
+def _ms(v):
+    return _n(v, 2) if v < 1 else _n(v, 1)
+
+
+def _pl(k, one, few, many):
+    if k == 1:
+        return one
+    return few if k % 10 in (2, 3, 4) and k % 100 not in (12, 13, 14) else many
+
+
+def _short_host(h):
+    h = re.sub(r"^www\.", "", h)
+    return h if re.match(r"\d+\.\d+\.\d+\.\d+$", h) else h.split(".")[0]
+
+
 def shorten(r):
-    """Krótka wersja wyniku na kafelek (do ok. 2 × 16 znaków)."""
+    """Tekst na kafelek: do 5 linii po ok. 18 znaków (dłuższe GUI skraca „…”)."""
     d = r.details or {}
     if r.status == SKIP or (r.status == FAIL and not d):
         return r.summary
     n = r.name
+    L = []
     try:
         if n == "Link":
             if d.get("link") != "yes":
-                return "brak linku"
+                return "brak linku\nsprawdź kabel\ni port switcha"
             sp = re.sub(r"\D", "", d.get("speed") or "")
-            return f"{sp} Mb/s\n{d.get('duplex')} duplex"
-        if n == "Autonegocjacja":
+            L = [f"{sp} Mb/s", f"{d.get('duplex')} duplex",
+                 "autoneg. " + ("wł." if d.get("auto_negotiation") == "on" else "wył.")]
+        elif n == "Autonegocjacja":
             modes = d.get("partner_modes")
             if not modes:
-                return "brak danych\npartnera"
-            top = max(int(re.match(r"\d+", m).group()) for m in modes if re.match(r"\d+", m))
-            return f"partner do\n{top} Mb/s"
-        if n == "Błędy karty":
-            return f"CRC {d.get('rx_crc_errors', 0)} · drop {d.get('rx_dropped', 0)}"
-        if n == "Switch (LLDP)":
+                return "partner nie\nraportuje trybów"
+            sp = sorted({int(re.match(r"\d+", m).group()) for m in modes if re.match(r"\d+", m)})
+            half = any("Half" in m for m in modes)
+            L = ["partner max", f"{sp[-1]} Mb/s", "tryby:", "/".join(map(str, sp)),
+                 "half: " + ("tak" if half else "nie")]
+        elif n == "Błędy karty":
+            L = [f"CRC {d.get('rx_crc_errors', 0)} · ramki {d.get('rx_frame_errors', 0)}",
+                 f"drop rx {d.get('rx_dropped', 0)} tx {d.get('tx_dropped', 0)}",
+                 f"błędy tx {d.get('tx_errors', 0)}",
+                 f"kolizje {d.get('collisions', 0)}",
+                 f"zmiany linku {d.get('carrier_changes', 0)}"]
+        elif n == "Switch (LLDP)":
             if "system_name" not in d:
-                return "brak LLDP"
+                return "brak LLDP\nswitch niezarządz.\nalbo LLDP wył."
             port = d.get("port_description") if d.get("port_id_type") == "mac" else d.get("port_id")
-            return f"{d['system_name']}\n{port or ''}"
-        if n == "VLAN":
+            L = [d["system_name"], f"port {port or '?'}"]
+            if d.get("system_description"):
+                L.append(str(d["system_description"]).split(",")[0])
+            ips = [x.strip() for x in str(d.get("mgmt_ip") or "").split(",") if "." in x]
+            if ips:
+                L.append(ips[0])
+            if str(d.get("pvid", "")).isdigit():
+                L.append(f"VLAN portu {d['pvid']}")
+        elif n == "VLAN":
             ids = d.get("tagged_vlans_seen") or []
-            return "brak tagów" if not ids else "tagi: " + ", ".join(map(str, ids[:4]))
-        if n == "Serwery DHCP":
-            k = len(d.get("servers") or [])
-            return {0: "brak serwera", 1: "1 serwer"}.get(k, f"{k} serwery!")
-        if n == "Sąsiedzi (ARP)":
-            t = f"{len(d.get('hosts') or [])} urządzeń"
-            return t + (f"\nduplikaty: {d['duplicates']}" if d.get("duplicates") else "")
-        if n == "Adres IP":
-            return f"{d.get('ip')}\n/{d.get('prefix')} · {'DHCP' if d.get('dhcp_server') else 'statyczny'}"
-        if n in ("Brama", "Internet"):
+            if not ids:
+                L = ["brak tagów", "port access", f"(nasłuch {VLAN_CAPTURE_S} s)"]
+            else:
+                L = [f"tagi: {len(ids)}"]
+                for i in range(0, min(len(ids), 12), 4):
+                    L.append(", ".join(map(str, ids[i:i + 4])))
+        elif n == "Serwery DHCP":
+            srv = d.get("servers") or []
+            L = [{0: "brak serwera", 1: "1 serwer"}.get(len(srv), f"{len(srv)} serwery!")]
+            L += srv[:3]
+            if d.get("offered"):
+                off = d["offered"][0] if isinstance(d["offered"], list) else d["offered"]
+                L.append("oferta ." + str(off).split(".")[-1])
+        elif n == "Sąsiedzi (ARP)":
+            hosts = d.get("hosts") or []
+            L = [f"{len(hosts)} " + _pl(len(hosts), "urządzenie", "urządzenia", "urządzeń")]
+            if d.get("duplicates"):
+                L.append(f"duplikaty IP: {d['duplicates']}")
+            cnt = {}
+            for h in hosts:
+                v = (h.get("vendor") or "").replace("ten tester", "").strip(" ·")
+                v = v.split()[0].strip(",.") if v and not v.startswith("losowy") else (v or "?")
+                cnt[v] = cnt.get(v, 0) + 1
+            top = sorted(cnt.items(), key=lambda x: -x[1])
+            slots = 5 - len(L)
+            shown = top if len(top) <= slots else top[:slots - 1]
+            L += [f"{name[:13]:<13}{c:>3}" for name, c in shown]
+            rest = sum(c for _, c in top[len(shown):])
+            if rest:
+                L.append(f"{'inne':<13}{rest:>3}")
+        elif n == "Adres IP":
+            L = [str(d.get("ip")), f"/{d.get('prefix')} · {'DHCP' if d.get('dhcp_server') else 'statyczny'}"]
+            if d.get("gateway"):
+                L.append(f"GW {d['gateway']}")
+            dns = d.get("dns") or []
+            if dns:
+                L.append(f"DNS {dns[0]}" + (f" +{len(dns) - 1}" if len(dns) > 1 else ""))
+            lease = d.get("lease_s")
+            if lease and str(lease).isdigit():
+                h = int(lease) // 3600
+                L.append(f"dzierżawa {h} h" if h else f"dzierżawa {int(lease) // 60} min")
+        elif n in ("Brama", "Internet"):
             if "avg_ms" not in d:
-                return "brak odpowiedzi"
-            return f"{fmt_ms(d['avg_ms'])}\nstraty {d['loss_pct']:.0f}%"
-        if n == "DNS":
-            ok = [v["ms"] for v in d.values() if isinstance(v, dict) and "ms" in v]
-            return f"{len(ok)}/{len(d)} odpowiada" + (f"\n{fmt_ms(sum(ok) / len(ok))}" if ok else "")
-        if n == "Porty TCP":
+                return f"brak odpowiedzi\n{d.get('target', '')}"
+            L = [f"{_ms(d['avg_ms'])} ms", f"straty {d['loss_pct']:.0f}%",
+                 f"jitter {_ms(d['jitter_ms'])} ms",
+                 f"min/max {_ms(d['min_ms'])}/{_ms(d['max_ms'])}"]
+            if d.get("target"):
+                L.append(("→ " if n == "Internet" else "") + d["target"])
+        elif n == "DNS":
+            srv = {k: v for k, v in d.items() if isinstance(v, dict)}
+            ok = [v["ms"] for v in srv.values() if "ms" in v]
+            L = [f"{len(ok)}/{len(srv)} odpowiada"]
+            for k, v in list(srv.items())[:4]:
+                L.append(f"{k} {v['ms']:.0f} ms" if "ms" in v else f"{k} ✗")
+        elif n == "Porty TCP":
             ok = sum(1 for v in d.values() if isinstance(v, dict) and "ms" in v)
-            return f"{ok}/{len(d)} otwarte"
+            L = [f"{ok}/{len(d)} otwarte"]
+            for k, v in list(d.items())[:4]:
+                host, _, port = k.rpartition(":")
+                lab = f"{_short_host(host)}:{port}"
+                L.append(f"{lab} {v['ms']:.0f} ms" if isinstance(v, dict) and "ms" in v
+                         else f"{lab} ✗")
+        else:
+            return r.summary
+        return "\n".join(str(x) for x in L[:5])
     except Exception:  # noqa: BLE001
-        pass
-    return r.summary
+        return r.summary
 
 
 PLAN = [("L1", "Link"), ("L1", "Autonegocjacja"), ("L1", "Błędy karty"),

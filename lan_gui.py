@@ -77,7 +77,7 @@ LABELS = {  # polskie nazwy pól w szczegółach
     "gateway": "Brama", "dns": "Serwery DNS", "dhcp_server": "Serwer DHCP",
     "lease_s": "Dzierżawa [s]", "domain": "Domena", "loss_pct": "Straty [%]",
     "min_ms": "Min [ms]", "avg_ms": "Średnio [ms]", "max_ms": "Maks [ms]",
-    "jitter_ms": "Jitter [ms]",
+    "jitter_ms": "Jitter [ms]", "target": "Cel",
 }
 
 
@@ -321,8 +321,8 @@ class Tile(QPushButton):
         super().__init__()
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(10, 7, 10, 8)
-        lay.setSpacing(2)
+        lay.setContentsMargins(10, 6, 10, 7)
+        lay.setSpacing(1)
         top = QHBoxLayout()
         top.setSpacing(6)
         self.layer = QLabel(layer)
@@ -353,14 +353,14 @@ class Tile(QPushButton):
         self.layer.setStyleSheet(f"color:{dim}; font:600 11px '{MONO}';")
         self.status.setText("" if status in ("OK", "…") else status)
         self.status.setStyleSheet("color:#ffffff; font:700 11px 'DejaVu Sans';")
-        self.name.setStyleSheet("color:#ffffff; font-size:14px; font-weight:600;"
-                                if status != "…" else f"color:{MUTED}; font-size:14px; font-weight:600;")
+        self.name.setStyleSheet(f"color:{'#ffffff' if status != '…' else MUTED};"
+                                " font-size:14px; font-weight:700;")
         f = QFont(MONO)
         f.setPixelSize(12)
         fm = QFontMetrics(f)
         w = self.width() - 20 if self.width() > 100 else 132   # 20 = marginesy kafelka
         self.value.setText("\n".join(fm.elidedText(l, Qt.TextElideMode.ElideRight, w)
-                                      for l in str(short).split("\n")[:3]))
+                                      for l in str(short).split("\n")[:5]))
         self.value.setStyleSheet(f"color:{'#ffffff' if status != '…' else MUTED}; font:12px '{MONO}';")
 
 
