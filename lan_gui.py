@@ -73,7 +73,7 @@ LABELS = {  # polskie nazwy pól w szczegółach
     "mgmt_ip": "Adres zarządzania", "capabilities": "Możliwości", "ttl": "TTL",
     "tagged_vlans_seen": "Widoczne tagi VLAN", "servers": "Serwery DHCP",
     "offered": "Oferowane adresy", "probe_s": "Czas sondy [s]", "hosts": "Urządzenia",
-    "duplicates": "Duplikaty IP", "ip": "Adres IP", "prefix": "Maska (prefiks)",
+    "duplicates": "Konflikty IP", "ip": "Adres IP", "prefix": "Maska (prefiks)",
     "gateway": "Brama", "dns": "Serwery DNS", "dhcp_server": "Serwer DHCP",
     "lease_s": "Dzierżawa [s]", "domain": "Domena", "loss_pct": "Straty [%]",
     "min_ms": "Min [ms]", "avg_ms": "Średnio [ms]", "max_ms": "Maks [ms]",

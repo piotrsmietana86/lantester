@@ -398,26 +398,39 @@ def t_arp(ctx):
     if ctx.prefix < ARP_SCAN_MIN_PREFIX:
         return Result("L2", "Sąsiedzi (ARP)", SKIP, f"podsieć /{ctx.prefix} – za duża do skanu")
     rc, out = run(["arp-scan", "-I", ctx.ifname, "--localnet", "-x"], timeout=60)
-    hosts = [l.split("\t") for l in out.splitlines() if re.match(r"\d+\.\d+\.\d+\.\d+\t", l)]
-    dups = [h for h in hosts if "DUP" in " ".join(h)]
+    rows = [l.split("\t") for l in out.splitlines() if re.match(r"\d+\.\d+\.\d+\.\d+\t", l)]
     own = set(re.findall(r"inet (\d+\.\d+\.\d+\.\d+)", run(["ip", "-4", "-o", "addr"])[1]))
+    # arp-scan oznacza „DUP”, gdy na ten sam IP przyjdzie więcej niż jedna odpowiedź.
+    # Ta sama karta odpowiadająca dwa razy (repeater Wi-Fi, mesh, most) to nie konflikt –
+    # konflikt jest dopiero, gdy jeden IP ma kilka RÓŻNYCH adresów MAC.
+    seen, macs_by_ip = set(), {}
+    for h in rows:
+        mac = h[1].lower() if len(h) > 1 else ""
+        if (h[0], mac) in seen:
+            continue
+        seen.add((h[0], mac))
+        macs_by_ip.setdefault(h[0], []).append((mac, h))
+    conflict_ips = {ip for ip, m in macs_by_ip.items() if len(m) > 1}
     lst = []
-    for h in hosts:
-        vendor = oui_vendor(h[1]) if len(h) > 1 else ""
-        if not vendor and len(h) > 2 and not h[2].startswith("(Unknown"):
-            vendor = _clean_vendor(h[2])
-        vendor = re.sub(r"\s*\(DUP: \d+\)", "", vendor)[:28]
-        if "DUP" in " ".join(h):
-            vendor = "DUPLIKAT IP · " + vendor
-        if h[0] in own:
-            vendor = (vendor + " · " if vendor else "") + "ten tester"
-        lst.append({"ip": h[0], "mac": h[1] if len(h) > 1 else "", "vendor": vendor})
-    lst.sort(key=lambda x: tuple(int(p) for p in x["ip"].split(".")))
-    det = {"hosts": lst, "duplicates": len(dups)}
-    if dups:
+    for ip, entries in macs_by_ip.items():
+        for mac, h in entries:
+            vendor = oui_vendor(mac)
+            if not vendor and len(h) > 2 and not h[2].startswith("(Unknown"):
+                vendor = _clean_vendor(re.sub(r"\s*\(DUP: \d+\)", "", h[2]))
+            vendor = vendor[:28]
+            if ip in conflict_ips:
+                vendor = "KONFLIKT IP · " + vendor
+            if ip in own:
+                vendor = (vendor + " · " if vendor else "") + "ten tester"
+            lst.append({"ip": ip, "mac": mac, "vendor": vendor})
+    lst.sort(key=lambda x: (tuple(int(p) for p in x["ip"].split(".")), x["mac"]))
+    n = len(macs_by_ip)
+    det = {"hosts": lst, "duplicates": len(conflict_ips)}
+    word = _pl(n, "urządzenie", "urządzenia", "urządzeń")
+    if conflict_ips:
         return Result("L2", "Sąsiedzi (ARP)", WARN,
-                      f"{len(hosts)} urządzeń · duplikaty IP: {len(dups)}", det)
-    return Result("L2", "Sąsiedzi (ARP)", OK, f"{len(hosts)} urządzeń w segmencie", det)
+                      f"{n} {word} · konflikt IP: " + ", ".join(sorted(conflict_ips)), det)
+    return Result("L2", "Sąsiedzi (ARP)", OK, f"{n} {word} w segmencie", det)
 
 
 # ---------------------------------------------------------------- testy L3
@@ -584,12 +597,13 @@ def shorten(r):
                 L.append("oferta ." + str(off).split(".")[-1])
         elif n == "Sąsiedzi (ARP)":
             hosts = d.get("hosts") or []
-            L = [f"{len(hosts)} " + _pl(len(hosts), "urządzenie", "urządzenia", "urządzeń")]
+            nip = len({h.get("ip") for h in hosts})
+            L = [f"{nip} " + _pl(nip, "urządzenie", "urządzenia", "urządzeń")]
             if d.get("duplicates"):
-                L.append(f"duplikaty IP: {d['duplicates']}")
+                L.append(f"konflikt IP: {d['duplicates']}")
             cnt = {}
             for h in hosts:
-                v = (h.get("vendor") or "").replace("ten tester", "").strip(" ·")
+                v = (h.get("vendor") or "").replace("ten tester", "").replace("KONFLIKT IP", "").strip(" ·")
                 v = v.split()[0].strip(",.") if v and not v.startswith("losowy") else (v or "nieznany")
                 cnt[v] = cnt.get(v, 0) + 1
             top = sorted(cnt.items(), key=lambda x: -x[1])
