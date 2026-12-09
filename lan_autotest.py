@@ -494,7 +494,7 @@ def shorten(r):
             t = f"{len(d.get('hosts') or [])} urządzeń"
             return t + (f"\nduplikaty: {d['duplicates']}" if d.get("duplicates") else "")
         if n == "Adres IP":
-            return f"{d.get('ip')}/{d.get('prefix')}\n{'DHCP' if d.get('dhcp_server') else 'statyczny'}"
+            return f"{d.get('ip')}\n/{d.get('prefix')} · {'DHCP' if d.get('dhcp_server') else 'statyczny'}"
         if n in ("Brama", "Internet"):
             if "avg_ms" not in d:
                 return "brak odpowiedzi"

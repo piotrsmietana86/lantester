@@ -358,7 +358,7 @@ class Tile(QPushButton):
         f = QFont(MONO)
         f.setPixelSize(12)
         fm = QFontMetrics(f)
-        w = max(60, self.width() - 22) if self.width() > 100 else 130
+        w = self.width() - 20 if self.width() > 100 else 132   # 20 = marginesy kafelka
         self.value.setText("\n".join(fm.elidedText(l, Qt.TextElideMode.ElideRight, w)
                                       for l in str(short).split("\n")[:3]))
         self.value.setStyleSheet(f"color:{'#ffffff' if status != '…' else MUTED}; font:12px '{MONO}';")
