@@ -15,6 +15,7 @@ Tylko odczyt i pomiary: skrypt niczego nie zmienia w konfiguracji systemu.
 
 import argparse
 import concurrent.futures as cf
+import csv
 import json
 import os
 import random
@@ -314,9 +315,11 @@ def t_dhcp_servers(ctx):
 
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-# Najpierw baza Wiresharka (pobierana przez install.sh, rejestry IEEE MA-L/MA-M/MA-S,
+# Najpierw oficjalne rejestry IEEE (MA-L/MA-M/MA-S, CSV pobierane przez install.sh),
+# potem baza Wiresharka (pobierana przez install.sh, rejestry IEEE MA-L/MA-M/MA-S,
 # aktualizowana codziennie), potem bazy z pakietów jako zapas.
-OUI_FILES = [os.path.join(HERE, "manuf"),                # "00:1B:C5:00:00:00/36\tKrótka\tPełna"
+OUI_FILES = [os.path.join(HERE, "ieee", f) for f in ("oui.csv", "mam.csv", "oui36.csv")] + [
+             os.path.join(HERE, "manuf"),                # "00:1B:C5:00:00:00/36\tKrótka\tPełna"
              "/usr/share/nmap/nmap-mac-prefixes",       # "001122 Producent"
              "/usr/share/ieee-data/oui.txt",            # "00-11-22   (hex)\t\tProducent"
              "/usr/share/arp-scan/ieee-oui.txt"]        # "001122\tProducent"
@@ -336,7 +339,15 @@ def _load_oui():
     db = {24: {}, 28: {}, 36: {}}
     for f in OUI_FILES:
         try:
-            with open(f, encoding="utf-8", errors="replace") as fh:
+            with open(f, encoding="utf-8", errors="replace", newline="") as fh:
+                if f.endswith(".csv"):                           # IEEE: Registry,Assignment,Organization Name,...
+                    for row in csv.reader(fh):
+                        if len(row) < 3 or not re.fullmatch(r"[0-9A-Fa-f]{6,9}", row[1]):
+                            continue
+                        bits = len(row[1]) * 4
+                        if bits in db and row[2].strip():
+                            db[bits].setdefault(int(row[1], 16), _clean_vendor(row[2]))
+                    continue
                 for line in fh:
                     if not line.strip() or line.startswith("#"):
                         continue

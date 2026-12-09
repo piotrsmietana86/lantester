@@ -26,21 +26,24 @@ echo "$RULE" | sudo tee /etc/sudoers.d/lantester >/dev/null
 sudo chmod 440 /etc/sudoers.d/lantester
 sudo visudo -cf /etc/sudoers.d/lantester
 
-echo "== 4/6 Baza producentów kart sieciowych (Wireshark manuf, odświeżana co 7 dni)"
-MANUF_URL=https://www.wireshark.org/download/automated/data/manuf
-if [ -z "$(find "$DEST/manuf" -mtime -7 2>/dev/null)" ]; then
-  TMP=$(mktemp)
-  if curl -fsSL -A "lantester/1.0" --max-time 120 -o "$TMP" "$MANUF_URL" \
-     && [ "$(stat -c %s "$TMP")" -gt 500000 ] && grep -q "Raspberry" "$TMP"; then
-    sudo install -o root -g root -m 644 "$TMP" "$DEST/manuf"
-    echo "   pobrano: $(grep -vc '^#' "$DEST/manuf") wpisów"
+echo "== 4/6 Bazy producentów kart sieciowych (IEEE + Wireshark, odświeżane co 7 dni)"
+UA="Mozilla/5.0 (X11; Linux aarch64) lantester/1.0"
+fetch() {   # fetch URL CEL MIN_ROZMIAR WZORZEC
+  if [ -n "$(find "$2" -mtime -7 2>/dev/null)" ]; then echo "   $(basename "$2"): aktualna"; return; fi
+  local TMP; TMP=$(mktemp)
+  if curl -fsSL -A "$UA" --max-time 180 -o "$TMP" "$1" \
+     && [ "$(stat -c %s "$TMP")" -gt "$3" ] && grep -q "$4" "$TMP"; then
+    sudo install -D -o root -g root -m 644 "$TMP" "$2"
+    echo "   $(basename "$2"): pobrano $(grep -vc '^#' "$2") wierszy"
   else
-    echo "   nie udało się pobrać – zostaje baza z nmap/ieee-data"
+    echo "   $(basename "$2"): nie udało się pobrać (zostaje poprzednia / zapasowa)"
   fi
   rm -f "$TMP"
-else
-  echo "   aktualna (młodsza niż 7 dni)"
-fi
+}
+fetch https://standards-oui.ieee.org/oui/oui.csv     "$DEST/ieee/oui.csv"   1000000 "Espressif"
+fetch https://standards-oui.ieee.org/oui28/mam.csv   "$DEST/ieee/mam.csv"   100000  "MA-M"
+fetch https://standards-oui.ieee.org/oui36/oui36.csv "$DEST/ieee/oui36.csv" 100000  "MA-S"
+fetch https://www.wireshark.org/download/automated/data/manuf "$DEST/manuf" 500000 "Raspberry"
 
 echo "== 5/6 Usługa LLDP"
 sudo systemctl enable --now lldpd
