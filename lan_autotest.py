@@ -579,7 +579,7 @@ def shorten(r):
             cnt = {}
             for h in hosts:
                 v = (h.get("vendor") or "").replace("ten tester", "").strip(" ·")
-                v = v.split()[0].strip(",.") if v and not v.startswith("losowy") else (v or "?")
+                v = v.split()[0].strip(",.") if v and not v.startswith("losowy") else (v or "nieznany")
                 cnt[v] = cnt.get(v, 0) + 1
             top = sorted(cnt.items(), key=lambda x: -x[1])
             slots = 5 - len(L)
