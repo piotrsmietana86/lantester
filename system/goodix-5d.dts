@@ -1,0 +1,32 @@
+// Dotyk PocketTerm35: kontroler GT911 bywa pod adresem 0x5d zamiast 0x14
+// (adres wybiera sam przy włączeniu, a nakładka Waveshare zna tylko 0x14
+// i nie ma linii reset, którą sterownik mógłby wymusić adres).
+// Ta nakładka dodaje drugi wpis pod 0x5d z tym samym przerwaniem (GPIO4).
+// Sterownik podłączy się do tego adresu, pod którym kontroler odpowie;
+// drugi wpis po prostu się nie załaduje.
+/dts-v1/;
+/plugin/;
+
+/ {
+	compatible = "brcm,bcm2835";
+
+	fragment@0 {
+		target = <&i2c1>;
+		__overlay__ {
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "okay";
+
+			gt911_5d: gt911@5d {
+				compatible = "goodix,gt911";
+				reg = <0x5d>;
+				interrupt-parent = <&gpio>;
+				interrupts = <4 2>;
+				touchscreen-size-x = <640>;
+				touchscreen-size-y = <480>;
+				touchscreen-x-mm = <70>;
+				touchscreen-y-mm = <53>;
+			};
+		};
+	};
+};
