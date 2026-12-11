@@ -130,15 +130,22 @@ def dns_query(server, name, ifname, timeout=2.0):
     return ms, addrs
 
 
-def ping(target, ifname, count=10, interval=0.2):
-    rc, out = run(["ping", "-n", "-q", "-I", ifname, "-c", str(count),
+def ping(target, ifname, count=20, interval=0.2):
+    # Rozgrzewka (nie liczona): rozwiązanie ARP, nauka MAC w switchu, wybudzenie
+    # łącza po świeżym podłączeniu kabla – inaczej pierwszy pakiet bywa gubiony.
+    run(["ping", "-n", "-q", "-I", ifname, "-c", "2", "-i", "0.2", "-W", "1", target], timeout=4)
+    rc, out = run(["ping", "-n", "-I", ifname, "-c", str(count),
                    "-i", str(interval), "-W", "1", target], timeout=count * interval + 5)
     loss = re.search(r"([\d.]+)% packet loss", out)
     rtt = re.search(r"= ([\d.]+)/([\d.]+)/([\d.]+)/([\d.]+) ms", out)
-    res = {"loss_pct": float(loss.group(1)) if loss else 100.0}
+    res = {"loss_pct": float(loss.group(1)) if loss else 100.0, "sent": count}
     if rtt:
         res.update(min_ms=float(rtt.group(1)), avg_ms=float(rtt.group(2)),
                    max_ms=float(rtt.group(3)), jitter_ms=float(rtt.group(4)))
+    got = {int(x) for x in re.findall(r"icmp_seq=(\d+)", out)}
+    lost = sorted(set(range(1, count + 1)) - got)
+    if lost and loss:
+        res["lost_seq"] = ", ".join(map(str, lost[:10])) + (" …" if len(lost) > 10 else "")
     return res
 
 

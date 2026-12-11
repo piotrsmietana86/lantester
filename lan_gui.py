@@ -91,6 +91,7 @@ LABELS = {  # polskie nazwy pól w szczegółach
     "port_label": "Port", "port_source": "Źródło numeru portu", "stp_bridge": "Most STP (MAC)",
     "stp_port": "Port wg STP", "stp_root": "Most główny STP", "stp_role": "Rola portu STP",
     "stp_version": "Wersja STP", "period": "Okres liczenia",
+    "sent": "Wysłano pakietów", "lost_seq": "Zgubione (nr pakietu)",
 }
 
 
