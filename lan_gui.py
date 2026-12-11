@@ -168,6 +168,7 @@ class SysStats:
     # --- bateria: MAX17048 (Adafruit 5580) na I2C-1, adres 0x36 -----------------
     BAT_BUS, BAT_ADDR = "/dev/i2c-1", 0x36
     _bat, _bat_last, _bat_ok = None, 0.0, True
+    _hist = []                                   # (czas, %) z ostatnich 20 min
 
     @classmethod
     def _reg16(cls, fd, reg):
@@ -198,7 +199,14 @@ class SysStats:
             # lekkie wygładzenie, żeby procent nie skakał przy zmianach obciążenia
             if cls._bat and abs(cls._bat["soc"] - soc) < 5:
                 soc = cls._bat["soc"] * 0.7 + soc * 0.3
-            cls._bat, cls._bat_ok = {"soc": soc, "v": vcell, "rate": crate}, True
+            # własne tempo z historii (stabilniejsze niż chwilowe CRATE z układu,
+            # które przez pierwszą godzinę po podłączeniu mocno przesadza)
+            cls._hist = [(t, x) for t, x in cls._hist if now - t <= 1200] + [(now, soc)]
+            t0, s0 = cls._hist[0]
+            span = now - t0
+            rate = (soc - s0) / span * 3600 if span >= 300 else None
+            cls._bat, cls._bat_ok = {"soc": soc, "v": vcell, "rate": crate,
+                                     "rate_avg": rate}, True
         except OSError:
             cls._bat, cls._bat_ok = None, False
         return cls._bat
@@ -235,7 +243,8 @@ class SysStats:
         b = cls.battery()
         if b:
             c = "#f85149" if b["soc"] < 15 else "#d29922" if b["soc"] < 30 else MUTED
-            arrow = " ↑" if b["rate"] > 1 else ""
+            ra = b.get("rate_avg")
+            arrow = " ↑" if (ra if ra is not None else b["rate"]) > 1 else ""
             parts.append(f"<span style='color:{c}'>BAT {b['soc']:.0f}%{arrow}</span>")
         thr = d["thr"]
         if thr:
@@ -285,8 +294,17 @@ class TopBar(QFrame):
         self.sys.setText(SysStats.html())
         b = SysStats._bat
         if b:
-            self.sys.setToolTip(f"Bateria {b['v']:.2f} V · {b['soc']:.0f}% · "
-                                f"{b['rate']:+.1f} %/h".replace(".", ","))
+            r = b.get("rate_avg")
+            if r is None:
+                tail = "tempo: liczę (ok. 5 min)…"
+            elif r < -0.5:
+                h = b["soc"] / -r
+                tail = f"{r:+.0f} %/h · zostało ok. {int(h)} h {int(h % 1 * 60):02d} min"
+            elif r > 0.5:
+                tail = f"{r:+.0f} %/h · ładowanie"
+            else:
+                tail = "bez zmian"
+            self.sys.setToolTip(f"Bateria {b['v']:.2f} V · {b['soc']:.0f}%\n{tail}".replace(".", ","))
 
     def showEvent(self, e):
         super().showEvent(e)
