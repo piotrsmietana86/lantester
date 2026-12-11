@@ -163,6 +163,44 @@ class SysStats:
         with open(cls.THROTTLED) as f:
             return int(f.read().strip(), 16)
 
+    # --- bateria: MAX17048 (Adafruit 5580) na I2C-1, adres 0x36 -----------------
+    BAT_BUS, BAT_ADDR = "/dev/i2c-1", 0x36
+    _bat, _bat_last, _bat_ok = None, 0.0, True
+
+    @classmethod
+    def _reg16(cls, fd, reg):
+        os.write(fd, bytes([reg]))
+        b = os.read(fd, 2)
+        return (b[0] << 8) | b[1]
+
+    @classmethod
+    def battery(cls):
+        """{'soc': %, 'v': V, 'rate': %/h} albo None. Odczyt co 10 s; jeśli modułu
+        nie ma, po pierwszej porażce próbuje już tylko co 60 s."""
+        now = time.monotonic()
+        if now - cls._bat_last < (10 if cls._bat_ok else 60):
+            return cls._bat
+        cls._bat_last = now
+        try:
+            import fcntl
+            fd = os.open(cls.BAT_BUS, os.O_RDWR)
+            try:
+                fcntl.ioctl(fd, 0x0703, cls.BAT_ADDR)          # I2C_SLAVE
+                vcell = cls._reg16(fd, 0x02) * 78.125e-6        # V
+                soc = cls._reg16(fd, 0x04) / 256.0              # %
+                crate = cls._reg16(fd, 0x16)
+                crate = (crate - 0x10000 if crate & 0x8000 else crate) * 0.208   # %/h
+            finally:
+                os.close(fd)
+            soc = max(0.0, min(100.0, soc))
+            # lekkie wygładzenie, żeby procent nie skakał przy zmianach obciążenia
+            if cls._bat and abs(cls._bat["soc"] - soc) < 5:
+                soc = cls._bat["soc"] * 0.7 + soc * 0.3
+            cls._bat, cls._bat_ok = {"soc": soc, "v": vcell, "rate": crate}, True
+        except OSError:
+            cls._bat, cls._bat_ok = None, False
+        return cls._bat
+
     @classmethod
     def read(cls):
         now = time.monotonic()
@@ -192,6 +230,11 @@ class SysStats:
         parts = [f"<span style='color:{col(d['cpu'], 70, 90)}'>CPU {pct(d['cpu'])}</span>",
                  f"<span style='color:{col(d['ram'], 75, 90)}'>RAM {pct(d['ram'])}</span>",
                  f"<span style='color:{col(t, 65, 75)}'>{'–' if t is None else f'{t:.0f}°C'}</span>"]
+        b = cls.battery()
+        if b:
+            c = "#f85149" if b["soc"] < 15 else "#d29922" if b["soc"] < 30 else MUTED
+            arrow = " ↑" if b["rate"] > 1 else ""
+            parts.append(f"<span style='color:{c}'>BAT {b['soc']:.0f}%{arrow}</span>")
         thr = d["thr"]
         if thr:
             if thr & 0x1:                     # podnapięcie teraz
@@ -221,7 +264,7 @@ class TopBar(QFrame):
         self.sys = QLabel()
         self.sys.setTextFormat(Qt.TextFormat.RichText)
         self.sys.setStyleSheet(f"font-family:'{MONO}'; font-size:12px; color:{MUTED};")
-        self.sys.setToolTip("CPU · RAM · temperatura SoC   ⚡ podnapięcie   ▼ dławienie")
+        self.sys.setToolTip("CPU · RAM · temperatura SoC · bateria (↑ ładowanie)   ⚡ podnapięcie   ▼ dławienie")
         lay.addWidget(self.sys)
         lay.addSpacing(10)
         self.clock = QLabel()
@@ -238,6 +281,10 @@ class TopBar(QFrame):
             return                            # ukryte strony nie czytają /proc
         self.clock.setText(time.strftime("%H:%M"))
         self.sys.setText(SysStats.html())
+        b = SysStats._bat
+        if b:
+            self.sys.setToolTip(f"Bateria {b['v']:.2f} V · {b['soc']:.0f}% · "
+                                f"{b['rate']:+.1f} %/h".replace(".", ","))
 
     def showEvent(self, e):
         super().showEvent(e)

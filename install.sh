@@ -45,6 +45,8 @@ fetch https://standards-oui.ieee.org/oui28/mam.csv   "$DEST/ieee/mam.csv"   1000
 fetch https://standards-oui.ieee.org/oui36/oui36.csv "$DEST/ieee/oui36.csv" 100000  "MA-S"
 fetch https://www.wireshark.org/download/automated/data/manuf "$DEST/manuf" 500000 "Raspberry"
 
+getent group i2c >/dev/null && sudo usermod -aG i2c "$USR"   # odczyt baterii (MAX17048) bez roota
+
 echo "== 5/6 Usługa LLDP"
 sudo systemctl enable --now lldpd
 
