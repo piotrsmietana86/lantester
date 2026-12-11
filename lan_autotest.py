@@ -209,19 +209,46 @@ def t_autoneg(ctx):
     return Result("L1", "Autonegocjacja", status, summary, {"partner_modes": modes})
 
 
+COUNTER_KEYS = ["rx_crc_errors", "rx_errors", "rx_dropped", "rx_frame_errors",
+                "rx_length_errors", "tx_errors", "tx_dropped", "collisions"]
+BASELINE_FILE = "/tmp/lantester-linkup.json"     # zapisuje GUI w chwili wykrycia linku
+
+
+def _baseline(ifname, carrier_changes):
+    """Stan liczników z chwili podłączenia kabla – ważny tylko, jeśli od tamtej
+    pory link się nie zmienił (ta sama wartość carrier_changes)."""
+    try:
+        if os.path.getsize(BASELINE_FILE) > 4096:
+            return None
+        with open(BASELINE_FILE) as f:
+            b = json.load(f)
+        if b.get("ifname") != ifname or int(b.get("carrier_changes", -1)) != carrier_changes:
+            return None
+        cnt = {k: int(b["counters"][k]) for k in COUNTER_KEYS}
+        return {"counters": cnt, "t": float(b.get("t", 0)), "label": str(b.get("label", ""))[:60]}
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
 def t_counters(ctx):
     base = f"/sys/class/net/{ctx.ifname}/statistics/"
-    keys = ["rx_crc_errors", "rx_errors", "rx_dropped", "rx_frame_errors",
-            "rx_length_errors", "tx_errors", "tx_dropped", "collisions"]
-    vals = {k: int(sysfs(base + k, "0") or 0) for k in keys}
+    now = {k: int(sysfs(base + k, "0") or 0) for k in COUNTER_KEYS}
     flaps = int(sysfs(f"/sys/class/net/{ctx.ifname}/carrier_changes", "0") or 0)
-    vals["carrier_changes"] = flaps
-    bad = {k: v for k, v in vals.items() if v and k != "carrier_changes"}
-    summary = f"CRC {vals['rx_crc_errors']} · drop {vals['rx_dropped']} · zmiany linku {flaps}"
+    bl = _baseline(ctx.ifname, flaps)
+    if bl:
+        vals = {k: max(0, now[k] - bl["counters"][k]) for k in COUNTER_KEYS}
+        since = time.strftime("%H:%M:%S", time.localtime(bl["t"])) if bl["t"] else "?"
+        vals["period"] = f"{bl['label'] or 'od podłączenia kabla'} ({since})"
+        summary = f"CRC {vals['rx_crc_errors']} · drop {vals['rx_dropped']} · od podłączenia"
+    else:
+        vals = dict(now)
+        vals["carrier_changes"] = flaps
+        vals["period"] = "od startu systemu"
+        vals["note"] = "brak punktu odniesienia z chwili podłączenia kabla; zmiany linku liczą też wpięcia kabla"
+        summary = f"CRC {vals['rx_crc_errors']} · drop {vals['rx_dropped']} · zmiany linku {flaps}"
     status = OK
     if vals["rx_crc_errors"] or vals["rx_frame_errors"] or vals["collisions"]:
         status = WARN
-    vals["note"] = "liczniki od startu systemu; zmiany linku liczą też wpięcia kabla"
     return Result("L1", "Błędy karty", status, summary, vals)
 
 
@@ -646,7 +673,8 @@ def shorten(r):
                  f"drop rx {d.get('rx_dropped', 0)} tx {d.get('tx_dropped', 0)}",
                  f"błędy tx {d.get('tx_errors', 0)}",
                  f"kolizje {d.get('collisions', 0)}",
-                 f"zmiany linku {d.get('carrier_changes', 0)}"]
+                 (f"zmiany linku {d['carrier_changes']}" if "carrier_changes" in d
+                  else "od podłączenia")]
         elif n == "Switch (LLDP)":
             if "system_name" not in d:
                 if d.get("stp_bridge"):

@@ -16,6 +16,7 @@ a ten program działa jako zwykły użytkownik i tylko wyświetla wyniki.
 
 import json
 import os
+import subprocess
 import sys
 import time
 
@@ -28,6 +29,13 @@ from PySide6.QtWidgets import (
 )
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+IFNAME = "eth0"
+AUTO_TEST = True                       # autotest sam startuje po podłączeniu kabla
+BASELINE_FILE = "/tmp/lantester-linkup.json"
+COUNTER_KEYS = ["rx_crc_errors", "rx_errors", "rx_dropped", "rx_frame_errors",
+                "rx_length_errors", "tx_errors", "tx_dropped", "collisions"]
+BAT_WARN, BAT_CRIT, BAT_CRIT_V = 10, 5, 3.40   # %, %, V
+SHUTDOWN_COUNTDOWN_S = 30
 ENGINE = os.path.join(HERE, "lan_autotest.py")
 REPORT_DIR = os.path.expanduser("~/raporty")
 
@@ -82,7 +90,7 @@ LABELS = {  # polskie nazwy pól w szczegółach
     "jitter_ms": "Jitter [ms]", "target": "Cel",
     "port_label": "Port", "port_source": "Źródło numeru portu", "stp_bridge": "Most STP (MAC)",
     "stp_port": "Port wg STP", "stp_root": "Most główny STP", "stp_role": "Rola portu STP",
-    "stp_version": "Wersja STP",
+    "stp_version": "Wersja STP", "period": "Okres liczenia",
 }
 
 
@@ -627,13 +635,169 @@ class App(QMainWindow):
 
         self.plan, self.results = [], {}
         self.proc, self.t0, self.done_s = None, 0.0, None
+        self.aborted = False
         self.buf = ""
         self.ticker = QTimer(self)
         self.ticker.timeout.connect(self.update_state)
 
         QShortcut(QKeySequence("Ctrl+Q"), self, self.close)
         QApplication.instance().installEventFilter(self)
+
+        # komunikat na wierzchu (link, bateria, wyłączanie)
+        self.overlay = QLabel(self)
+        self.overlay.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.overlay.setWordWrap(True)
+        self.overlay.hide()
+        self.overlay_timer = QTimer(self)
+        self.overlay_timer.setSingleShot(True)
+        self.overlay_timer.timeout.connect(self.overlay.hide)
+
+        # pilnowanie linku: punkt odniesienia liczników + autotest po podłączeniu
+        self.link_up = self._carrier()
+        self.base_cc = None
+        if self.link_up:
+            self._write_baseline("od uruchomienia aplikacji")
+        self.wait_ip_until = None
+        self.link_timer = QTimer(self)
+        self.link_timer.timeout.connect(self.check_link)
+        self.link_timer.start(1000)
+
+        # pilnowanie baterii
+        self.bat_streak, self.bat_warned, self.snooze_until = 0, False, 0.0
+        self.shutdown_left = None
+        self.bat_timer = QTimer(self)
+        self.bat_timer.timeout.connect(self.check_battery)
+        self.bat_timer.start(10_000)
+        self.sd_timer = QTimer(self)
+        self.sd_timer.timeout.connect(self.shutdown_tick)
+
         self.go_home()
+
+    # --- komunikat na wierzchu
+    def show_overlay(self, text, ms=4000, danger=False):
+        bg, edge = ("#5c1e1b", "#f85149") if danger else (PANEL2, ACCENT)
+        self.overlay.setStyleSheet(f"background:{bg}; color:{TEXT}; border:2px solid {edge};"
+                                   " border-radius:10px; font-size:17px; font-weight:700; padding:12px;")
+        self.overlay.setText(text)
+        w = min(560, self.width() - 40)
+        self.overlay.setGeometry((self.width() - w) // 2, 150, w, 110)
+        self.overlay.show()
+        self.overlay.raise_()
+        self.overlay_timer.stop()
+        if ms:
+            self.overlay_timer.start(ms)
+
+    # --- link
+    def _carrier(self):
+        try:
+            with open(f"/sys/class/net/{IFNAME}/carrier") as f:
+                return f.read().strip() == "1"
+        except OSError:                       # interfejs wyłączony = brak linku
+            return False
+
+    def _carrier_changes(self):
+        try:
+            with open(f"/sys/class/net/{IFNAME}/carrier_changes") as f:
+                return int(f.read())
+        except (OSError, ValueError):
+            return None
+
+    def _write_baseline(self, label):
+        base = f"/sys/class/net/{IFNAME}/statistics/"
+        try:
+            cnt = {}
+            for k in COUNTER_KEYS:
+                with open(base + k) as f:
+                    cnt[k] = int(f.read())
+            cc = self._carrier_changes()
+            tmp = BASELINE_FILE + ".tmp"
+            with open(tmp, "w") as f:
+                json.dump({"ifname": IFNAME, "carrier_changes": cc, "t": time.time(),
+                           "label": label, "counters": cnt}, f)
+            os.replace(tmp, BASELINE_FILE)
+            self.base_cc = cc
+        except (OSError, ValueError):
+            pass
+
+    def _has_ipv4(self):
+        try:
+            out = subprocess.run(["ip", "-4", "-o", "addr", "show", "dev", IFNAME],
+                                 capture_output=True, text=True, timeout=1).stdout
+            return " inet " in out and "169.254." not in out
+        except (OSError, subprocess.SubprocessError):
+            return False
+
+    def _running(self):
+        return self.proc is not None and self.proc.state() != QProcess.ProcessState.NotRunning
+
+    def check_link(self):
+        up = self._carrier()
+        if up and not self.link_up:
+            self._write_baseline("od podłączenia kabla")
+            self.wait_ip_until = time.monotonic() + 15
+            if AUTO_TEST:
+                self.show_overlay("Link wykryty\nczekam na adres IP, potem autotest…", 0)
+        elif up and self._carrier_changes() != self.base_cc:
+            self._write_baseline("od podłączenia kabla")      # link „mrugnął” przy negocjacji
+        elif not up and self.link_up:
+            self.wait_ip_until = None
+            if self._running():
+                self.aborted = True
+                self.proc.terminate()          # SIGTERM – sudo przekaże go do silnika
+                self.show_overlay("Kabel odłączony – test przerwany", 3000)
+            else:
+                self.show_overlay("Kabel odłączony\npodłącz kolejne gniazdo", 3000)
+        self.link_up = up
+        if self.wait_ip_until and (self._has_ipv4() or time.monotonic() > self.wait_ip_until):
+            self.wait_ip_until = None
+            self.overlay.hide()
+            if AUTO_TEST and not self._running() and self.shutdown_left is None:
+                self.start_lan()
+
+    # --- bateria
+    def check_battery(self):
+        b = SysStats.battery()
+        if not b:
+            return
+        ra = b.get("rate_avg")
+        if ra is not None and ra > 0.5:                       # ładowanie
+            self.bat_streak = 0
+            if b["soc"] > BAT_WARN + 5:
+                self.bat_warned = False
+            return
+        if b["soc"] <= BAT_WARN and not self.bat_warned:
+            self.bat_warned = True
+            self.show_overlay(f"Bateria {b['soc']:.0f}%\npodłącz ładowarkę", 8000, danger=True)
+        crit = b["soc"] <= BAT_CRIT or b["v"] <= BAT_CRIT_V
+        self.bat_streak = self.bat_streak + 1 if crit else 0
+        if (self.bat_streak >= 3 and self.shutdown_left is None
+                and time.monotonic() > self.snooze_until):
+            self.shutdown_left = SHUTDOWN_COUNTDOWN_S
+            self.sd_timer.start(1000)
+            self.shutdown_tick()
+
+    def shutdown_tick(self):
+        if self.shutdown_left is None:
+            return
+        if self.shutdown_left <= 0:
+            self.sd_timer.stop()
+            self.show_overlay("Wyłączam system…", 0, danger=True)
+            QApplication.processEvents()
+            r = subprocess.run(["sudo", "-n", "/usr/bin/systemctl", "poweroff"],
+                               capture_output=True)
+            if r.returncode != 0:
+                subprocess.Popen(["systemctl", "poweroff"])
+            return
+        self.show_overlay(f"Bateria prawie pusta\nwyłączam system za {self.shutdown_left} s"
+                          "  ·  Esc: anuluj", 0, danger=True)
+        self.shutdown_left -= 1
+
+    def cancel_shutdown(self):
+        self.sd_timer.stop()
+        self.shutdown_left = None
+        self.snooze_until = time.monotonic() + 300            # wróci za 5 min
+        self.bat_streak = 0
+        self.show_overlay("Wyłączanie anulowane\npodłącz ładowarkę", 3000, danger=True)
 
     # --- nawigacja
     def go_home(self):
@@ -704,6 +868,10 @@ class App(QMainWindow):
         err = bytes(self.proc.readAllStandardError()).decode(errors="replace").strip()
         self.results_page.again_btn.setEnabled(True)
         self.results_page.save_btn.setEnabled(bool(self.results))
+        if self.aborted:
+            self.aborted = False
+            self.results_page.state.setText("przerwany – kabel odłączony")
+            return
         if code != 0 and not self.results:
             hint = ("Brak uprawnień do uruchomienia testów.\nUruchom ponownie install.sh."
                     if "password" in err.lower() or "sudo" in err.lower() else err[-300:])
@@ -751,6 +919,9 @@ class App(QMainWindow):
 
     def handle_key(self, e):
         k, cur = e.key(), self.stack.currentWidget()
+        if self.shutdown_left is not None and k == Qt.Key.Key_Escape:
+            self.cancel_shutdown()
+            return True
         if cur is self.home:
             idx = {Qt.Key.Key_1: 0, Qt.Key.Key_2: 1, Qt.Key.Key_3: 2}.get(k)
             if idx is not None:

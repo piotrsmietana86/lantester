@@ -22,7 +22,8 @@ sudo install -o root -g root -m 644 lan_autotest.py lan_gui.py "$DEST/"
 
 echo "== 3/6 Zgoda sudo tylko na silnik testów, bez hasła"
 RULE="$USR ALL=(root) NOPASSWD: /usr/bin/python3 $DEST/lan_autotest.py --stream"
-echo "$RULE" | sudo tee /etc/sudoers.d/lantester >/dev/null
+RULE2="$USR ALL=(root) NOPASSWD: /usr/bin/systemctl poweroff"     # wyłączenie przy pustej baterii
+printf '%s\n%s\n' "$RULE" "$RULE2" | sudo tee /etc/sudoers.d/lantester >/dev/null
 sudo chmod 440 /etc/sudoers.d/lantester
 sudo visudo -cf /etc/sudoers.d/lantester
 
