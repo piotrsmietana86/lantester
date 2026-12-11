@@ -813,13 +813,35 @@ def autotest(ifname, lldp_wait, on_result=None):
     jobs = [(t_autoneg, ctx), (t_counters, ctx), (t_lldp, ctx, lldp_wait), (t_vlan, ctx),
             (t_dhcp_servers, ctx), (t_arp, ctx), (t_address, ctx), (t_gateway, ctx),
             (t_dns, ctx), (t_internet, ctx), (t_tcp, ctx)]
+    # Testy „głośne” (skan ARP całej podsieci, sonda DHCP) zalewają sieć ramkami
+    # rozgłoszeniowymi i potrafią zgubić kilka pingów albo zawyżyć czasy. Dlatego
+    # najpierw idą pomiary opóźnień, a skany dopiero po nich. Testy pasywne
+    # (LLDP/STP, VLAN) słuchają przez cały czas.
+    NOISY = {t_dhcp_servers, t_arp}
+    LATENCY = {t_gateway, t_dns, t_internet, t_tcp}
     slots = [None] * len(jobs)
     with cf.ThreadPoolExecutor(max_workers=len(jobs)) as ex:
-        futs = {ex.submit(timed, fn, *args): i for i, (fn, *args) in enumerate(jobs)}
-        for f in cf.as_completed(futs):
-            i = futs[f]
-            slots[i] = f.result()
-            emit(i + 1, slots[i])
+        def submit(i):
+            fn, *args = jobs[i]
+            return ex.submit(timed, fn, *args), i
+        first = [i for i, j in enumerate(jobs) if j[0] not in NOISY]
+        futs = dict(submit(i) for i in first)
+        lat = [f for f, i in futs.items() if jobs[i][0] in LATENCY]
+        noisy_started = False
+        pending = set(futs)
+        while pending:
+            done, pending = cf.wait(pending, return_when=cf.FIRST_COMPLETED)
+            for f in done:
+                i = futs[f]
+                slots[i] = f.result()
+                emit(i + 1, slots[i])
+            if not noisy_started and all(f.done() for f in lat):
+                noisy_started = True
+                for i, j in enumerate(jobs):
+                    if j[0] in NOISY:
+                        f, _ = submit(i)
+                        futs[f] = i
+                        pending.add(f)
     return results + slots, time.monotonic() - t_start
 
 
