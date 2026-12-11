@@ -57,6 +57,8 @@ QListWidget {{ background: {BG}; border: none; outline: none; }}
 QListWidget::item {{ border-bottom: 1px solid #212932; }}
 QListWidget::item:selected {{ background: #1b2a3d; }}
 QScrollArea {{ background: {BG}; border: none; }}
+QToolTip {{ background: {PANEL}; color: {TEXT}; border: 1px solid #3a4552; padding: 4px 8px;
+           font-size: 13px; }}
 QScrollBar:vertical {{ width: 6px; background: {BG}; }}
 QScrollBar::handle:vertical {{ background: #3a4552; border-radius: 3px; }}
 """
@@ -264,7 +266,7 @@ class TopBar(QFrame):
         self.sys = QLabel()
         self.sys.setTextFormat(Qt.TextFormat.RichText)
         self.sys.setStyleSheet(f"font-family:'{MONO}'; font-size:12px; color:{MUTED};")
-        self.sys.setToolTip("CPU · RAM · temperatura SoC · bateria (↑ ładowanie)   ⚡ podnapięcie   ▼ dławienie")
+        self.sys.setToolTip("CPU · RAM · temperatura · bateria (↑ ładowanie)\n⚡ podnapięcie  ▼ dławienie")
         lay.addWidget(self.sys)
         lay.addSpacing(10)
         self.clock = QLabel()
