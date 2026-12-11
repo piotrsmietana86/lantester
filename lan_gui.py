@@ -304,7 +304,8 @@ class TopBar(QFrame):
                 tail = f"{r:+.0f} %/h · ładowanie"
             else:
                 tail = "bez zmian"
-            self.sys.setToolTip(f"Bateria {b['v']:.2f} V · {b['soc']:.0f}%\n{tail}".replace(".", ","))
+            v = f"{b['v']:.2f}".replace(".", ",")
+            self.sys.setToolTip(f"Bateria {v} V · {b['soc']:.0f}%\n{tail}")
 
     def showEvent(self, e):
         super().showEvent(e)
