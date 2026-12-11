@@ -48,6 +48,15 @@ fetch https://www.wireshark.org/download/automated/data/manuf "$DEST/manuf" 5000
 
 getent group i2c >/dev/null && sudo usermod -aG i2c "$USR"   # odczyt baterii (MAX17048) bez roota
 
+# EEE (oszczędzanie energii na łączu) w karcie Raspberry Pi 4 gubi pojedyncze pakiety
+# przez kilka sekund po podłączeniu kabla – fałszywe straty w testach. Wyłączamy na stałe.
+echo 'ACTION=="add", SUBSYSTEM=="net", KERNEL=="eth0", RUN+="/usr/sbin/ethtool --set-eee eth0 eee off"' \
+  | sudo tee /etc/udev/rules.d/70-lantester-eee.rules >/dev/null
+if sudo ethtool --show-eee eth0 2>/dev/null | grep -q "EEE status: enabled"; then
+  echo "   wyłączam EEE na eth0 (łącze przez chwilę się rozłączy)"
+  sudo ethtool --set-eee eth0 eee off || true
+fi
+
 echo "== 5/6 Usługa LLDP"
 sudo systemctl enable --now lldpd
 

@@ -92,6 +92,7 @@ LABELS = {  # polskie nazwy pól w szczegółach
     "stp_port": "Port wg STP", "stp_root": "Most główny STP", "stp_role": "Rola portu STP",
     "stp_version": "Wersja STP", "period": "Okres liczenia",
     "sent": "Wysłano pakietów", "lost_seq": "Zgubione (nr pakietu)",
+    "eee_local": "EEE na testerze", "eee_partner": "EEE oferowane przez switch",
 }
 
 

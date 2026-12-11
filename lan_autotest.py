@@ -213,7 +213,29 @@ def t_autoneg(ctx):
     speeds = sorted({int(re.match(r"\d+", x).group()) for x in modes if re.match(r"\d+", x)})
     summary = "partner: " + "/".join(str(s) for s in speeds)
     status = OK if 1000 in speeds else WARN
-    return Result("L1", "Autonegocjacja", status, summary, {"partner_modes": modes})
+    det = {"partner_modes": modes}
+    det.update(eee_info(ctx.ifname))
+    if det.get("eee_local") == "włączone – aktywne":
+        status = WARN
+        det["note"] = ("EEE aktywne na karcie testera – Raspberry Pi 4 gubi wtedy pojedyncze "
+                       "pakiety po podłączeniu kabla (uruchom install.sh, wyłączy EEE)")
+    return Result("L1", "Autonegocjacja", status, summary, det)
+
+
+def eee_info(ifname):
+    """EEE (802.3az): co oferuje switch i jaki jest stan po stronie testera."""
+    rc, out = run(["ethtool", "--show-eee", ifname])
+    if rc != 0 or "EEE status" not in out:
+        return {}
+    st = re.search(r"EEE status:\s*(.+)", out)
+    partner = re.search(r"Link partner advertised EEE link modes:\s*(.+?)(?:\n\S|\Z)", out, re.S)
+    st = st.group(1).strip() if st else ""
+    local = ("wyłączone" if st.startswith("disabled") else
+             "włączone – aktywne" if "- active" in st else "włączone – nieaktywne")
+    pm = partner.group(1).split() if partner else []
+    pm = [m for m in pm if re.match(r"\d+base", m)]
+    return {"eee_local": local,
+            "eee_partner": ", ".join(pm) if pm else "switch nie oferuje EEE"}
 
 
 COUNTER_KEYS = ["rx_crc_errors", "rx_errors", "rx_dropped", "rx_frame_errors",
