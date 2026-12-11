@@ -80,6 +80,9 @@ LABELS = {  # polskie nazwy pól w szczegółach
     "lease_s": "Dzierżawa [s]", "domain": "Domena", "loss_pct": "Straty [%]",
     "min_ms": "Min [ms]", "avg_ms": "Średnio [ms]", "max_ms": "Maks [ms]",
     "jitter_ms": "Jitter [ms]", "target": "Cel",
+    "port_label": "Port", "port_source": "Źródło numeru portu", "stp_bridge": "Most STP (MAC)",
+    "stp_port": "Port wg STP", "stp_root": "Most główny STP", "stp_role": "Rola portu STP",
+    "stp_version": "Wersja STP",
 }
 
 

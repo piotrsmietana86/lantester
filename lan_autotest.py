@@ -226,9 +226,49 @@ def t_counters(ctx):
 
 
 # ---------------------------------------------------------------- testy L2
+STP_WAIT_S = 5          # BPDU przychodzą co ~2 s
+
+
+def stp_info(ifname, wait_s=STP_WAIT_S):
+    """Podsłuch jednej ramki STP/RSTP/MSTP (także PVST+). Zwraca MAC mostu,
+    numer portu, z którego wyszła ramka, i dane mostu głównego – albo None."""
+    if not have("tcpdump"):
+        return None
+    rc, out = run(["timeout", "-s", "INT", str(wait_s), "tcpdump", "-l", "-i", ifname,
+                   "-nn", "-vv", "-c", "1", "stp or ether dst 01:00:0c:cc:cc:cd"],
+                  timeout=wait_s + 5)
+    m = re.search(r"bridge-id ([0-9a-f]{4})\.([0-9a-f:]{17})\.([0-9a-f]{4})", out)
+    if not m:
+        return None
+    pid = int(m.group(3), 16)
+    root = re.search(r"root-id ([0-9a-f]{4})\.([0-9a-f:]{17})", out)
+    role = re.search(r"port-role (\w+)", out)
+    ver = re.search(r"STP (802\.1\w)", out)
+    return {"bridge_mac": m.group(2), "bridge_prio": int(m.group(1), 16),
+            "port": pid & 0x0FFF, "root_mac": root.group(2) if root else None,
+            "role": role.group(1) if role else None, "version": ver.group(1) if ver else None}
+
+
+def _same_device(mac_a, mac_b):
+    """Ten sam przełącznik? MAC mostu STP bywa o kilka większy niż MAC z LLDP."""
+    try:
+        a, b = int(mac_a.replace(":", ""), 16), int(mac_b.replace(":", ""), 16)
+    except (AttributeError, ValueError):
+        return False
+    return abs(a - b) < 64
+
+
 def t_lldp(ctx, wait_s):
     if not have("lldpctl"):
         return Result("L2", "Switch (LLDP)", SKIP, "brak lldpd (sudo apt install lldpd)")
+    with cf.ThreadPoolExecutor(max_workers=1) as ex:      # STP słuchamy równolegle
+        stp_f = ex.submit(stp_info, ctx.ifname)
+        res = _lldp_wait(ctx, wait_s)
+        stp = stp_f.result()
+    return _lldp_result(ctx, wait_s, res, stp)
+
+
+def _lldp_wait(ctx, wait_s):
     deadline = time.monotonic() + wait_s
     while True:
         rc, out = run(["lldpctl", "-f", "json", ctx.ifname])
@@ -238,12 +278,29 @@ def t_lldp(ctx, wait_s):
         except (json.JSONDecodeError, AttributeError):
             iface = None
         if iface:
-            break
+            return iface
         if time.monotonic() > deadline:
-            return Result("L2", "Switch (LLDP)", WARN,
-                          f"brak ramek LLDP/CDP przez {wait_s} s",
-                          {"note": "switch niezarządzalny albo LLDP wyłączone"})
+            return None
         time.sleep(2)
+
+
+def _stp_det(stp):
+    if not stp:
+        return {}
+    return {"stp_bridge": stp["bridge_mac"], "stp_port": stp["port"],
+            "stp_root": "ten przełącznik" if stp["root_mac"] == stp["bridge_mac"] else stp["root_mac"],
+            "stp_role": stp["role"], "stp_version": stp["version"]}
+
+
+def _lldp_result(ctx, wait_s, iface, stp):
+    if iface is None:
+        det = {"note": "switch niezarządzalny albo LLDP wyłączone"}
+        det.update(_stp_det(stp))
+        if stp:
+            det["port_label"] = f"port {stp['port']} (STP)"
+            return Result("L2", "Switch (LLDP)", WARN,
+                          f"brak LLDP · STP: most {stp['bridge_mac']}, port {stp['port']}", det)
+        return Result("L2", "Switch (LLDP)", WARN, f"brak ramek LLDP/CDP przez {wait_s} s", det)
     if isinstance(iface, list):
         iface = iface[0]
     if isinstance(iface, dict) and ctx.ifname in iface:
@@ -258,6 +315,23 @@ def t_lldp(ctx, wait_s):
     # UniFi i część innych switchy wysyła jako ID portu adres MAC – wtedy opis
     # portu mówi więcej niż ID.
     port_label = port_descr if pid.get("type") == "mac" and port_descr else port_id
+    cid = ch.get("id", {}) if isinstance(ch, dict) else {}
+    chassis_mac = cid.get("value") if cid.get("type") == "mac" else None
+    # Część switchy (np. UniFi USW-Flex) wysyła jako ID portu MAC całego urządzenia,
+    # a jako opis portu „eth0” na każdym porcie – wtedy LLDP nie mówi, który to port.
+    generic = (pid.get("type") == "mac" and str(port_id).lower() == str(chassis_mac).lower()
+               and (not port_descr or re.fullmatch(r"(eth|port)\d*", port_descr, re.I)))
+    port_src = "LLDP"
+    stp_note = None
+    if generic:
+        if stp and chassis_mac and _same_device(stp["bridge_mac"], chassis_mac):
+            port_label, port_src = f"port {stp['port']}", "STP"
+        else:
+            port_label, port_src = "port nieznany", "–"
+            stp_note = ("switch nie podaje numeru portu w LLDP" +
+                        (f"; ramki STP pochodzą z innego przełącznika ({stp['bridge_mac']}, "
+                         f"jego port {stp['port']}) – ten switch nie uczestniczy w STP"
+                         if stp else "; brak ramek STP"))
     vlan = iface.get("vlan", {})
     if isinstance(vlan, list):
         vlan = next((v for v in vlan if v.get("pvid")), vlan[0] if vlan else {})
@@ -276,7 +350,12 @@ def t_lldp(ctx, wait_s):
         "mgmt_ip": mgmt if not isinstance(mgmt, list) else ", ".join(mgmt),
         "capabilities": [c.get("type") for c in caps if c.get("enabled")],
         "ttl": port.get("ttl") or iface.get("ttl"),
+        "port_label": port_label,
+        "port_source": port_src,
     }
+    det.update(_stp_det(stp))
+    if stp_note:
+        det["note"] = stp_note
     return Result("L2", "Switch (LLDP)", OK, f"{sysname} · {port_label}", det)
 
 
@@ -570,9 +649,18 @@ def shorten(r):
                  f"zmiany linku {d.get('carrier_changes', 0)}"]
         elif n == "Switch (LLDP)":
             if "system_name" not in d:
+                if d.get("stp_bridge"):
+                    return (f"brak LLDP\n{d.get('port_label')}\nmost STP:\n{d['stp_bridge']}")
                 return "brak LLDP\nswitch niezarządz.\nalbo LLDP wył."
-            port = d.get("port_description") if d.get("port_id_type") == "mac" else d.get("port_id")
-            L = [d["system_name"], f"port {port or '?'}"]
+            pl = d.get("port_label")
+            if not pl:
+                port = d.get("port_description") if d.get("port_id_type") == "mac" else d.get("port_id")
+                pl = f"port {port or '?'}"
+            elif not pl.startswith("port"):
+                pl = f"port {pl}"
+            if d.get("port_source") == "STP":
+                pl += " (STP)"
+            L = [d["system_name"], pl]
             if d.get("system_description"):
                 L.append(str(d["system_description"]).split(",")[0])
             ips = [x.strip() for x in str(d.get("mgmt_ip") or "").split(",") if "." in x]
