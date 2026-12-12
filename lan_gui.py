@@ -440,6 +440,11 @@ def touch_scroll(widget):
 
 
 # ------------------------------------------------------------------ ekrany
+# Szerokość tekstu na kafelkach (ekran 640 px minus marginesy i odstępy). Stała, bo test w tle wypełnia
+# kafelki, zanim ich strona zostanie pokazana i pozna swoje wymiary.
+TILE_TEXT_W, HOME_TEXT_W = 131, 166
+
+
 class LanHomeTile(QPushButton):
     """Duży kafelek LAN na ekranie głównym: stan kabla i wynik autotestu bez wchodzenia w LAN."""
 
@@ -482,7 +487,7 @@ class LanHomeTile(QPushButton):
         self.big.setText(big)
         f = QFont(MONO)
         f.setPixelSize(12)
-        fm, w = QFontMetrics(f), (self.width() - 26 if self.width() > 100 else 165)
+        fm, w = QFontMetrics(f), HOME_TEXT_W
         self.text.setStyleSheet(f"color:{MUTED if calm else '#ffffff'}; font:12px '{MONO}';")
         self.text.setText("\n".join(fm.elidedText(x, Qt.TextElideMode.ElideRight, w) for x in lines))
 
@@ -575,7 +580,7 @@ class Tile(QPushButton):
         f = QFont(MONO)
         f.setPixelSize(12)
         fm = QFontMetrics(f)
-        w = self.width() - 20 if self.width() > 100 else 132   # 20 = marginesy kafelka
+        w = TILE_TEXT_W
         self.value.setText("\n".join(fm.elidedText(l, Qt.TextElideMode.ElideRight, w)
                                       for l in str(short).split("\n")[:5]))
         self.value.setStyleSheet(f"color:{'#ffffff' if status != '…' else MUTED}; font:12px '{MONO}';")
