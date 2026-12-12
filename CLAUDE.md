@@ -71,6 +71,11 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
   Flex Mini podaje porty poprawnie.
 - Liczniki błędów karty liczone **od podłączenia kabla** (punkt odniesienia `/tmp/lantester-linkup.json`
   zapisuje GUI; ważny tylko przy tym samym `carrier_changes`).
+- **Skan Bluetooth idzie przez gniazdo mgmt jądra** (jak `btmgmt`), nie przez `bluetoothctl` – ten pokazywał
+  2–4 urządzenia zamiast 7–12 (pomiar 2026-12-12). 3 przebiegi po ~10 s (LE, klasyczny, LE); `--bt-scan` wypisuje
+  JSON Lines: listy częściowe (`partial`), ostatnia linia pełna; „stop” na stdin przerywa skan.
+- **Autostart aplikacji**: `~/.config/autostart/lantester.desktop` (z `install.sh`); druga instancja sama się zamyka
+  (`lantester-gui.lock`), więc po aktualizacji najpierw zamknąć starą (Ctrl+Q).
 - „drop rx” to zwykle nieobsługiwane protokoły, nie błędy łącza.
 - Raspberry Pi nie ma zegara RTC – czas startu pochodzi z ostatniego zapisu (fake-hwclock).
 
@@ -83,8 +88,6 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
 - **TDR**: narzędzie uLAN-Cable-Tester (github gali-master) przez MDIO; `ULAN_PHY_ADDR=1`,
   kalibracja 97,4 jedn./m. Piotr robi kabel 10 m → pomiary: koniec wolny, koniec w switchu,
   powtórka; potem kafelek „Kabel (TDR)” uruchamiany, gdy nie ma linku.
-- **Bluetooth** widzi mniej urządzeń niż telefon (3 vs 9). Najpierw `sudo btmgmt find -l`: jeśli sprzęt
-  słyszy ~9 → przepisać skaner (LE-only, pełny duty cycle, lista na żywo); jeśli 3–4 → wyłączyć tryb BT.
 - **Wi-Fi**: test porównawczy z siecią `zdenki` (WPA3, nie wirtualny AP) vs `zdenki-smarthome`.
 - **Bateria**: zebrać dane z `battery.csv` (pełny cykl bez RPi Connect) → prawdziwy czas pracy;
   potem oszczędzanie energii (przyciemnianie ekranu, radia tylko w trybach Wi-Fi/BT).

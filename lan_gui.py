@@ -777,9 +777,9 @@ class ListPage(QWidget):
     def update_items(self, *args):
         """Odświeżenie w trakcie skanu: zostaje wybrane urządzenie i miejsce na liście."""
         sel = next((p.get("mac") for r, p in zip(self.rows, self.payloads) if r.hasFocus()), None)
-        pos = self.scroll.verticalScrollBar().value()
+        pos, at_top = self.scroll.verticalScrollBar().value(), self.current() == 0
         self.set_items(*args)
-        if pos > 0:                       # na samej górze zostajemy przy najsilniejszym
+        if pos > 0 or not at_top:         # nietknięta lista zostaje przy najsilniejszym
             i = next((i for i, p in enumerate(self.payloads) if p.get("mac") == sel), None)
             if i is not None:
                 self.rows[i].setFocus()

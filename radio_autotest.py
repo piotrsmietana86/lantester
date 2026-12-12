@@ -476,14 +476,14 @@ BT_COMPANIES = {0x004C: "Apple", 0x0006: "Microsoft", 0x0075: "Samsung", 0x00E0:
                 0x0087: "Garmin", 0x038F: "Xiaomi", 0x0157: "Huami (Amazfit)", 0x02E5: "Espressif",
                 0x0059: "Nordic Semiconductor", 0x000D: "Texas Instruments", 0x0171: "Amazon",
                 0x0499: "Ruuvi", 0x0131: "Cypress", 0x001D: "Qualcomm", 0x000F: "Broadcom",
-                0x0002: "Intel", 0x00D7: "Qualcomm", 0x0310: "SGL Italia", 0x0822: "Shelly",
+                0x0002: "Intel", 0x00D7: "Qualcomm", 0x0310: "SGL Italia", 0x0BA9: "Shelly",
                 0x0969: "Woan (SwitchBot)", 0x027D: "Huawei", 0x01DA: "Logitech", 0x0110: "Nippon Seiki",
                 0x0BDA: "Realtek", 0x0A12: "Cambridge Silicon Radio", 0x0030: "ST Microelectronics",
                 0x0047: "Sony Ericsson", 0x012D: "Sony", 0x0078: "Nike", 0x01A9: "Canon",
                 0x00C4: "LG Electronics", 0x0397: "LEGO", 0x0154: "Bose", 0x009E: "Bose",
                 0x0057: "Harman"}
 BT_UUID16 = {0xFE95: "Xiaomi", 0xFE2C: "Google (Fast Pair)", 0xFEAA: "Google (Eddystone)",
-             0xFCF1: "Google", 0xFE9F: "Google", 0xFD6F: "powiadomienia o narażeniu",
+             0xFCF1: "Google", 0xFEF3: "Google", 0xFCD2: "czujnik BTHome", 0xFE9F: "Google", 0xFD6F: "powiadomienia o narażeniu",
              0xFEED: "Tile", 0xFE07: "Sonos", 0xFDF0: "Google", 0xFD5A: "Samsung",
              0xFE03: "Amazon", 0xFE0F: "Philips (Hue)", 0x180F: "bateria", 0x181A: "czujnik środowiska",
              0x1812: "urządzenie HID", 0x180D: "tętno", 0x1816: "rower (prędkość)"}
