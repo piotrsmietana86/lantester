@@ -24,7 +24,8 @@ echo "== 3/6 Zgoda sudo tylko na silnik testów, bez hasła"
 RULE="$USR ALL=(root) NOPASSWD: /usr/bin/python3 $DEST/lan_autotest.py --stream"
 RULE2="$USR ALL=(root) NOPASSWD: /usr/bin/systemctl poweroff"     # wyłączenie przy pustej baterii
 R="$USR ALL=(root) NOPASSWD: /usr/bin/python3 $DEST/radio_autotest.py"
-printf '%s\n' "$RULE" "$RULE2" "$R --wifi-scan" "$R --wifi-stream" "$R --bt-scan" \
+RULE3="$USR ALL=(root) NOPASSWD: /usr/bin/python3 $DEST/lan_autotest.py --blink"   # dioda portu w switchu
+printf '%s\n' "$RULE" "$RULE2" "$RULE3" "$R --wifi-scan" "$R --wifi-stream" "$R --bt-scan" \
   | sudo tee /etc/sudoers.d/lantester >/dev/null
 sudo chmod 440 /etc/sudoers.d/lantester
 sudo visudo -cf /etc/sudoers.d/lantester

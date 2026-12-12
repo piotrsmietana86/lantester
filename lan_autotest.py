@@ -199,8 +199,85 @@ def t_link(ctx):
     if duplex != "Full":
         return Result("L1", "Link", FAIL, summary + " (half duplex!)", det)
     if sp < 1000:
+        mine = _speeds(out, r"Advertised link modes")
+        partner = _speeds(out, r"Link partner advertised link modes")
+        if 1000 in mine and 1000 in partner:
+            # Tryb uzgadniają pary 1-2 i 3-6, a 1 Gb/s wymaga wszystkich czterech. Obie strony
+            # oferują 1000, a link stanął niżej = karty zeszły z prędkości przez kabel.
+            det["_cable_suspect"] = True
+            det["note"] = (f"tester i switch oferują 1000 Mb/s, a link działa na {sp} – najpewniej kabel: "
+                           "przerwana lub źle zarobiona para 4-5 albo 7-8 (niebieska / brązowa), kabel "
+                           "na 2 parach albo uszkodzone gniazdo. Sprawdź innym kablem krosowym.")
+            return Result("L1", "Link", WARN, f"{sp} Mb/s, a switch umie 1000 – sprawdź kabel", det)
+        if partner and 1000 not in partner:
+            det["note"] = (f"druga strona oferuje najwyżej {max(partner)} Mb/s – to port lub urządzenie "
+                           "bez 1 Gb/s albo port z ręcznie ograniczoną prędkością")
+            return Result("L1", "Link", WARN, summary + f" (partner max {max(partner)})", det)
         return Result("L1", "Link", WARN, summary + " (poniżej 1 Gb/s)", det)
     return Result("L1", "Link", OK, summary, det)
+
+
+def _speeds(ethtool_out, header):
+    """Prędkości z listy trybów ethtool, np. {10, 100, 1000}."""
+    m = re.search(rf"^\s*{header}:(.*(?:\n\s+\d+base.*)*)", ethtool_out, re.M)
+    return {int(x) for x in re.findall(r"(\d+)base", m.group(1))} if m else set()
+
+
+BLINK_MAX_S, BLINK_OFF_S, BLINK_ON_S = 120, 2.0, 2.0
+
+
+def blink(ifname, emit):
+    """Mruganie diodą portu w switchu: karta na przemian wyłączana i włączana.
+    Kończy się na „stop” lub zamknięcie wejścia (np. aplikacja padła), najpóźniej po 2 min.
+    Łącze zawsze zostaje włączone."""
+    import select
+    import signal
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))      # sys.exit → finally
+
+    def carrier():
+        return sysfs(f"/sys/class/net/{ifname}/carrier", "0") == "1"
+
+    def stopped(wait):
+        if select.select([0], [], [], wait)[0]:
+            data = os.read(0, 64)
+            return not data or b"stop" in data
+        return False
+
+    def wait_link(limit, check_stop=True):
+        """Czeka na link; zwraca (jest link, prośba o koniec)."""
+        end = time.monotonic() + limit
+        while time.monotonic() < end and not carrier():
+            if check_stop:
+                if stopped(0.1):
+                    return carrier(), True
+            else:
+                time.sleep(0.1)
+        return carrier(), False
+
+    if not carrier():
+        emit({"type": "blink_done", "link": False, "count": 0, "error": "brak linku – podłącz kabel"})
+        return
+    t0, n, stop = time.monotonic(), 0, False
+    try:
+        while not stop and time.monotonic() - t0 < BLINK_MAX_S:
+            n += 1
+            emit({"type": "blink", "on": False, "count": n})
+            run(["ip", "link", "set", ifname, "down"])
+            stop = stopped(BLINK_OFF_S)
+            run(["ip", "link", "set", ifname, "up"])
+            if stop:
+                break
+            up, stop = wait_link(8)
+            if not up and not stop:
+                break                                          # kabel wypięty w trakcie
+            emit({"type": "blink", "on": True, "count": n})
+            stop = stop or stopped(BLINK_ON_S)
+    finally:
+        run(["ip", "link", "set", ifname, "up"])
+    up, _ = wait_link(8, check_stop=False)
+    if have("ethtool"):                                        # EEE ma zostać wyłączone
+        run(["ethtool", "--set-eee", ifname, "eee", "off"])
+    emit({"type": "blink_done", "link": up, "count": n})
 
 
 def t_autoneg(ctx):
@@ -709,6 +786,8 @@ def shorten(r):
             sp = re.sub(r"\D", "", d.get("speed") or "")
             L = [f"{sp} Mb/s", f"{d.get('duplex')} duplex",
                  "autoneg. " + ("wł." if d.get("auto_negotiation") == "on" else "wył.")]
+            if d.get("_cable_suspect"):
+                L = [f"{sp} Mb/s", "switch umie 1000", "→ sprawdź kabel", "(pary 4-5, 7-8)"]
         elif n == "Autonegocjacja":
             modes = d.get("partner_modes")
             if not modes:
@@ -914,6 +993,8 @@ def main():
     ap.add_argument("--json", action="store_true", help="wynik w JSON")
     ap.add_argument("--stream", action="store_true",
                     help="wyniki na bieżąco, jedna linia JSON na test (dla interfejsu)")
+    ap.add_argument("--blink", action="store_true",
+                    help="mrugaj diodą portu w switchu (link wł./wył.), Enter po „stop” kończy")
     ap.add_argument("--lldp-wait", type=int, default=LLDP_WAIT_S,
                     help=f"ile sekund czekać na LLDP (domyślnie {LLDP_WAIT_S})")
     args = ap.parse_args()
@@ -923,9 +1004,14 @@ def main():
     if not os.path.exists(f"/sys/class/net/{args.interface}"):
         sys.exit(f"Nie ma interfejsu {args.interface}")
 
+    def out(obj):
+        print(json.dumps(obj, ensure_ascii=False), flush=True)
+
+    if args.blink:
+        blink(args.interface, out)
+        return
+
     if args.stream:
-        def out(obj):
-            print(json.dumps(obj, ensure_ascii=False), flush=True)
         out({"type": "plan", "interface": args.interface,
              "tests": [{"layer": l, "name": n} for l, n in PLAN]})
         _, total = autotest(args.interface, args.lldp_wait,

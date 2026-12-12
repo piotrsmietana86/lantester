@@ -521,14 +521,16 @@ class ResultsPage(QWidget):
         fl = QHBoxLayout(foot)
         fl.setContentsMargins(10, 4, 10, 4)
         fl.setSpacing(8)
-        hint = QLabel("strzałki: wybór  Enter: szczegóły  Esc: wstecz")
+        hint = QLabel("Enter: szczegóły  Esc: wstecz")
         hint.setStyleSheet(f"font-family:'{MONO}'; font-size:11px; color:{MUTED};")
         fl.addWidget(hint, 1)
         self.save_btn = QPushButton("Zapisz (S)")
         self.save_btn.clicked.connect(app.save_report)
         self.again_btn = QPushButton("Powtórz (R)")
         self.again_btn.clicked.connect(lambda: app.start_test(app.kind))
-        for b in (self.save_btn, self.again_btn):
+        self.blink_btn = QPushButton("Mrugaj portem (M)")
+        self.blink_btn.clicked.connect(app.start_blink)
+        for b in (self.blink_btn, self.save_btn, self.again_btn):
             b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             b.setStyleSheet("font-size:12px; padding:4px 12px;")
             fl.addWidget(b)
@@ -915,6 +917,7 @@ class App(QMainWindow):
         self.dark_timer.setSingleShot(True)
         self.dark_timer.timeout.connect(self.screen_on)
         QApplication.instance().aboutToQuit.connect(self.on_quit)
+        self.blink_proc = None            # trwa mruganie portem – check_link wtedy nie reaguje
         self.bt_live = False              # trwa skan Bluetooth i lista czeka na wyniki
         self.wifi_session = None          # {"prev": nazwa, "connect_s": s} gdy łączyliśmy się sami
         self.pending_net = None
@@ -1011,6 +1014,9 @@ class App(QMainWindow):
 
     def on_quit(self):
         self.screen_on()
+        if self.blink_proc:                        # silnik sam włączy łącze po zamknięciu wejścia
+            self.blink_proc.write(b"stop\n")
+            self.blink_proc.waitForFinished(10000)
         if self.bt_live:                           # nie zostawiaj działającego skanu
             self.bt_live = False
             self.scan_proc.write(b"stop\n")
@@ -1073,7 +1079,60 @@ class App(QMainWindow):
     def _running(self):
         return self.proc is not None and self.proc.state() != QProcess.ProcessState.NotRunning
 
+    # --- mruganie diodą portu w switchu
+    def start_blink(self):
+        if self.blink_proc or self._running() or self.dark_pending or self.shutdown_left is not None:
+            return
+        if not self._carrier():
+            self.show_overlay("Brak linku\npodłącz kabel, żeby mrugać portem", 3000)
+            return
+        p = QProcess(self)
+        self.blink_proc, st = p, {"buf": b"", "last": None}
+        self.wait_ip_until = None
+        log_event("mruganie portem: start")
+
+        def on_out():
+            st["buf"] += bytes(p.readAllStandardOutput())
+            *lines, st["buf"] = st["buf"].split(b"\n")
+            for ln in lines:
+                try:
+                    st["last"] = m = json.loads(ln)
+                except json.JSONDecodeError:
+                    continue
+                if m["type"] == "blink" and self.shutdown_left is None:
+                    self.show_overlay(f"Dioda portu: {'ŚWIECI' if m['on'] else 'ZGASZONA'} · {m['count']}\n"
+                                      "szukaj w switchu portu, który gaśnie co kilka sekund\n"
+                                      "Dowolny klawisz lub dotyk kończy", 0)
+
+        def done(_code, _st):
+            on_out()
+            err = bytes(p.readAllStandardError()).decode(errors="replace").strip()
+            self.blink_proc = None
+            self.link_up = self._carrier()         # nasze mrugnięcia to nie nowe wpięcie kabla
+            if self.link_up:
+                self._write_baseline("od mrugania portem")
+            last = st["last"] or {}
+            log_event(f"mruganie portem: koniec, {last.get('count', 0)}×, link {'jest' if self.link_up else 'brak'}")
+            if self.shutdown_left is not None:
+                return
+            if last.get("type") != "blink_done":
+                self.show_overlay("Mruganie portem nie zadziałało\n"
+                                  + ("uruchom ponownie install.sh" if "sudo" in err.lower()
+                                     or "password" in err.lower() else err[-80:]), 5000, danger=True)
+            else:
+                self.show_overlay("Koniec mrugania – link wrócił\nadres IP wróci za kilka sekund"
+                                  if self.link_up else "Koniec mrugania\nbrak linku – sprawdź kabel", 3000)
+        p.readyReadStandardOutput.connect(on_out)
+        p.finished.connect(done)
+        p.start("sudo", ["-n", "/usr/bin/python3", ENGINE, "--blink"])
+
+    def stop_blink(self):
+        self.blink_proc.write(b"stop\n")
+        self.show_overlay("Kończę mruganie…\nczekam na powrót linku", 0)
+
     def check_link(self):
+        if self.blink_proc:
+            return
         up = self._carrier()
         if up and not self.link_up:
             self._write_baseline("od podłączenia kabla")
@@ -1208,6 +1267,8 @@ class App(QMainWindow):
     def run_test(self, kind):
         self.kind = kind
         self.results_page.bar.title.setText("LAN" if kind == "lan" else "Wi-Fi")
+        self.results_page.blink_btn.setVisible(kind == "lan")
+        self.results_page.blink_btn.setEnabled(False)
         self.plan, self.results, self.buf, self.done_s = [], {}, "", None
         self.results_page.set_rows([], {})
         self.results_page.save_btn.setEnabled(False)
@@ -1249,6 +1310,7 @@ class App(QMainWindow):
         self.screen_on()
         err = bytes(self.proc.readAllStandardError()).decode(errors="replace").strip()
         self.results_page.again_btn.setEnabled(True)
+        self.results_page.blink_btn.setEnabled(True)
         self.results_page.save_btn.setEnabled(bool(self.results))
         if self.kind == "wifi":
             self.end_wifi_session()
@@ -1570,6 +1632,9 @@ class App(QMainWindow):
             if self.dark or time.monotonic() - self.woke_at < 0.4:
                 self.screen_on()                   # ten dotyk / klawisz tylko budzi ekran
                 return True
+            if self.blink_proc:
+                self.stop_blink()
+                return True
             if self.dark_pending:                  # komunikat przed zgaśnięciem: Esc rezygnuje
                 if e.type() == QEvent.Type.KeyPress and e.key() == Qt.Key.Key_Escape:
                     self.notice_done(cancelled=True)
@@ -1650,6 +1715,8 @@ class App(QMainWindow):
                 self.start_test(self.kind)
             elif k == Qt.Key.Key_S:
                 self.save_report()
+            elif k == Qt.Key.Key_M and self.kind == "lan":
+                self.start_blink()
             else:
                 return False
             return True
