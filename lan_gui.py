@@ -17,6 +17,7 @@ a ten program działa jako zwykły użytkownik i tylko wyświetla wyniki.
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import threading
@@ -907,7 +908,7 @@ class App(QMainWindow):
         self.dark_timer = QTimer(self)
         self.dark_timer.setSingleShot(True)
         self.dark_timer.timeout.connect(self.screen_on)
-        QApplication.instance().aboutToQuit.connect(self.screen_on)
+        QApplication.instance().aboutToQuit.connect(self.on_quit)
         self.bt_live = False              # trwa skan Bluetooth i lista czeka na wyniki
         self.wifi_session = None          # {"prev": nazwa, "connect_s": s} gdy łączyliśmy się sami
         self.pending_net = None
@@ -959,9 +960,9 @@ class App(QMainWindow):
     def screen_off(self, seconds):
         try:
             # bezpiecznik: ekran wróci, nawet gdyby aplikacja w tym czasie padła
-            subprocess.Popen(["sh", "-c", f"sleep {seconds + 5}; wlopm --on '*'"],
-                             start_new_session=True, stdout=subprocess.DEVNULL,
-                             stderr=subprocess.DEVNULL)
+            self.dark_guard = subprocess.Popen(
+                ["sh", "-c", f"sleep {seconds + 5}; wlopm --on '*'"], start_new_session=True,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             if subprocess.run(["wlopm", "--off", "*"], capture_output=True, timeout=5).returncode:
                 return
         except (OSError, subprocess.SubprocessError):
@@ -975,9 +976,19 @@ class App(QMainWindow):
             return
         self.dark, self.woke_at = False, time.monotonic()
         try:
-            subprocess.run(["wlopm", "--on", "*"], capture_output=True, timeout=5)
+            r = subprocess.run(["wlopm", "--on", "*"], capture_output=True, timeout=5)
+            if r.returncode == 0:                  # bezpiecznik już zbędny (przerwałby następny skan)
+                os.killpg(self.dark_guard.pid, signal.SIGTERM)
+                self.dark_guard.wait(timeout=2)
         except (OSError, subprocess.SubprocessError):
             pass                                   # włączy go bezpiecznik
+
+    def on_quit(self):
+        self.screen_on()
+        if self.bt_live:                           # nie zostawiaj działającego skanu
+            self.bt_live = False
+            self.scan_proc.write(b"stop\n")
+            self.scan_proc.waitForFinished(2000)
 
     def show_overlay(self, text, ms=4000, danger=False):
         self.screen_on()                           # każdy komunikat musi być widoczny
