@@ -637,6 +637,7 @@ def _lldp_result(ctx, wait_s, iface, stp):
     det = {
         "protocol": iface.get("via"),
         "system_name": sysname,
+        "chassis_mac": chassis_mac,
         "system_description": ch.get("descr"),
         "port_id": port_id,
         "port_id_type": pid.get("type"),
@@ -661,13 +662,25 @@ def t_vlan(ctx):
     rc, out = run(["timeout", "-s", "INT", str(VLAN_CAPTURE_S),
                    "tcpdump", "-l", "-i", ctx.ifname, "-nn", "-e", "-c", "300", "vlan"],
                   timeout=VLAN_CAPTURE_S + 5)
-    ids = sorted({int(x) for x in re.findall(r"vlan (\d+)", out)})
+    ids, own = set(), set()
+    for line in out.splitlines():
+        m = re.search(r"> ([0-9a-f:]{17}),.*?\bvlan (\d+)", line)
+        if not m or m.group(2) == "0":                         # 0 = sam priorytet, bez VLAN-u
+            continue
+        # LLDP, STP i inne ramki tylko do sąsiada (01:80:c2:00:00:0x) oraz CDP: switch przedstawia
+        # się sam, a np. USW-Flex-Mini taguje je VLAN-em 1 na zwykłym porcie – to nie ruch VLAN-u.
+        # PVST+ (…cc:cd) zostaje: to naprawdę osobna ramka na każdy VLAN trunka.
+        link_local = m.group(1).startswith("01:80:c2:00:00:0") or m.group(1) == "01:00:0c:cc:cc:cc"
+        (own if link_local else ids).add(int(m.group(2)))
+    ids = sorted(ids)
+    det = {"tagged_vlans_seen": ids}
+    if own - set(ids):
+        det["own_frames"] = ("switch oznacza własne ramki (np. LLDP) jako VLAN "
+                             + ", ".join(map(str, sorted(own))) + " – nie liczone jako ruch VLAN-u")
     if not ids:
-        return Result("L2", "VLAN", OK, f"brak tagów w {VLAN_CAPTURE_S} s (port access)",
-                      {"tagged_vlans_seen": []})
-    return Result("L2", "VLAN", OK, "widoczne tagi: " + ", ".join(map(str, ids)),
-                  {"tagged_vlans_seen": ids,
-                   "note": "port przenosi ruch tagowany (trunk albo VLAN głosowy)"})
+        return Result("L2", "VLAN", OK, f"brak tagów w {VLAN_CAPTURE_S} s (port access)", det)
+    det["note"] = "port przenosi ruch tagowany (trunk albo VLAN głosowy)"
+    return Result("L2", "VLAN", OK, "widoczne tagi: " + ", ".join(map(str, ids)), det)
 
 
 def t_dhcp_servers(ctx):
@@ -973,6 +986,8 @@ def shorten(r):
             if d.get("port_source") == "STP":
                 pl += " (STP)"
             L = [d["system_name"], pl]
+            if d.get("chassis_mac"):            # nazwa bywa nieaktualna, MAC wskazuje egzemplarz
+                L.append(d["chassis_mac"])
             if d.get("system_description"):
                 L.append(str(d["system_description"]).split(",")[0])
             ips = [x.strip() for x in str(d.get("mgmt_ip") or "").split(",") if "." in x]

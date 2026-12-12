@@ -105,7 +105,8 @@ LABELS = {  # polskie nazwy pól w szczegółach
     "rx_crc_errors": "Błędy CRC", "rx_errors": "Błędy odbioru", "rx_dropped": "Odrzucone (rx)",
     "rx_frame_errors": "Błędy ramek", "rx_length_errors": "Błędy długości",
     "tx_errors": "Błędy nadawania", "tx_dropped": "Odrzucone (tx)", "collisions": "Kolizje",
-    "carrier_changes": "Zmiany linku", "protocol": "Protokół", "system_name": "Nazwa switcha",
+    "carrier_changes": "Zmiany linku", "protocol": "Protokół", "system_name": "Nazwa switcha", "chassis_mac": "MAC switcha",
+    "own_frames": "Ramki switcha",
     "system_description": "Opis switcha", "port_id": "ID portu", "port_id_type": "Typ ID portu",
     "port_description": "Opis portu", "pvid": "VLAN portu (PVID)",
     "mgmt_ip": "Adres zarządzania", "capabilities": "Możliwości", "ttl": "TTL",
@@ -464,6 +465,8 @@ class Tile(QPushButton):
         lay.addStretch()
         self.value = QLabel("trwa…")
         self.value.setWordWrap(True)
+        # treść nie może rozpychać kafelka (i całego okna) ponad szerokość ekranu
+        self.value.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         lay.addWidget(self.value)
         for w in (self.layer, self.status, self.name, self.value):
             w.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
@@ -505,7 +508,8 @@ class ResultsPage(QWidget):
         lay.setSpacing(0)
         self.bar = TopBar("LAN", on_back=app.go_home)
         self.state = QLabel("")
-        self.state.setStyleSheet(f"color:{MUTED}; font-size:12px;")
+        self.state.setStyleSheet(f"color:{MUTED}; font-size:11px;")
+        self.state.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.bar.layout().insertWidget(2, self.state, 1)
         lay.addWidget(self.bar)
 

@@ -94,6 +94,9 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
 - **Zasilanie**: z portu USB komputera (5 W) bateria praktycznie się nie ładuje przy włączonym testerze; ładowarka
   17 W daje ok. 46 %/h. Przy pustej baterii bez ładowarki tester wpada w pętlę restartów (2026-12-12).
   Wyłączając aplikację do testów zdalnych, pamiętać: nikt wtedy nie pilnuje baterii.
+- **Nazwa z LLDP to tylko to, co switch pamięta** (np. z dawnej adopcji w UniFi, do resetu fabrycznego); egzemplarz
+  identyfikuje MAC – jest na kafelku. Ramki LLDP z USW-Flex-Mini mają tag VLAN 1 na zwykłym porcie – test VLAN pomija
+  ramki link-local (01:80:c2:00:00:0x) i CDP.
 - „drop rx” to zwykle nieobsługiwane protokoły, nie błędy łącza.
 - Raspberry Pi nie ma zegara RTC – czas startu pochodzi z ostatniego zapisu (fake-hwclock).
 
