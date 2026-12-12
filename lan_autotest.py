@@ -37,6 +37,7 @@ TCP_TARGETS = [("1.1.1.1", 443), ("www.google.com", 443), ("www.google.com", 80)
 LLDP_WAIT_S = 35          # switche wysyłają LLDP zwykle co 30 s
 VLAN_CAPTURE_S = 8
 DHCP_DISCOVER_S = 5
+DHCP_TRIES = 3                         # pojedyncze zapytanie (broadcast) łatwo ginie, zwłaszcza w Wi-Fi
 ARP_SCAN_MIN_PREFIX = 22  # większych podsieci nie skanujemy (za długo)
 
 
@@ -445,15 +446,23 @@ def t_dhcp_servers(ctx):
     if not have("nmap"):
         return Result("L2", "Serwery DHCP", SKIP, "brak nmap")
     t0 = time.monotonic()
-    rc, out = run(["nmap", "-e", ctx.ifname, "--script", "broadcast-dhcp-discover",
-                   "--script-args", f"broadcast-dhcp-discover.timeout={DHCP_DISCOVER_S}s"],
-                  timeout=DHCP_DISCOVER_S + 25)
-    servers = sorted(set(re.findall(r"Server Identifier:\s*(\S+)", out)))
+    for tries in range(1, DHCP_TRIES + 1):
+        rc, out = run(["nmap", "-e", ctx.ifname, "--script", "broadcast-dhcp-discover",
+                       "--script-args", f"broadcast-dhcp-discover.timeout={DHCP_DISCOVER_S}s"],
+                      timeout=DHCP_DISCOVER_S + 25)
+        servers = sorted(set(re.findall(r"Server Identifier:\s*(\S+)", out)))
+        if servers:
+            break
     offers = re.findall(r"IP Offered:\s*(\S+)", out)
-    det = {"servers": servers, "offered": offers,
+    det = {"servers": servers, "offered": offers, "probes": tries,
            "probe_s": round(time.monotonic() - t0, 1)}
     if not servers:
-        return Result("L2", "Serwery DHCP", FAIL, "żaden serwer nie odpowiedział", det)
+        lease = ctx.dhcp_opts.get("dhcp_server_identifier")
+        if lease:                              # adres mamy z DHCP, więc serwer w sieci jest
+            det["note"] = (f"tester ma adres przydzielony przez {lease}, ale serwer nie odpowiedział "
+                           f"na {tries} zapytania kontrolne")
+            return Result("L2", "Serwery DHCP", WARN, f"{lease} nie odpowiada na sondę", det)
+        return Result("L2", "Serwery DHCP", FAIL, f"żaden serwer nie odpowiedział ({tries} próby)", det)
     if len(servers) > 1:
         return Result("L2", "Serwery DHCP", WARN,
                       f"{len(servers)} serwery odpowiadają: " + ", ".join(servers), det)
@@ -747,6 +756,8 @@ def shorten(r):
         elif n == "Serwery DHCP":
             srv = d.get("servers") or []
             L = [{0: "brak serwera", 1: "1 serwer"}.get(len(srv), f"{len(srv)} serwery!")]
+            if not srv and r.status == WARN:           # adres z DHCP jest, tylko sonda bez odpowiedzi
+                L = ["adres z DHCP jest,", "ale serwer nie", "odpowiada na sondę"]
             L += srv[:3]
             if d.get("offered"):
                 off = d["offered"][0] if isinstance(d["offered"], list) else d["offered"]

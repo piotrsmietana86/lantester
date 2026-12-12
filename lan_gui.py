@@ -110,7 +110,7 @@ LABELS = {  # polskie nazwy pól w szczegółach
     "port_description": "Opis portu", "pvid": "VLAN portu (PVID)",
     "mgmt_ip": "Adres zarządzania", "capabilities": "Możliwości", "ttl": "TTL",
     "tagged_vlans_seen": "Widoczne tagi VLAN", "servers": "Serwery DHCP",
-    "offered": "Oferowane adresy", "probe_s": "Czas sondy [s]", "hosts": "Urządzenia",
+    "offered": "Oferowane adresy", "probes": "Wysłane zapytania", "probe_s": "Czas sondy [s]", "hosts": "Urządzenia",
     "duplicates": "Konflikty IP", "ip": "Adres IP", "prefix": "Maska (prefiks)",
     "gateway": "Brama", "dns": "Serwery DNS", "dhcp_server": "Serwer DHCP",
     "lease_s": "Dzierżawa [s]", "domain": "Domena", "loss_pct": "Straty [%]",
