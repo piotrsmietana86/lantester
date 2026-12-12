@@ -16,14 +16,16 @@ a ten program działa jako zwykły użytkownik i tylko wyświetla wyniki.
 
 import json
 import os
+import re
 import subprocess
 import sys
+import threading
 import time
 
-from PySide6.QtCore import QEvent, QProcess, QSize, Qt, QTimer
+from PySide6.QtCore import QEvent, QObject, QProcess, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QFont, QFontMetrics, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QApplication, QFrame, QGridLayout, QHBoxLayout, QLabel, QListWidget,
+    QApplication, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
     QListWidgetItem, QMainWindow, QPushButton, QScrollArea, QScroller,
     QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
 )
@@ -55,6 +57,10 @@ def log_event(msg):
     except OSError:
         pass
 ENGINE = os.path.join(HERE, "lan_autotest.py")
+RADIO = os.path.join(HERE, "radio_autotest.py")
+WIFI_IF = "wlan0"
+TMP_CON = "lantester-tmp"
+ENGINE_CMD = {"lan": [ENGINE, "--stream"], "wifi": [RADIO, "--wifi-stream"]}
 REPORT_DIR = os.path.expanduser("~/raporty")
 
 # ------------------------------------------------------------------ wygląd
@@ -111,6 +117,24 @@ LABELS = {  # polskie nazwy pól w szczegółach
     "stp_version": "Wersja STP", "period": "Okres liczenia",
     "sent": "Wysłano pakietów", "lost_seq": "Zgubione (nr pakietu)",
     "eee_local": "EEE na testerze", "eee_partner": "EEE oferowane przez switch",
+    # Wi-Fi
+    "signal_dbm": "Sygnał [dBm]", "signal_avg_dbm": "Sygnał średni [dBm]", "quality": "Ocena",
+    "tx_rate": "Nadawanie", "rx_rate": "Odbiór", "tx_retries": "Powtórzenia (tx)",
+    "tx_failed": "Nieudane (tx)", "retry_pct": "Powtórzenia [%]", "channel": "Kanał",
+    "band": "Pasmo", "freq_mhz": "Częstotliwość [MHz]", "width_mhz": "Szerokość [MHz]",
+    "bssid": "BSSID (adres AP)", "ap_vendor": "Producent AP", "standard": "Standard",
+    "beacon_int": "Interwał beacon [TU]", "dtim": "DTIM", "neighbours_same_channel": "Inne AP na kanale",
+    "neighbours_strong": "…w tym silne (≥ −75 dBm)", "stations": "Klienci AP",
+    "utilization_pct": "Zajętość kanału [%]", "security": "Zabezpieczenia", "pmf": "Ochrona ramek (PMF)",
+    "tkip": "TKIP (stary szyfr)", "wps": "WPS", "warnings": "Ostrzeżenia",
+    "other_aps": "Inne AP tej sieci", "roaming_kvr": "Roaming 802.11k/v/r",
+    "ssid": "Nazwa sieci (SSID)", "signal": "Sygnał [dBm]", "freq": "Częstotliwość [MHz]",
+    "width": "Szerokość [MHz]", "vendor": "Producent", "hidden": "Ukryta", "connected": "Połączony",
+    "k": "802.11k", "v": "802.11v", "r": "802.11r", "connect_s": "Czas łączenia [s]",
+    # Bluetooth
+    "mac": "Adres", "name": "Nazwa", "rssi": "Sygnał [dBm]", "address_type": "Rodzaj adresu",
+    "kind": "Typ urządzenia", "company": "Producent (z ogłoszenia)", "paired": "Sparowany",
+    "tx_power": "Moc nadawania", "services": "Usługi",
 }
 
 
@@ -385,9 +409,8 @@ class HomePage(QWidget):
         grid.setSpacing(14)
         self.tiles = []
         for key, name, sub, cb in (("1", "LAN", "eth0 · autotest L1–L4", app.start_lan),
-                                   ("2", "Wi-Fi", "w przygotowaniu", lambda: app.soon("Wi-Fi")),
-                                   ("3", "Bluetooth", "w przygotowaniu",
-                                    lambda: app.soon("Bluetooth"))):
+                                   ("2", "Wi-Fi", "skan · autotest", app.open_wifi),
+                                   ("3", "Bluetooth", "skan urządzeń", app.start_bt_scan)):
             b = QPushButton(f"{name}\n")
             b.setObjectName("tile")
             b.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
@@ -499,7 +522,7 @@ class ResultsPage(QWidget):
         self.save_btn = QPushButton("Zapisz (S)")
         self.save_btn.clicked.connect(app.save_report)
         self.again_btn = QPushButton("Powtórz (R)")
-        self.again_btn.clicked.connect(app.start_lan)
+        self.again_btn.clicked.connect(lambda: app.start_test(app.kind))
         for b in (self.save_btn, self.again_btn):
             b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             b.setStyleSheet("font-size:12px; padding:4px 12px;")
@@ -560,7 +583,9 @@ class DetailPage(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
-        self.bar = TopBar("", on_back=app.go_results)
+        self.app = app
+        self.back_cb = app.go_results
+        self.bar = TopBar("", on_back=lambda: self.back_cb())
         lay.addWidget(self.bar)
         self.head = QFrame()
         self.head.setFixedHeight(36)
@@ -572,16 +597,19 @@ class DetailPage(QWidget):
         self.scroll.setWidgetResizable(True)
         touch_scroll(self.scroll)
         lay.addWidget(self.scroll, 1)
-        lay.addWidget(Footer("↑↓ przewijanie   ← / Esc: kafelki"))
+        self.foot = Footer("↑↓ przewijanie   ← / Esc: kafelki")
+        lay.addWidget(self.foot)
 
-    def show_result(self, layer, name, r):
+    def show_result(self, layer, name, r, back=None, hint=None, header=None):
+        self.back_cb = back or self.app.go_results
+        self.foot.findChild(QLabel).setText(hint or "↑↓ przewijanie   ← / Esc: kafelki")
         self.bar.title.setText(name)
         while self.hl.count():
             w = self.hl.takeAt(0).widget()
             if w:
                 w.deleteLater()
         self.hl.addWidget(pill(r["status"]))
-        info = QLabel(f"Warstwa {layer[1:]} · {r['summary']} · {fmt_dur(r.get('duration_s'))}")
+        info = QLabel(header or f"Warstwa {layer[1:]} · {r['summary']} · {fmt_dur(r.get('duration_s'))}")
         info.setStyleSheet(f"color:{MUTED}; font-size:13px; border:none;")
         self.hl.addWidget(info, 1)
 
@@ -625,6 +653,196 @@ class DetailPage(QWidget):
         sb.setValue(sb.value() + dy)
 
 
+class BigButtonsPage(QWidget):
+    """Menu trybu: kilka dużych przycisków (jak ekran startowy) + linia stanu."""
+
+    def __init__(self, app, title, buttons, foot):
+        super().__init__()
+        self.setObjectName("page")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        self.bar = TopBar(title, on_back=app.go_home)
+        lay.addWidget(self.bar)
+        self.state = QLabel("")
+        self.state.setWordWrap(True)
+        self.state.setStyleSheet(f"color:{MUTED}; font-size:13px; padding:8px 16px 0 16px;")
+        lay.addWidget(self.state)
+        row = QHBoxLayout()
+        row.setContentsMargins(16, 12, 16, 16)
+        row.setSpacing(14)
+        self.tiles = []
+        for key, name, sub, cb in buttons:
+            b = QPushButton(name)
+            b.setObjectName("tile")
+            b.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+            b.clicked.connect(cb)
+            inner = QVBoxLayout(b)
+            k = QLabel(key)
+            k.setStyleSheet(f"color:{MUTED}; font:13px '{MONO}'; background:transparent;")
+            inner.addWidget(k, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+            inner.addStretch()
+            sl = QLabel(sub)
+            sl.setWordWrap(True)
+            sl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            sl.setStyleSheet(f"color:{MUTED}; font-size:12px; background:transparent;")
+            inner.addWidget(sl)
+            row.addWidget(b)
+            self.tiles.append(b)
+        lay.addLayout(row, 1)
+        lay.addWidget(Footer(foot))
+
+
+class Row(QPushButton):
+    """Wiersz listy (sieć Wi-Fi / urządzenie BT): tytuł + wartość z prawej, opis pod spodem."""
+
+    def __init__(self, title, right, sub, color):
+        super().__init__()
+        self.setObjectName("row")
+        self.setMinimumHeight(52)
+        self.setStyleSheet(
+            f"QPushButton#row {{ background:{PANEL2}; border:1px solid {LINE}; border-left:5px solid {color};"
+            f" border-radius:6px; text-align:left; }}"
+            f"QPushButton#row:focus {{ border:2px solid #ffffff; border-left:5px solid {color}; }}")
+        g = QGridLayout(self)
+        g.setContentsMargins(10, 4, 10, 4)
+        g.setVerticalSpacing(1)
+        t = QLabel(title)
+        t.setStyleSheet(f"color:{TEXT}; font-size:14px; font-weight:700; background:transparent;")
+        r = QLabel(right)
+        r.setStyleSheet(f"color:{color}; font:bold 13px '{MONO}'; background:transparent;")
+        sb = QLabel(sub)
+        sb.setStyleSheet(f"color:{MUTED}; font-size:11px; background:transparent;")
+        for w in (t, r, sb):
+            w.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        g.addWidget(t, 0, 0)
+        g.addWidget(r, 0, 1, Qt.AlignmentFlag.AlignRight)
+        g.addWidget(sb, 1, 0, 1, 2)
+        g.setColumnStretch(0, 1)
+
+
+class ListPage(QWidget):
+    """Przewijana lista wierszy (wyniki skanu Wi-Fi / Bluetooth)."""
+
+    def __init__(self, app, title):
+        super().__init__()
+        self.app = app
+        self.setObjectName("page")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        self.back_cb = app.go_home
+        self.bar = TopBar(title, on_back=lambda: self.back_cb())
+        lay.addWidget(self.bar)
+        self.summary = QLabel("")
+        self.summary.setWordWrap(True)
+        self.summary.setStyleSheet(f"color:{TEXT}; font-size:12px; padding:5px 12px;"
+                                   f" border-bottom:1px solid {LINE};")
+        lay.addWidget(self.summary)
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        touch_scroll(self.scroll)
+        lay.addWidget(self.scroll, 1)
+        self.foot = Footer("")
+        lay.addWidget(self.foot)
+        self.rows, self.payloads, self.on_open = [], [], None
+        self.data = None
+
+    def set_items(self, summary, items, on_open, hint, data=None):
+        self.summary.setText(summary)
+        self.foot.findChild(QLabel).setText(hint)
+        self.on_open, self.data = on_open, data
+        body = QWidget()
+        body.setObjectName("page")
+        v = QVBoxLayout(body)
+        v.setContentsMargins(8, 6, 8, 6)
+        v.setSpacing(5)
+        self.rows, self.payloads = [], []
+        for it in items:
+            r = Row(it["title"], it["right"], it["sub"], it["color"])
+            r.clicked.connect(lambda _=False, p=it["payload"]: self.on_open(p))
+            v.addWidget(r)
+            self.rows.append(r)
+            self.payloads.append(it["payload"])
+        if not items:
+            e = QLabel("Nic nie znaleziono.")
+            e.setStyleSheet(f"color:{MUTED}; padding:20px;")
+            v.addWidget(e)
+        v.addStretch()
+        self.scroll.setWidget(body)
+        if self.rows:
+            self.rows[0].setFocus()
+
+    def current(self):
+        return next((i for i, r in enumerate(self.rows) if r.hasFocus()), 0)
+
+    def move(self, dy):
+        if not self.rows:
+            return
+        i = max(0, min(len(self.rows) - 1, self.current() + dy))
+        self.rows[i].setFocus()
+        self.scroll.ensureWidgetVisible(self.rows[i], 0, 20)
+
+    def open_current(self):
+        if self.rows:
+            self.on_open(self.payloads[self.current()])
+
+
+class PasswordPage(QWidget):
+    def __init__(self, app):
+        super().__init__()
+        self.app = app
+        self.setObjectName("page")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        self.bar = TopBar("Hasło Wi-Fi", on_back=app.back_to_wifi_list)
+        lay.addWidget(self.bar)
+        box = QVBoxLayout()
+        box.setContentsMargins(24, 24, 24, 24)
+        box.setSpacing(12)
+        self.label = QLabel("")
+        self.label.setWordWrap(True)
+        self.label.setStyleSheet(f"color:{TEXT}; font-size:15px;")
+        box.addWidget(self.label)
+        self.edit = QLineEdit()
+        self.edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self.edit.setStyleSheet(f"font:18px '{MONO}'; padding:8px; background:{PANEL2};"
+                                f" color:{TEXT}; border:1px solid {ACCENT}; border-radius:6px;")
+        self.edit.returnPressed.connect(app.wifi_password_entered)
+        box.addWidget(self.edit)
+        self.note = QLabel("Hasło trafia tylko do tymczasowego profilu sieci, który tester "
+                           "usuwa po teście.")
+        self.note.setWordWrap(True)
+        self.note.setStyleSheet(f"color:{MUTED}; font-size:12px;")
+        box.addWidget(self.note)
+        box.addStretch()
+        lay.addLayout(box, 1)
+        lay.addWidget(Footer("Enter: połącz i testuj · Tab: pokaż/ukryj · Esc: wstecz"))
+
+    def ask(self, net):
+        self.label.setText(f"Sieć: <b>{net['ssid']}</b> · {net['security']}<br>"
+                           f"AP {net['bssid']} · kanał {net['channel']} · {net['signal']} dBm")
+        self.edit.clear()
+        self.edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self.edit.setFocus()
+
+    def toggle_echo(self):
+        pw = QLineEdit.EchoMode.Password
+        self.edit.setEchoMode(QLineEdit.EchoMode.Normal if self.edit.echoMode() == pw else pw)
+
+
+class Bg(QObject):
+    """Przekazuje wynik zadania z wątku w tle do wątku interfejsu."""
+    done = Signal(object, object)
+
+
+def sig_color(dbm):
+    if dbm is None:
+        return "#3a4552"
+    return "#3fb950" if dbm >= -67 else "#d29922" if dbm >= -75 else "#f85149"
+
+
 class MessagePage(QWidget):
     def __init__(self, app):
         super().__init__()
@@ -652,8 +870,21 @@ class App(QMainWindow):
         self.results_page = ResultsPage(self)
         self.detail = DetailPage(self)
         self.msg = MessagePage(self)
-        for p in (self.home, self.results_page, self.detail, self.msg):
+        self.wifi_menu = BigButtonsPage(self, "Wi-Fi", (
+            ("1", "Skan sieci", "sieci w pobliżu, kanały,\nzabezpieczenia · połącz i testuj", self.start_wifi_scan),
+            ("2", "Autotest", "bieżące połączenie Wi-Fi:\nradio + L2–L4", lambda: self.start_test("wifi"))),
+            "1–2 lub dotyk · Esc: wstecz")
+        self.list_page = ListPage(self, "")
+        self.pw_page = PasswordPage(self)
+        for p in (self.home, self.results_page, self.detail, self.msg, self.wifi_menu,
+                  self.list_page, self.pw_page):
             self.stack.addWidget(p)
+        self.kind = "lan"
+        self.bg = Bg()
+        self.bg.done.connect(lambda cb, res: cb(res))
+        self.scan_proc = None
+        self.wifi_session = None          # {"prev": nazwa, "connect_s": s} gdy łączyliśmy się sami
+        self.pending_net = None
 
         self.plan, self.results = [], {}
         self.proc, self.t0, self.done_s = None, 0.0, None
@@ -777,7 +1008,9 @@ class App(QMainWindow):
         if self.wait_ip_until and (self._has_ipv4() or time.monotonic() > self.wait_ip_until):
             self.wait_ip_until = None
             self.overlay.hide()
-            if AUTO_TEST and not self._running() and self.shutdown_left is None:
+            cur = self.stack.currentWidget()
+            lan_ctx = cur is self.home or (cur in (self.results_page, self.detail) and self.kind == "lan")
+            if AUTO_TEST and lan_ctx and not self._running() and self.shutdown_left is None:
                 self.start_lan()
 
     # --- bateria
@@ -854,14 +1087,20 @@ class App(QMainWindow):
             return                                   # test jeszcze trwa
         layer, name = self.plan[idx]
         self.last_idx = idx
+        self.pending_net = None
         self.detail.show_result(layer, name, r)
         self.stack.setCurrentWidget(self.detail)
 
     # --- autotest
     def start_lan(self):
+        self.start_test("lan")
+
+    def start_test(self, kind):
         if self.proc and self.proc.state() != QProcess.ProcessState.NotRunning:
             self.go_results()
             return
+        self.kind = kind
+        self.results_page.bar.title.setText("LAN" if kind == "lan" else "Wi-Fi")
         self.plan, self.results, self.buf, self.done_s = [], {}, "", None
         self.results_page.set_rows([], {})
         self.results_page.save_btn.setEnabled(False)
@@ -874,7 +1113,7 @@ class App(QMainWindow):
         self.t0 = time.monotonic()
         self.ticker.start(500)
         self.update_state()
-        self.proc.start("sudo", ["-n", "/usr/bin/python3", ENGINE, "--stream"])
+        self.proc.start("sudo", ["-n", "/usr/bin/python3", *ENGINE_CMD[kind]])
 
     def on_output(self):
         self.buf += bytes(self.proc.readAllStandardOutput()).decode(errors="replace")
@@ -898,6 +1137,9 @@ class App(QMainWindow):
         err = bytes(self.proc.readAllStandardError()).decode(errors="replace").strip()
         self.results_page.again_btn.setEnabled(True)
         self.results_page.save_btn.setEnabled(bool(self.results))
+        if self.kind == "wifi" and self.wifi_session:
+            sess, self.wifi_session = self.wifi_session, None
+            self.restore_wifi(sess)
         if self.aborted:
             self.aborted = False
             self.results_page.state.setText("przerwany – kabel odłączony")
@@ -906,7 +1148,7 @@ class App(QMainWindow):
             hint = ("Brak uprawnień do uruchomienia testów.\nUruchom ponownie install.sh."
                     if "password" in err.lower() or "sudo" in err.lower() else err[-300:])
             self.results_page.state.setText("Autotest nie wystartował")
-            self.msg.bar.title.setText("LAN · błąd")
+            self.msg.bar.title.setText(("LAN" if self.kind == "lan" else "Wi-Fi") + " · błąd")
             self.msg.text.setText(hint or f"Silnik testów zakończył się kodem {code}.")
             self.stack.setCurrentWidget(self.msg)
             return
@@ -926,20 +1168,230 @@ class App(QMainWindow):
             head = f"{len(self.results)}/{n} · {t:.0f} s"
         else:
             head = f"{self.done_s:.1f} s".replace(".", ",")
+        if self.kind == "wifi" and getattr(self, "last_connect_s", None):
+            tail += f" · połącz. {self.last_connect_s:.1f} s".replace(".", ",")
         self.results_page.state.setText(head + tail)
 
-    def save_report(self):
-        if not self.results:
-            return
+    def _write_json(self, prefix, data):
         os.makedirs(REPORT_DIR, exist_ok=True)
-        path = os.path.join(REPORT_DIR, time.strftime("lan_%Y%m%d_%H%M%S.json"))
-        data = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "duration_s": self.done_s,
-                "results": [self.results.get(i) for i in range(len(self.plan))]}
+        path = os.path.join(REPORT_DIR, time.strftime(f"{prefix}_%Y%m%d_%H%M%S.json"))
         with open(path, "w") as f:
             json.dump(data, f, ensure_ascii=False, indent=2)
             f.flush()
             os.fsync(f.fileno())
-        self.results_page.state.setText("Zapisano: " + path.replace(os.path.expanduser("~"), "~"))
+        return path.replace(os.path.expanduser("~"), "~")
+
+    def save_report(self):
+        if not self.results:
+            return
+        data = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "kind": self.kind,
+                "duration_s": self.done_s,
+                "results": [self.results.get(i) for i in range(len(self.plan))]}
+        self.results_page.state.setText("Zapisano: " + self._write_json(self.kind, data))
+
+    # ================================================================ Wi-Fi / Bluetooth
+    def run_bg(self, fn, cb):
+        def work():
+            try:
+                res = fn()
+            except Exception as e:  # noqa: BLE001
+                res = e
+            self.bg.done.emit(cb, res)
+        threading.Thread(target=work, daemon=True).start()
+
+    def run_json(self, args, cb, busy_text):
+        """Jednorazowe polecenie silnika (skan) – wynik to jeden obiekt JSON."""
+        if self.scan_proc and self.scan_proc.state() != QProcess.ProcessState.NotRunning:
+            return
+        self.show_overlay(busy_text, 0)
+        p = QProcess(self)
+        self.scan_proc = p
+
+        def done(code, _st):
+            self.overlay.hide()
+            out = bytes(p.readAllStandardOutput()).decode(errors="replace").strip().splitlines()
+            err = bytes(p.readAllStandardError()).decode(errors="replace").strip()
+            try:
+                data = json.loads(out[-1]) if out else None
+            except json.JSONDecodeError:
+                data = None
+            if data is None:
+                self.msg.bar.title.setText("Błąd")
+                self.msg.text.setText(("Brak uprawnień – uruchom ponownie install.sh."
+                                       if "sudo" in err.lower() or "password" in err.lower()
+                                       else err[-300:]) or f"Kod {code}")
+                self.stack.setCurrentWidget(self.msg)
+                return
+            cb(data)
+        p.finished.connect(done)
+        p.start("sudo", ["-n", "/usr/bin/python3", RADIO, *args])
+
+    def wifi_status_text(self):
+        try:
+            out = subprocess.run(["nmcli", "-t", "-f", "GENERAL.CONNECTION,IP4.ADDRESS",
+                                  "device", "show", WIFI_IF], capture_output=True, text=True,
+                                 timeout=3).stdout
+        except (OSError, subprocess.SubprocessError):
+            return "Stan Wi-Fi nieznany."
+        con = re.search(r"GENERAL.CONNECTION:(.*)", out)
+        ip = re.search(r"IP4.ADDRESS\[1\]:(\S+)", out)
+        con = con.group(1).strip() if con else ""
+        if not con or con == "--":
+            return "Wi-Fi: brak połączenia. Wybierz „Skan sieci”, żeby połączyć się z siecią."
+        return f"Wi-Fi połączone: {con}" + (f" · {ip.group(1)}" if ip else "")
+
+    def open_wifi(self):
+        self.wifi_menu.state.setText(self.wifi_status_text())
+        self.stack.setCurrentWidget(self.wifi_menu)
+        self.wifi_menu.tiles[0].setFocus()
+
+    # --- skan Wi-Fi
+    def start_wifi_scan(self):
+        self.run_json(["--wifi-scan"], self.show_wifi_scan, "Skanuję sieci Wi-Fi…\n(ok. 5 s)")
+
+    def show_wifi_scan(self, data):
+        nets = data.get("networks", [])
+        self.last_wifi_scan = data
+        pb = data.get("per_band", {})
+        summ = (f"{len(nets)} AP · " + " · ".join(f"{b}: {n}" for b, n in pb.items()) +
+                f"<br>Najmniej zajęte: <b>2,4 GHz → kanał {data.get('best24')}</b> · "
+                f"<b>5 GHz → kanał {data.get('best5')}</b> (bez DFS)")
+        if data.get("note"):
+            summ += f"<br><span style='color:#d29922'>{data['note']}</span>"
+        items = []
+        for n in nets:
+            sub = f"k. {n['channel']} · {n['band']} · {n['width']} MHz · {n['security']} · {n['standard']}"
+            if n.get("connected"):
+                sub = "● połączony · " + sub
+            if n["warnings"]:
+                sub += "  ⚠ " + ", ".join(n["warnings"])
+            items.append({"title": n["ssid"] or "(ukryta sieć)",
+                          "right": f"{n['signal']} dBm" if n["signal"] is not None else "?",
+                          "sub": sub, "color": sig_color(n["signal"]), "payload": n})
+        self.list_page.bar.title.setText("Wi-Fi · skan")
+        self.list_page.back_cb = self.open_wifi
+        self.list_page.set_items(summ, items, self.open_wifi_net,
+                                 "↑↓ wybór · Enter: szczegóły · R: skanuj ponownie · S: zapisz · Esc: wstecz",
+                                 data)
+        self.list_kind = "wifi"
+        self.stack.setCurrentWidget(self.list_page)
+
+    def back_to_wifi_list(self):
+        self.stack.setCurrentWidget(self.list_page)
+
+    def open_wifi_net(self, n):
+        det = {k: n.get(k) for k in ("ssid", "bssid", "vendor", "signal", "channel", "band", "freq",
+                                     "width", "standard", "security", "pmf", "tkip", "wps",
+                                     "stations", "utilization_pct", "k", "v", "r", "hidden")}
+        for k in ("tkip", "wps", "k", "v", "r", "hidden"):
+            det[k] = "tak" if det[k] else "nie"
+        det["warnings"] = ", ".join(n["warnings"]) or "brak"
+        status = "BŁĄD" if n["security"].startswith(("otwarta", "WEP")) else \
+                 "UWAGA" if n["warnings"] else "OK"
+        can = n["ssid"] and not n["security"].startswith("WPA2/3-Enterprise")
+        hint = ("↑↓ przewijanie · Enter: połącz i testuj · Esc: lista" if can
+                else "↑↓ przewijanie · Esc: lista (tej sieci tester nie połączy)")
+        self.pending_net = n if can else None
+        self.detail.show_result("L1", n["ssid"] or "(ukryta sieć)",
+                                {"status": status, "summary": "", "details": det},
+                                back=self.back_to_wifi_list, hint=hint,
+                                header=f"{n['signal']} dBm · kanał {n['channel']} · {n['security']}")
+        self.stack.setCurrentWidget(self.detail)
+
+    # --- łączenie z wybraną siecią
+    def wifi_connect_chosen(self):
+        n = self.pending_net
+        if not n:
+            return
+        if n["security"].startswith("otwarta") or n["security"].startswith("OWE"):
+            self.wifi_do_connect(n, "")
+        else:
+            self.pw_page.ask(n)
+            self.stack.setCurrentWidget(self.pw_page)
+
+    def wifi_password_entered(self):
+        pw = self.pw_page.edit.text()
+        if len(pw) < 8 and not self.pending_net["security"].startswith("WEP"):
+            self.pw_page.note.setText("Hasło WPA ma co najmniej 8 znaków.")
+            return
+        self.pw_page.edit.clear()
+        self.wifi_do_connect(self.pending_net, pw)
+
+    def wifi_do_connect(self, n, pw):
+        self.show_overlay(f"Łączę z „{n['ssid']}”…\nna czas testu tester rozłączy bieżące Wi-Fi", 0)
+        log_event(f"Wi-Fi: łączę z {n['ssid']} ({n['bssid']})")
+        self.run_bg(lambda: nm_connect(n, pw), self.wifi_connected)
+
+    def wifi_connected(self, res):
+        self.overlay.hide()
+        if isinstance(res, Exception) or not res.get("ok"):
+            err = str(res) if isinstance(res, Exception) else res.get("error", "?")
+            log_event(f"Wi-Fi: nie połączono: {err}")
+            self.msg.bar.title.setText("Wi-Fi · nie połączono")
+            self.msg.text.setText(f"Nie udało się połączyć.\n\n{err}\n\n"
+                                  "Najczęściej: złe hasło albo za słaby sygnał.")
+            self.stack.setCurrentWidget(self.msg)
+            return
+        self.last_connect_s = res["connect_s"]
+        self.wifi_session = res
+        log_event(f"Wi-Fi: połączono w {res['connect_s']:.1f} s")
+        QTimer.singleShot(1500, lambda: self.start_test("wifi"))   # chwila na DHCP/trasy
+
+    def restore_wifi(self, sess):
+        prev = sess.get("prev")
+        self.show_overlay("Przywracam poprzednie Wi-Fi" + (f" ({prev})" if prev else "") + "…", 4000)
+        self.run_bg(lambda: nm_restore(prev), lambda _r: None)
+
+    # --- Bluetooth
+    def start_bt_scan(self):
+        self.run_json(["--bt-scan"], self.show_bt_scan, "Skanuję Bluetooth…\n(ok. 15 s)")
+
+    def show_bt_scan(self, data):
+        if data.get("error"):
+            self.msg.bar.title.setText("Bluetooth")
+            self.msg.text.setText(data["error"])
+            self.stack.setCurrentWidget(self.msg)
+            return
+        devs = data.get("devices", [])
+        ad = data.get("adapter", {})
+        pub = sum(1 for d in devs if d["address_type"] == "publiczny")
+        summ = (f"{len(devs)} urządzeń w {data.get('seconds')} s · {pub} z adresem publicznym · "
+                f"{len(devs) - pub} z losowym<br>Adapter testera: {ad.get('address') or '?'}")
+        items = []
+        for d in devs:
+            who = d.get("company") or d.get("vendor") or ""
+            sub = " · ".join(x for x in (d["kind"], who, d["address_type"], d["mac"]) if x)
+            items.append({"title": d["name"] or "(bez nazwy)",
+                          "right": f"{d['rssi']} dBm" if d["rssi"] is not None else "?",
+                          "sub": sub, "color": sig_color(d["rssi"]), "payload": d})
+        self.list_page.bar.title.setText("Bluetooth · skan")
+        self.list_page.back_cb = self.go_home
+        self.list_page.set_items(summ, items, self.open_bt_dev,
+                                 "↑↓ wybór · Enter: szczegóły · R: skanuj ponownie · S: zapisz · Esc: wstecz",
+                                 data)
+        self.list_kind = "bt"
+        self.stack.setCurrentWidget(self.list_page)
+
+    def open_bt_dev(self, d):
+        det = dict(d)
+        det["paired"] = "tak" if d["paired"] else "nie"
+        det["connected"] = "tak" if d["connected"] else "nie"
+        if d["address_type"] != "publiczny":
+            det["note"] = ("adres losowy – telefony i opaski zmieniają go co kilkanaście minut "
+                           "dla prywatności, dlatego producent jest znany tylko z ogłoszenia")
+        self.pending_net = None
+        self.detail.show_result("L1", d["name"] or "(bez nazwy)",
+                                {"status": "OK", "summary": "", "details": det},
+                                back=lambda: self.stack.setCurrentWidget(self.list_page),
+                                hint="↑↓ przewijanie · Esc: lista",
+                                header=f"{d['rssi']} dBm · {d['mac']}")
+        self.stack.setCurrentWidget(self.detail)
+
+    def save_list(self):
+        data = self.list_page.data
+        if data:
+            path = self._write_json("wifi_skan" if self.list_kind == "wifi" else "bt_skan", data)
+            self.list_page.summary.setText(self.list_page.summary.text() + f"<br>Zapisano: {path}")
 
     # --- klawiatura (filtr na całą aplikację: listy i przyciski nie "zjadają" klawiszy)
     def eventFilter(self, obj, e):
@@ -951,6 +1403,45 @@ class App(QMainWindow):
         k, cur = e.key(), self.stack.currentWidget()
         if self.shutdown_left is not None and k == Qt.Key.Key_Escape:
             self.cancel_shutdown()
+            return True
+        if cur is self.pw_page:
+            if k == Qt.Key.Key_Escape:
+                self.back_to_wifi_list()
+                return True
+            if k == Qt.Key.Key_Tab:
+                self.pw_page.toggle_echo()
+                return True
+            return False                          # resztę klawiszy dostaje pole hasła
+        if cur is self.wifi_menu:
+            if k in (Qt.Key.Key_1, Qt.Key.Key_2):
+                self.wifi_menu.tiles[0 if k == Qt.Key.Key_1 else 1].click()
+            elif k in (Qt.Key.Key_Left, Qt.Key.Key_Right):
+                t = self.wifi_menu.tiles
+                i = next((n for n, x in enumerate(t) if x.hasFocus()), 0)
+                t[(i + (1 if k == Qt.Key.Key_Right else -1)) % len(t)].setFocus()
+            elif k in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
+                next((x for x in self.wifi_menu.tiles if x.hasFocus()), self.wifi_menu.tiles[0]).click()
+            elif k in (Qt.Key.Key_Escape, Qt.Key.Key_Backspace):
+                self.go_home()
+            else:
+                return False
+            return True
+        if cur is self.list_page:
+            lp = self.list_page
+            if k == Qt.Key.Key_Down:
+                lp.move(1)
+            elif k == Qt.Key.Key_Up:
+                lp.move(-1)
+            elif k in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space, Qt.Key.Key_Right):
+                lp.open_current()
+            elif k in (Qt.Key.Key_Escape, Qt.Key.Key_Backspace, Qt.Key.Key_Left):
+                lp.back_cb()
+            elif k == Qt.Key.Key_R:
+                (self.start_wifi_scan if self.list_kind == "wifi" else self.start_bt_scan)()
+            elif k == Qt.Key.Key_S:
+                self.save_list()
+            else:
+                return False
             return True
         if cur is self.home:
             idx = {Qt.Key.Key_1: 0, Qt.Key.Key_2: 1, Qt.Key.Key_3: 2}.get(k)
@@ -977,7 +1468,7 @@ class App(QMainWindow):
             elif k in (Qt.Key.Key_Escape, Qt.Key.Key_Backspace):
                 self.go_home()
             elif k == Qt.Key.Key_R and rp.again_btn.isEnabled():
-                self.start_lan()
+                self.start_test(self.kind)
             elif k == Qt.Key.Key_S:
                 self.save_report()
             else:
@@ -985,7 +1476,10 @@ class App(QMainWindow):
             return True
         if cur is self.detail:
             if k in (Qt.Key.Key_Left, Qt.Key.Key_Escape, Qt.Key.Key_Backspace):
-                self.go_results()
+                self.detail.back_cb()
+            elif k in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and self.pending_net \
+                    and self.detail.back_cb == self.back_to_wifi_list:
+                self.wifi_connect_chosen()
             elif k == Qt.Key.Key_Down:
                 self.detail.scroll_by(40)
             elif k == Qt.Key.Key_Up:
@@ -997,6 +1491,57 @@ class App(QMainWindow):
             self.go_home()
             return True
         return False
+
+
+# ------------------------------------------------------------------ NetworkManager
+def _nm(*args, timeout=40):
+    p = subprocess.run(["nmcli", *args], capture_output=True, text=True, timeout=timeout)
+    return p.returncode, (p.stdout + p.stderr).strip()
+
+
+def nm_active_wifi():
+    rc, out = _nm("-t", "-f", "GENERAL.CONNECTION", "device", "show", WIFI_IF, timeout=5)
+    m = re.search(r"GENERAL.CONNECTION:(.*)", out)
+    name = m.group(1).strip() if m else ""
+    return None if name in ("", "--", TMP_CON) else name
+
+
+def nm_connect(n, pw):
+    """Tymczasowy profil przypięty do wybranego AP (BSSID). Zwraca czas połączenia."""
+    prev = nm_active_wifi()
+    _nm("connection", "delete", TMP_CON, timeout=10)
+    args = ["connection", "add", "type", "wifi", "ifname", WIFI_IF, "con-name", TMP_CON,
+            "ssid", n["ssid"], "802-11-wireless.bssid", n["bssid"],
+            "connection.autoconnect", "no", "ipv6.method", "ignore"]
+    sec = n["security"]
+    if sec.startswith("WPA3"):
+        args += ["wifi-sec.key-mgmt", "sae", "wifi-sec.psk", pw]
+    elif sec.startswith(("WPA2", "WPA (")):
+        args += ["wifi-sec.key-mgmt", "wpa-psk", "wifi-sec.psk", pw]
+    elif sec.startswith("WEP"):
+        args += ["wifi-sec.key-mgmt", "none", "wifi-sec.wep-key0", pw]
+    elif sec.startswith("OWE"):
+        args += ["wifi-sec.key-mgmt", "owe"]
+    rc, out = _nm(*args, timeout=10)
+    if rc != 0:
+        return {"ok": False, "error": out[-200:], "prev": prev}
+    t0 = time.monotonic()
+    rc, out = _nm("--wait", "30", "connection", "up", TMP_CON)
+    dt = time.monotonic() - t0
+    if rc != 0:
+        _nm("connection", "delete", TMP_CON, timeout=10)
+        if prev:
+            _nm("connection", "up", prev)
+        return {"ok": False, "error": out.splitlines()[-1][-200:] if out else "?", "prev": prev}
+    return {"ok": True, "connect_s": dt, "prev": prev}
+
+
+def nm_restore(prev):
+    _nm("connection", "down", TMP_CON, timeout=15)
+    _nm("connection", "delete", TMP_CON, timeout=10)
+    if prev:
+        _nm("connection", "up", prev)
+    return True
 
 
 def main():

@@ -55,6 +55,11 @@ sudo -n /usr/bin/python3 /opt/lantester/lan_autotest.py --stream > "$OUT/autotes
   || echo "autotest zakończony z błędem (szczegóły w autotest.err)"
 [ -s "$OUT/autotest.err" ] || rm -f "$OUT/autotest.err"
 
+echo "== Skan Wi-Fi i Bluetooth"
+sudo -n /usr/bin/python3 /opt/lantester/radio_autotest.py --wifi-scan > "$OUT/wifi_skan.json" 2>/dev/null || rm -f "$OUT/wifi_skan.json"
+sudo -n /usr/bin/python3 /opt/lantester/radio_autotest.py --wifi-stream > "$OUT/wifi_autotest.jsonl" 2>/dev/null || true
+sudo -n /usr/bin/python3 /opt/lantester/radio_autotest.py --bt-scan > "$OUT/bt_skan.json" 2>/dev/null || rm -f "$OUT/bt_skan.json"
+
 echo "== Zrzut ekranu"
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 if [ -z "${WAYLAND_DISPLAY:-}" ]; then
