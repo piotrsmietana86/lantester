@@ -917,6 +917,7 @@ class App(QMainWindow):
         self.dark_timer.setSingleShot(True)
         self.dark_timer.timeout.connect(self.screen_on)
         QApplication.instance().aboutToQuit.connect(self.on_quit)
+        self.probing = False              # silnik sprawdza kabel – link chwilowo znika
         self.blink_proc = None            # trwa mruganie portem – check_link wtedy nie reaguje
         self.bt_live = False              # trwa skan Bluetooth i lista czeka na wyniki
         self.wifi_session = None          # {"prev": nazwa, "connect_s": s} gdy łączyliśmy się sami
@@ -1133,7 +1134,7 @@ class App(QMainWindow):
         self.show_overlay("Kończę mruganie…\nczekam na powrót linku", 0)
 
     def check_link(self):
-        if self.blink_proc:
+        if self.blink_proc or self.probing:
             return
         up = self._carrier()
         if up and not self.link_up:
@@ -1300,6 +1301,13 @@ class App(QMainWindow):
                 if self.kind == "wifi" and msg["idx"] in (8, 10) and msg.get("status") != "POMINIĘTO":
                     msg["details"] = {**(msg.get("details") or {}), "screen": "wyłączony" if self.dark
                                       else "włączony – zakłóca radio, straty mogą być zawyżone"}
+            elif msg.get("type") == "probe":       # silnik na chwilę zrywa link, szukając winy kabla
+                self.probing = msg["active"]
+                if self.probing:
+                    self.show_overlay("Link wolniejszy niż 1 Gb/s\nsprawdzam, czy to kabel, czy port…", 0)
+                else:
+                    self.overlay.hide()
+                    self._write_baseline("od podłączenia kabla")
             elif msg.get("type") == "done":
                 self.done_s = msg.get("duration_s")
             self.results_page.set_rows(self.plan, self.results)
@@ -1309,6 +1317,7 @@ class App(QMainWindow):
 
     def on_finished(self, code, _status):
         self.ticker.stop()
+        self.probing = False
         self.screen_on()
         err = bytes(self.proc.readAllStandardError()).decode(errors="replace").strip()
         self.results_page.again_btn.setEnabled(True)

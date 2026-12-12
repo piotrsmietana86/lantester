@@ -164,6 +164,7 @@ class Ctx:
         self.ip = self.prefix = self.gateway = None
         self.dns = []
         self.dhcp_opts = {}
+        self.partner_1000 = None               # wynik cable_probe()
         rc, out = run(["ip", "-4", "-o", "addr", "show", "dev", ifname])
         m = re.search(r"inet (\d+\.\d+\.\d+\.\d+)/(\d+)", out)
         if m:
@@ -202,14 +203,14 @@ def t_link(ctx):
     if sp < 1000:
         mine = _speeds(out, r"Advertised link modes")
         partner = _speeds(out, r"Link partner advertised link modes")
-        if 1000 in mine and 1000 in partner:
+        if 1000 in mine and (1000 in partner or ctx.partner_1000):
             # Tryb uzgadniają pary 1-2 i 3-6, a 1 Gb/s wymaga wszystkich czterech. Obie strony
             # oferują 1000, a link stanął niżej = karty zeszły z prędkości przez kabel.
             det["_cable_suspect"] = True
-            det["note"] = (f"tester i switch oferują 1000 Mb/s, a link działa na {sp} – najpewniej kabel: "
+            det["note"] = (f"port switcha umie 1000 Mb/s, a link działa na {sp} – ogranicza go kabel: "
                            "przerwana lub źle zarobiona para 4-5 albo 7-8 (niebieska / brązowa), kabel "
                            "na 2 parach albo uszkodzone gniazdo. Sprawdź innym kablem krosowym.")
-            return Result("L1", "Link", WARN, f"{sp} Mb/s, a switch umie 1000 – sprawdź kabel", det)
+            return Result("L1", "Link", WARN, f"{sp} Mb/s, a switch umie 1000 – kabel", det)
         if mine and 1000 not in mine:              # pozostałość po przerwanym mruganiu portem
             restore_speed(ctx.ifname)
             det["note"] = "karta testera miała wyłączone 1000 Mb/s – przywrócone, powtórz test"
@@ -232,6 +233,91 @@ BLINK_MAX_S, BLINK_OFF_S = 120, 0.1
 # (prędkość, ile sekund świeci): 3 szybkie błyski 100 Mb/s, potem dłuższy 1 Gb/s. Wiele switchy
 # pokazuje prędkość kolorem diody, więc port mruga np. 3× pomarańczowo i 1× zielono.
 BLINK_PATTERN = ((100, 0.8), (100, 0.8), (100, 0.8), (1000, 2.5))
+
+
+class Mii:
+    """Odczyt / zapis rejestrów układu PHY: mii(rejestr) albo mii(rejestr, wartość). Wymaga roota."""
+
+    def __init__(self, ifname):
+        self.name = ifname.encode()
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.phy = 0
+        self.phy = self._io(0x8947, 0)[0]                      # SIOCGMIIPHY
+
+    def _io(self, cmd, reg, val=0):
+        req = struct.pack("16s4H", self.name, self.phy, reg, val, 0) + b"\0" * 8
+        return struct.unpack_from("4H", fcntl.ioctl(self.sock, cmd, req), 16)
+
+    def __call__(self, reg, val=None):
+        return self._io(0x8948 if val is None else 0x8949, reg, val or 0)[3]
+
+
+CABLE_FILE = "/run/lantester-cable.json"
+
+
+def cable_probe(ctx, event):
+    """Link wolniejszy niż 1 Gb/s, a switch nie oferuje 1000: wolny port czy zły kabel?
+    Na kablu bez 4 sprawnych par switch po kilku nieudanych próbach sam przestaje oferować
+    1000 i po fakcie wygląda jak port 100 Mb/s. Uzgadniamy więc łącze od nowa i patrzymy,
+    czy na początku ogłasza 1000. Zwraca True (umie 1000) / False / None (nie sprawdzono)."""
+    ifname = ctx.ifname
+    rc, out = run(["ethtool", ifname])
+    sp = re.search(r"Speed: (\d+)", out)
+    mine, partner = (_speeds(out, h) for h in ("Advertised link modes", "Link partner advertised link modes"))
+    if not sp or int(sp.group(1)) >= 1000 or 1000 not in mine or not partner or 1000 in partner:
+        return None
+    changes = lambda: int(sysfs(f"/sys/class/net/{ifname}/carrier_changes", "0") or 0)  # noqa: E731
+    try:
+        with open(CABLE_FILE) as f:                            # ten sam link już sprawdzony
+            c = json.load(f)
+        if c["ifname"] == ifname and c["carrier_changes"] == changes():
+            return c["partner_1000"]
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    event({"type": "probe", "active": True})
+    seen, mii = False, None
+    try:
+        mii = Mii(ifname)
+        mii(0, 0x0800)
+        time.sleep(0.3)
+        mii(9, 0x0300)
+        mii(0, 0x1200)
+        end = time.monotonic() + 8
+        while time.monotonic() < end:
+            mii(1)
+            up = mii(1) & 0x0004
+            if mii(10) & 0x0C00:                               # partner ogłasza 1000BASE-T
+                seen = True
+                break
+            if up:
+                break
+            time.sleep(0.02)
+        if seen:                                               # nie czekaj na kolejne próby 1 Gb/s
+            mii(0, 0x0800)
+            time.sleep(0.1)
+            mii(9, 0)
+            mii(0, 0x1200)
+        time.sleep(1.2)                                        # system zauważa zmianę do 1 s później
+        end = time.monotonic() + 15
+        while time.monotonic() < end and sysfs(f"/sys/class/net/{ifname}/carrier", "0") != "1":
+            time.sleep(0.1)
+    except OSError:
+        return None
+    finally:
+        if mii:
+            mii(9, 0x0300)                                     # na przyszłe uzgodnienia, bez zrywania linku
+        event({"type": "probe", "active": False})
+    time.sleep(0.8)                                            # GUI zapisuje nowy punkt odniesienia liczników
+    if ctx.ip:
+        end = time.monotonic() + 12
+        while time.monotonic() < end and not Ctx(ifname).gateway:
+            time.sleep(0.5)
+    try:
+        with open(CABLE_FILE, "w") as f:
+            json.dump({"ifname": ifname, "carrier_changes": changes(), "partner_1000": seen}, f)
+    except OSError:
+        pass
+    return seen
 
 
 def restore_speed(ifname):
@@ -270,15 +356,7 @@ def blink(ifname, emit):
     if not carrier():
         emit({"type": "blink_done", "link": False, "count": 0, "error": "brak linku – podłącz kabel"})
         return
-    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-
-    req = struct.pack("16s4H", ifname.encode(), 0, 0, 0, 0) + b"\0" * 8
-    phy = struct.unpack_from("H", fcntl.ioctl(sock, 0x8947, req), 16)[0]
-
-    def mii(reg, val=None):
-        """Odczyt / zapis rejestru układu PHY (SIOCGMIIREG / SIOCSMIIREG)."""
-        req = struct.pack("16s4H", ifname.encode(), phy, reg, val or 0, 0) + b"\0" * 8
-        return struct.unpack_from("4H", fcntl.ioctl(sock, 0x8948 if val is None else 0x8949, req), 16)[3]
+    mii = Mii(ifname)
 
     def phy_link(limit):
         """Link prosto z PHY – system zauważa go nawet sekundę później. (jest link, prośba o koniec)"""
@@ -322,12 +400,12 @@ def blink(ifname, emit):
                 if stop:
                     break
     finally:
-        mii(9, 0x0300)
-        restore_speed(ifname)
+        # na słabym kablu od razu 100 Mb/s – inaczej link wraca dopiero po kilkunastu sekundach
+        mii(9, 0x0300 if gigabit else 0)
         mii(0, 0x1200)
-        sock.close()
-    time.sleep(0.5)
-    up, _ = wait_link(8, check_stop=False)
+        time.sleep(1.2)
+        up, _ = wait_link(10, check_stop=False)
+        mii(9, 0x0300)                                         # na przyszłe uzgodnienia
     emit({"type": "blink_done", "link": up, "count": n, "gigabit": gigabit})
 
 
@@ -956,7 +1034,7 @@ PLAN = [("L1", "Link"), ("L1", "Autonegocjacja"), ("L1", "Błędy karty"),
         ("L3", "Internet"), ("L4", "Porty TCP")]
 
 
-def autotest(ifname, lldp_wait, on_result=None):
+def autotest(ifname, lldp_wait, on_result=None, on_event=None):
     """Wykonuje testy. on_result(idx, Result) jest wołane, gdy test się skończy
     (idx = pozycja w PLAN). Zwraca (lista wyników w kolejności PLAN, czas)."""
     t_start = time.monotonic()
@@ -973,6 +1051,10 @@ def autotest(ifname, lldp_wait, on_result=None):
         return r
 
     ctx = Ctx(ifname)
+    partner_1000 = cable_probe(ctx, on_event or (lambda e: None))
+    if partner_1000 is not None:
+        ctx = Ctx(ifname)                      # adres i trasy mogły wrócić dopiero po próbie
+        ctx.partner_1000 = partner_1000
     link = timed(t_link, ctx)
     results = [link]
     emit(0, link)
@@ -1066,7 +1148,7 @@ def main():
         out({"type": "plan", "interface": args.interface,
              "tests": [{"layer": l, "name": n} for l, n in PLAN]})
         _, total = autotest(args.interface, args.lldp_wait,
-                            lambda i, r: out({"type": "result", "idx": i, **asdict(r)}))
+                            lambda i, r: out({"type": "result", "idx": i, **asdict(r)}), out)
         out({"type": "done", "duration_s": round(total, 1)})
         return
 

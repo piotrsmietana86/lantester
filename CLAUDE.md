@@ -82,7 +82,10 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
   Test Wi-Fi w aplikacji też gasi ekran (do końca pomiarów L3/L4); `report.sh` uruchamia silnik bez gaszenia. Wi-Fi nie wpływa wyraźnie na skan BT.
 - **Autostart aplikacji**: `~/.config/autostart/lantester.desktop` (z `install.sh`); druga instancja sama się zamyka
   (`lantester-gui.lock`), więc po aktualizacji najpierw zamknąć starą (Ctrl+Q).
-- **Link < 1000 przy obu stronach oferujących 1000** = podejrzany kabel (pary 4-5 / 7-8) – ocena w `t_link`.
+- **Link < 1000: kabel czy port?** Na kablu 2-parowym switch (USW-Flex-Mini) 3× próbuje 1 Gb/s, potem przestaje go
+  oferować i `ethtool` pokazuje „partner max 100”. Dlatego `cable_probe` uzgadnia link od nowa i patrzy w rejestr 10 PHY,
+  czy partner na początku ogłasza 1000 (ok. 2 s); wynik w `/run/lantester-cable.json` ważny dla tego samego `carrier_changes`.
+  GUI dostaje zdarzenia `probe` i nie reaguje wtedy na znikający link.
 - **Mruganie portem** (`--blink`, klawisz M na wynikach LAN): PHY sterowany rejestrami MII; wzór `BLINK_PATTERN`:
   3 krótkie błyski 100 Mb/s + 1 długi 1 Gb/s (na USW-Flex-Mini: pomarańczowa / zielona); gdy 1 Gb/s nie wstaje – same krótkie.
   Dioda gaśnie od razu, świeci dowolnie długo, ale zapala się najwcześniej po ok. 1,6 s (1 Gb/s: 3,4 s;
