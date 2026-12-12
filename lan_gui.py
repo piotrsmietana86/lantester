@@ -596,6 +596,8 @@ class DetailPage(QWidget):
         g.setColumnStretch(1, 1)             # wartości zaraz za etykietami, nie od połowy ekranu
         row = 0
         for k, v in (r.get("details") or {}).items():
+            if k.startswith("_"):
+                continue                          # pola pomocnicze silnika
             kl = QLabel(LABELS.get(k, k))
             kl.setStyleSheet(f"color:{MUTED};")
             kl.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)

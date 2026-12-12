@@ -234,8 +234,14 @@ def eee_info(ifname):
              "włączone – aktywne" if "- active" in st else "włączone – nieaktywne")
     pm = partner.group(1).split() if partner else []
     pm = [m for m in pm if re.match(r"\d+base", m)]
-    return {"eee_local": local,
-            "eee_partner": ", ".join(pm) if pm else "switch nie oferuje EEE"}
+    if pm:
+        partner_txt = ", ".join(pm)
+    elif local == "wyłączone":
+        # przy wyłączonym EEE karta nie wymienia informacji o EEE ze switchem
+        partner_txt = "nieznane (EEE wyłączone na testerze)"
+    else:
+        partner_txt = "switch nie oferuje EEE"
+    return {"eee_local": local, "eee_partner": partner_txt}
 
 
 COUNTER_KEYS = ["rx_crc_errors", "rx_errors", "rx_dropped", "rx_frame_errors",
@@ -268,7 +274,9 @@ def t_counters(ctx):
         vals = {k: max(0, now[k] - bl["counters"][k]) for k in COUNTER_KEYS}
         since = time.strftime("%H:%M:%S", time.localtime(bl["t"])) if bl["t"] else "?"
         vals["period"] = f"{bl['label'] or 'od podłączenia kabla'} ({since})"
-        summary = f"CRC {vals['rx_crc_errors']} · drop {vals['rx_dropped']} · od podłączenia"
+        short_lbl = "od startu aplikacji" if "aplikacji" in (bl["label"] or "") else "od podłączenia"
+        vals["_short_period"] = short_lbl
+        summary = f"CRC {vals['rx_crc_errors']} · drop {vals['rx_dropped']} · {short_lbl}"
     else:
         vals = dict(now)
         vals["carrier_changes"] = flaps
@@ -703,7 +711,7 @@ def shorten(r):
                  f"błędy tx {d.get('tx_errors', 0)}",
                  f"kolizje {d.get('collisions', 0)}",
                  (f"zmiany linku {d['carrier_changes']}" if "carrier_changes" in d
-                  else "od podłączenia")]
+                  else d.get("_short_period", "od podłączenia"))]
         elif n == "Switch (LLDP)":
             if "system_name" not in d:
                 if d.get("stp_bridge"):
