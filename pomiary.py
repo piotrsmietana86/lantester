@@ -1,0 +1,200 @@
+#!/usr/bin/env python3
+"""Zapisane pomiary gniazd: plik na gniazdo, folder na dzień, wysyłka do prywatnego repo raportów.
+
+Na testerze:  ~/.local/share/lantester/gniazda/RRRR-MM-DD/GGMMSS_salon-1.json
+W repo:       pomiary/RRRR-MM-DD/… + README.md z tabelą dnia
+
+  python3 pomiary.py --wyslij     wysyła wszystko, co jeszcze nie poszło
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import unicodedata
+
+HOME = os.path.expanduser("~")
+BASE = os.path.join(HOME, ".local/share/lantester/gniazda")
+REPO_DIR = os.path.join(HOME, "lantester-raporty")
+DAY = re.compile(r"\d{4}-\d\d-\d\d")
+
+
+def slug(name):
+    s = unicodedata.normalize("NFKD", name.replace("ł", "l").replace("Ł", "L"))
+    s = s.encode("ascii", "ignore").decode().lower()
+    return re.sub(r"[^a-z0-9]+", "-", s).strip("-")[:40] or "gniazdo"
+
+
+def summarize(results):
+    """Najważniejsze rzeczy z wyniku testu – do listy i tabeli."""
+    by = {r["name"]: r for r in results if r}
+
+    def det(n):
+        return (by.get(n) or {}).get("details") or {}
+    sw, link = det("Switch (LLDP)"), det("Link")
+    n = {s: [r["name"] for r in results if r and r["status"] == s] for s in ("OK", "UWAGA", "BŁĄD")}
+    return {"status": "BŁĄD" if n["BŁĄD"] else "UWAGA" if n["UWAGA"] else "OK",
+            "ok": len(n["OK"]), "total": len(results), "warn": n["UWAGA"], "fail": n["BŁĄD"],
+            "speed": re.sub(r"\D", "", str(link.get("speed") or "")),
+            "switch": sw.get("system_name") or "", "switch_mac": sw.get("chassis_mac") or "",
+            "port": sw.get("port_label") or "", "ip": det("Adres IP").get("ip") or ""}
+
+
+def save(name, when, duration_s, results, clock_ok=True):
+    """Zapisuje pomiar (when = „RRRR-MM-DD GG:MM:SS”, chwila końca testu).
+
+    Ten sam test zapisany drugi raz pod inną nazwą = zmiana nazwy, nie drugi wpis.
+    """
+    day, hms = when.split(" ")
+    ident = hms.replace(":", "")
+    folder = os.path.join(BASE, day)
+    os.makedirs(folder, exist_ok=True)
+    rec = {"name": name, "time": when, "clock_ok": clock_ok, "duration_s": duration_s,
+           **summarize(results), "results": results}
+    path = os.path.join(folder, f"{ident}_{slug(name)}.json")
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(rec, f, ensure_ascii=False, indent=1)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+    for old in os.listdir(folder):
+        if old.startswith(ident + "_") and os.path.join(folder, old) != path:
+            os.remove(os.path.join(folder, old))
+    unmark_sent(path)
+    return path
+
+
+def load(limit=300):
+    """Pomiary od najnowszego; każdy ma dodatkowo „path” i „sent”."""
+    out, sent = [], sent_set()
+    days = sorted((d for d in os.listdir(BASE) if DAY.fullmatch(d)), reverse=True) if os.path.isdir(BASE) else []
+    for d in days:
+        for f in sorted(os.listdir(os.path.join(BASE, d)), reverse=True):
+            if not f.endswith(".json"):
+                continue
+            path = os.path.join(BASE, d, f)
+            try:
+                with open(path) as fh:
+                    rec = json.load(fh)
+            except (OSError, ValueError):
+                continue
+            rec.update(path=path, sent=f"{d}/{f}" in sent)
+            out.append(rec)
+            if len(out) >= limit:
+                return out
+    return out
+
+
+def suggest(recs, today, when=None):
+    """Podpowiedź nazwy: ten sam test → jego nazwa; „salon 1” → „salon 2”; pierwszy w dniu → „gniazdo 1”."""
+    same = next((r for r in recs if r["time"] == when), None)
+    if same:
+        return same["name"]
+    day = [r for r in recs if r["time"].startswith(today)]
+    if not day:
+        return "gniazdo 1"
+    used = {r["name"].lower() for r in day}
+    m = re.fullmatch(r"(.*?)(\d+)", day[0]["name"])
+    base, n = (m.group(1), int(m.group(2)) + 1) if m else (day[0]["name"] + " ", 2)
+    while f"{base}{n}".lower() in used:
+        n += 1
+    return f"{base}{n}"
+
+
+# ---------------------------------------------------------------- wysyłka
+def sent_set():
+    try:
+        with open(os.path.join(BASE, "wyslane.json")) as f:
+            return set(json.load(f))
+    except (OSError, ValueError):
+        return set()
+
+
+def _write_sent(items):
+    tmp = os.path.join(BASE, "wyslane.json.tmp")
+    with open(tmp, "w") as f:
+        json.dump(sorted(items), f)
+    os.replace(tmp, tmp[:-4])
+
+
+def unmark_sent(path):
+    s, key = sent_set(), os.path.relpath(path, BASE)
+    if key in s:
+        _write_sent(s - {key})
+
+
+def day_table(day, recs):
+    """README.md dnia – GitHub pokazuje go od razu po wejściu do folderu."""
+    def c(x):
+        return str(x or "–").replace("|", "\\|").replace("\n", " ")
+    L = [f"# Pomiary gniazd · {day}", "",
+         "| Godzina | Gniazdo | Switch | Port | Prędkość | Adres IP | Wynik | Uwagi |",
+         "|---|---|---|---|---|---|---|---|"]
+    for r in sorted(recs, key=lambda r: r["time"]):
+        icon = {"OK": "✅", "UWAGA": "⚠️", "BŁĄD": "❌"}[r["status"]]
+        notes = ["błąd: " + x for x in r["fail"]] + ["uwaga: " + x for x in r["warn"]]
+        if not r.get("clock_ok", True):
+            notes.append("zegar testera nie był ustawiony")
+        L.append(f"| {r['time'][11:16]} | **{c(r['name'])}** | {c(r['switch'] or r['switch_mac'])} | {c(r['port'])} | "
+                 f"{r['speed'] + ' Mb/s' if r['speed'] else '–'} | {c(r['ip'])} | {icon} {r['ok']}/{r['total']} OK | "
+                 f"{c(', '.join(notes))} |")
+    return "\n".join(L) + "\n"
+
+
+def _git(*args, ssh="", timeout=60):
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0",
+           "GIT_SSH_COMMAND": "ssh -o BatchMode=yes -o ConnectTimeout=8 " + ssh}
+    p = subprocess.run(["git", "-C", REPO_DIR, *args], capture_output=True, text=True, timeout=timeout, env=env)
+    return p.returncode, (p.stdout + p.stderr).strip()
+
+
+def send():
+    """Zwraca (kod, komunikat): 0 = wysłane."""
+    recs = load(100000)
+    todo = [r for r in recs if not r["sent"]]
+    if not todo:
+        return 0, "Wszystko jest już wysłane"
+    if not os.path.isdir(os.path.join(REPO_DIR, ".git")):
+        return 1, "Brak repozytorium raportów na testerze (report_setup.sh, potem report.sh)"
+    for day in sorted({r["time"][:10] for r in todo}):
+        dst = os.path.join(REPO_DIR, "pomiary", day)
+        os.makedirs(dst, exist_ok=True)
+        mine = [r for r in recs if r["time"][:10] == day]
+        names = {os.path.basename(r["path"]) for r in mine}
+        idents = {n.split("_")[0] for n in names}
+        for old in os.listdir(dst):                       # ten sam pomiar pod dawną nazwą
+            if old.endswith(".json") and old not in names and old.split("_")[0] in idents:
+                os.remove(os.path.join(dst, old))
+        for r in mine:
+            shutil.copyfile(r["path"], os.path.join(dst, os.path.basename(r["path"])))
+        with open(os.path.join(dst, "README.md"), "w") as f:
+            f.write(day_table(day, mine))
+    _git("add", "-A", "pomiary")
+    if _git("diff", "--cached", "--quiet", "--", "pomiary")[0]:
+        rc, out = _git("-c", "user.name=lan-tester", "-c", "user.email=lan-tester@localhost", "commit", "-qm",
+                       f"Pomiary gniazd: {len(todo)}", "--", "pomiary")
+        if rc:
+            return 1, "Nie udało się przygotować wysyłki: " + out[-150:]
+    # Kabel może być w sieci bez internetu – wtedy druga próba idzie przez Wi-Fi.
+    for ssh in ("", "-B wlan0"):
+        try:
+            rc, out = _git("-c", "user.name=lan-tester", "-c", "user.email=lan-tester@localhost",
+                           "pull", "-q", "--rebase", "--autostash", ssh=ssh)
+            if rc == 0:
+                rc, out = _git("push", "-q", ssh=ssh)
+        except subprocess.TimeoutExpired:
+            rc = 1
+        if rc == 0:
+            _write_sent({os.path.relpath(r["path"], BASE) for r in recs})
+            return 0, f"Wysłano na GitHub: {len(todo)}"
+    return 1, "Nie udało się połączyć z GitHubem\nwyniki czekają na testerze"
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] != ["--wyslij"]:
+        sys.exit(__doc__)
+    code, text = send()
+    print(text)
+    sys.exit(code)

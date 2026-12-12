@@ -36,6 +36,7 @@ Właściciel: Piotr (inżynier, elektronik-hobbysta; **nie programuje** – rozm
 | `lan_autotest.py` | silnik LAN (root). `--stream` = JSON Lines: `plan` → `result` (z `idx`) → `done`. 12 testów: Link, Autonegocjacja, Błędy karty, Switch (LLDP+STP), VLAN, Serwery DHCP, Sąsiedzi (ARP), Adres IP, Brama, DNS, Internet, Porty TCP. `shorten()` = tekst na kafelek (≤5 linii po ~18 znaków). |
 | `radio_autotest.py` | silnik Wi-Fi/BT (root): `--wifi-scan`, `--wifi-stream`, `--bt-scan`. Importuje `lan_autotest` (L2–L4 na `wlan0`). |
 | `lan_gui.py` | aplikacja PySide6, pełny ekran 640×480 (`--window` w oknie). Kafelki 4×3, szczegóły, listy skanów, pasek CPU/RAM/temp/BAT, autotest po wpięciu kabla, ostrzeżenie i bezpieczne wyłączenie przy pustej baterii, dziennik zdarzeń `~/.local/state/lantester/events.log`. |
+| `pomiary.py` | zapis wyników pod nazwą gniazda (`~/.local/share/lantester/gniazda/RRRR-MM-DD/`), lista, wysyłka do **prywatnego** repo: `pomiary/RRRR-MM-DD/` + README.md z tabelą dnia (bez roota) |
 | `battery_log.py` | cron co 5 min → `~/.local/state/lantester/battery.csv` |
 | `install.sh` | pakiety, kopiuje pliki do `/opt/lantester` (root:root 644), **sudoers tylko na dokładne polecenia** (`lan_autotest.py --stream/--blink`, `radio_autotest.py --wifi-scan/--wifi-stream/--bt-scan`, `systemctl poweroff`), EEE off, Wi-Fi powersave off, arp_ignore/announce, trwały journal, cron baterii, baza OUI (IEEE + Wireshark). Idempotentny. |
 | `update.sh` | `git pull` + `install.sh` + automatyczny raport |

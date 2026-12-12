@@ -6,7 +6,8 @@ Uruchomienie:   python3 /opt/lantester/lan_gui.py            (pełny ekran)
                 python3 /opt/lantester/lan_gui.py --window   (okno, do testów)
 
 Sterowanie:
-  ekran główny     1 / 2 / 3 albo dotyk   – LAN / Wi-Fi / Bluetooth, R – powtórz test LAN
+  ekran główny     1 / 2 / 3 albo dotyk   – LAN / Wi-Fi / Bluetooth, R – powtórz test LAN,
+                   S – zapisz wynik pod nazwą gniazda, G – lista gniazd i wysyłka na GitHub
                    (po wpięciu kabla test LAN rusza sam, wynik jest na kafelku LAN)
   lista wyników    ↑ ↓ wybór, → lub Enter – szczegóły, R – powtórz, S – zapisz raport
   wszędzie         ← lub Esc – wstecz, Ctrl+Q – zamknij
@@ -15,6 +16,7 @@ Testy wykonuje lan_autotest.py jako root (przez regułę sudo z install.sh),
 a ten program działa jako zwykły użytkownik i tylko wyświetla wyniki.
 """
 
+import html
 import json
 import os
 import re
@@ -32,6 +34,8 @@ from PySide6.QtWidgets import (
     QListWidgetItem, QMainWindow, QPushButton, QScrollArea, QScroller,
     QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
 )
+
+import pomiary
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 IFNAME = "eth0"
@@ -67,6 +71,7 @@ RADIO = os.path.join(HERE, "radio_autotest.py")
 WIFI_IF = "wlan0"
 TMP_CON = "lantester-tmp"
 ENGINE_CMD = {"lan": [ENGINE, "--stream"], "wifi": [RADIO, "--wifi-stream"]}
+CLOCK_OK = "/run/systemd/timesync/synchronized"      # powstaje, gdy zegar ustawił się z internetu
 REPORT_DIR = os.path.expanduser("~/raporty")
 
 # ------------------------------------------------------------------ wygląd
@@ -440,6 +445,29 @@ def page(*widgets, stretch_index=None):
     return w
 
 
+def button_footer(hint, *buttons):
+    """Stopka z podpowiedzią i przyciskami (dla dotyku). Zwraca (stopka, [przyciski])."""
+    foot = QFrame()
+    foot.setObjectName("foot")
+    foot.setFixedHeight(40)
+    fl = QHBoxLayout(foot)
+    fl.setContentsMargins(10, 4, 10, 4)
+    fl.setSpacing(8)
+    lab = QLabel(hint)
+    lab.setStyleSheet(f"font-family:'{MONO}'; font-size:11px; color:{MUTED};")
+    fl.addWidget(lab, 1)
+    res = []
+    for text, cb in buttons:
+        b = QPushButton(text)
+        b.clicked.connect(lambda _=False, cb=cb: cb())
+        b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        b.setStyleSheet("QPushButton { font-size:12px; padding:4px 12px; }"
+                        f"QPushButton:disabled {{ color:#4a5561; border-color:{LINE}; }}")
+        fl.addWidget(b)
+        res.append(b)
+    return foot, res
+
+
 def touch_scroll(widget):
     QScroller.grabGesture(widget.viewport() if hasattr(widget, "viewport") else widget,
                           QScroller.ScrollerGestureType.LeftMouseButtonGesture)
@@ -531,7 +559,10 @@ class HomePage(QWidget):
             grid.addWidget(b, 1)
             self.tiles.append(b)
         lay.addLayout(grid, 1)
-        lay.addWidget(Footer("1–3 lub dotyk: otwórz · R: powtórz test LAN · Ctrl+Q: zamknij"))
+        foot, (self.save_btn, _) = button_footer(
+            "1–3: otwórz  R: powtórz LAN", ("Zapisz gniazdo (S)", app.save_socket), ("Lista gniazd (G)", app.open_sockets))
+        self.save_btn.setEnabled(False)
+        lay.addWidget(foot)
 
 
 TILE_BG = {"OK": "#1d5c2e", "UWAGA": "#7a5a12", "BŁĄD": "#8e2a25",
@@ -914,6 +945,74 @@ class ListPage(QWidget):
         self.on_open(payload)
 
 
+class SocketsPage(ListPage):
+    """Zapisane pomiary gniazd i wysyłka na GitHub."""
+
+    def __init__(self, app):
+        super().__init__(app, "Gniazda")
+        self.foot.hide()
+        foot, (self.send_btn,) = button_footer("Enter: szczegóły  Esc: wstecz", ("Wyślij na GitHub (W)", app.send_sockets))
+        self.layout().addWidget(foot)
+
+    def show_records(self, recs):
+        today = time.strftime("%Y-%m-%d")
+        n, wait = sum(r["time"].startswith(today) for r in recs), sum(not r["sent"] for r in recs)
+        items = []
+        for r in recs:
+            bad = [f"{len(x)} {w}" for x, w in ((r["fail"], "bł."), (r["warn"], "uw.")) if x]
+            items.append({
+                "title": r["name"], "color": TILE_EDGE[r["status"]], "payload": r,
+                "right": " · ".join(([r["speed"] + " Mb/s"] if r["speed"] else []) + (bad or [f"{r['ok']} × OK"])),
+                "sub": " · ".join(x for x in (
+                    r["time"][11:16] if r["time"].startswith(today) else r["time"][8:10] + "." + r["time"][5:7]
+                    + " " + r["time"][11:16], r["switch"], r["port"], r["ip"],
+                    "wysłane" if r["sent"] else "niewysłane") if x)})
+        self.set_items(f"Dziś: <b>{n}</b> · razem: {len(recs)} · " +
+                       (f"do wysłania: <b>{wait}</b>" if wait else "wszystko wysłane"),
+                       items, self.app.open_socket, "")
+        self.send_btn.setEnabled(bool(wait))
+
+
+class NamePage(QWidget):
+    """Nazwa gniazda przed zapisaniem wyniku."""
+
+    def __init__(self, app):
+        super().__init__()
+        self.setObjectName("page")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        lay.addWidget(TopBar("Zapisz gniazdo", on_back=app.name_cancel))
+        box = QVBoxLayout()
+        box.setContentsMargins(24, 24, 24, 24)
+        box.setSpacing(12)
+        self.label = QLabel("")
+        self.label.setWordWrap(True)
+        self.label.setStyleSheet(f"color:{TEXT}; font-size:15px;")
+        box.addWidget(self.label)
+        self.edit = QLineEdit()
+        self.edit.setMaxLength(40)
+        self.edit.setStyleSheet(f"font:20px '{MONO}'; padding:8px; background:{PANEL2};"
+                                f" color:{TEXT}; border:1px solid {ACCENT}; border-radius:6px;")
+        self.edit.returnPressed.connect(app.name_entered)
+        box.addWidget(self.edit)
+        self.note = QLabel("")
+        self.note.setWordWrap(True)
+        self.note.setStyleSheet("color:#d29922; font-size:13px;")
+        box.addWidget(self.note)
+        box.addStretch()
+        lay.addLayout(box, 1)
+        foot, _ = button_footer("Enter: zapisz  Esc: rezygnuj", ("Zapisz", app.name_entered))
+        lay.addWidget(foot)
+
+    def ask(self, info, name, note=""):
+        self.label.setText(info)
+        self.note.setText(note)
+        self.edit.setText(name)
+        self.edit.selectAll()                     # pisanie od razu zastępuje podpowiedź
+        self.edit.setFocus()
+
+
 class PasswordPage(QWidget):
     def __init__(self, app):
         super().__init__()
@@ -1002,8 +1101,11 @@ class App(QMainWindow):
             "1–2 lub dotyk · Esc: wstecz")
         self.list_page = ListPage(self, "")
         self.pw_page = PasswordPage(self)
+        self.name_page, self.sockets_page = NamePage(self), SocketsPage(self)
+        self.name_for = self.name_back = None      # zapisywany wynik i strona, na którą wrócić
+        self.sending = False
         for p in (self.home, self.results_page, self.detail, self.msg, self.wifi_menu,
-                  self.list_page, self.pw_page):
+                  self.list_page, self.pw_page, self.name_page, self.sockets_page):
             self.stack.addWidget(p)
         self.kind = "lan"
         self.bg = Bg()
@@ -1176,6 +1278,7 @@ class App(QMainWindow):
 
     def update_home(self):
         self.home.lan.set_view(*self.lan_view())
+        self.home.save_btn.setEnabled(self.can_save_socket())
 
     def open_lan(self):
         """Kafelek LAN: trwający test albo ostatni wynik; gdy nie ma żadnego – nowy test."""
@@ -1399,7 +1502,8 @@ class App(QMainWindow):
             self.wait_ip_until = None
         # test rusza sam na ekranie głównym i na wynikach LAN; gdzie indziej czeka na powrót
         cur = self.stack.currentWidget()
-        lan_ctx = at_home or (cur in (self.results_page, self.detail) and self.kind == "lan")
+        lan_ctx = at_home or (self.kind == "lan" and (cur is self.results_page or (
+            cur is self.detail and self.detail.back_cb != self.back_to_sockets)))
         busy = (self._running() or self.dark_pending or self.bt_live or self.shutdown_left is not None
                 or (self.scan_proc and self.scan_proc.state() != QProcess.ProcessState.NotRunning))
         if self.lan_due and up and not self.wait_ip_until and lan_ctx and not busy:
@@ -1592,7 +1696,8 @@ class App(QMainWindow):
             self.stack.setCurrentWidget(self.msg)
             return
         if self.kind == "lan":
-            self.lan_saved = {"plan": self.plan, "results": self.results, "done_s": self.done_s}
+            self.lan_saved = {"plan": self.plan, "results": self.results, "done_s": self.done_s,
+                              "time": time.strftime("%Y-%m-%d %H:%M:%S"), "clock_ok": os.path.exists(CLOCK_OK)}
         self.update_state()
 
     def update_state(self):
@@ -1627,10 +1732,84 @@ class App(QMainWindow):
     def save_report(self):
         if not self.results:
             return
+        if self.kind == "lan":
+            self.save_socket()
+            return
         data = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "kind": self.kind,
                 "duration_s": self.done_s,
                 "results": [self.results.get(i) for i in range(len(self.plan))]}
         self.results_page.state.setText("Zapisano: " + self._write_json(self.kind, data))
+
+    # ================================================================ gniazda
+    def can_save_socket(self):
+        return bool(self.lan_saved and self.lan_saved["results"] and not (self._running() and self.kind == "lan"))
+
+    def save_socket(self):
+        """Pyta o nazwę gniazda i zapisuje ostatni pełny wynik LAN (kabel może być już wypięty)."""
+        if not self.can_save_socket():
+            self.show_overlay("Nie ma jeszcze wyniku do zapisania", 2000)
+            return
+        sv = self.name_for = self.lan_saved
+        self.name_back = self.stack.currentWidget()
+        s = pomiary.summarize(list(sv["results"].values()))
+        info = " · ".join(x for x in (s["switch"], s["port"], s["speed"] and s["speed"] + " Mb/s",
+                                      f"{s['ok']} z {s['total']} OK") if x)
+        self.name_page.ask(f"Wynik z {sv['time'][11:16]}:<br>{html.escape(info)}<br><br>Nazwa gniazda:",
+                           pomiary.suggest(pomiary.load(), sv["time"][:10], sv["time"]),
+                           "" if sv["clock_ok"] else "Zegar testera nie ustawił się jeszcze z internetu – "
+                                                     "data i godzina mogą być błędne.")
+        self.stack.setCurrentWidget(self.name_page)
+        self.name_page.edit.setFocus()
+
+    def name_entered(self):
+        name, sv = " ".join(self.name_page.edit.text().split()), self.name_for
+        if not name:
+            self.name_page.note.setText("Wpisz nazwę, np. „salon 1”.")
+            return
+        try:
+            pomiary.save(name, sv["time"], sv["done_s"], [sv["results"][i] for i in sorted(sv["results"])],
+                         sv["clock_ok"])
+            self.show_overlay(f"Zapisano: {name}", 2000)
+        except OSError as e:
+            self.show_overlay(f"Nie udało się zapisać\n{e.strerror}", 4000)
+        self.name_cancel()
+
+    def name_cancel(self):
+        if self.name_back is self.results_page:
+            self.go_results()
+        else:
+            self.go_home()
+
+    def open_sockets(self):
+        self.sockets_page.show_records(pomiary.load())
+        self.stack.setCurrentWidget(self.sockets_page)
+        if self.sockets_page.rows:
+            self.sockets_page.rows[0].setFocus()
+
+    def open_socket(self, r):
+        det = {x["name"]: f"{x['status']} · {x['summary']}" for x in r["results"] if x}
+        self.detail.show_result("L0", r["name"], {"status": r["status"], "details": det},
+                                back=self.back_to_sockets, hint="↑↓ przewijanie   ← / Esc: lista gniazd",
+                                header=" · ".join(x for x in (r["time"][:16], r["switch"], r["port"]) if x))
+        self.stack.setCurrentWidget(self.detail)
+
+    def back_to_sockets(self):
+        self.stack.setCurrentWidget(self.sockets_page)
+
+    def send_sockets(self):
+        if self.sending or not self.sockets_page.send_btn.isEnabled():
+            return
+        self.sending = True
+        self.sockets_page.send_btn.setEnabled(False)
+        self.show_overlay("Wysyłam na GitHub…", 0)
+
+        def done(res):
+            self.sending = False
+            code, text = (1, f"Błąd wysyłki: {res}") if isinstance(res, Exception) else res
+            log_event("gniazda: " + text.replace("\n", " · "))
+            self.show_overlay(text, 3000 if code == 0 else 6000)
+            self.sockets_page.show_records(pomiary.load())
+        self.run_bg(pomiary.send, done)
 
     # ================================================================ Wi-Fi / Bluetooth
     def run_bg(self, fn, cb):
@@ -1925,6 +2104,24 @@ class App(QMainWindow):
                 self.pw_page.toggle_echo()
                 return True
             return False                          # resztę klawiszy dostaje pole hasła
+        if cur is self.name_page:
+            if k == Qt.Key.Key_Escape:
+                self.name_cancel()
+                return True
+            return False                          # resztę klawiszy dostaje pole nazwy
+        if cur is self.sockets_page:
+            sp = self.sockets_page
+            if k in (Qt.Key.Key_Down, Qt.Key.Key_Up):
+                sp.move(1 if k == Qt.Key.Key_Down else -1)
+            elif k in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space, Qt.Key.Key_Right):
+                sp.open_current()
+            elif k in (Qt.Key.Key_Escape, Qt.Key.Key_Backspace, Qt.Key.Key_Left):
+                self.go_home()
+            elif k == Qt.Key.Key_W:
+                self.send_sockets()
+            else:
+                return False
+            return True
         if cur is self.wifi_menu:
             if k in (Qt.Key.Key_1, Qt.Key.Key_2):
                 self.wifi_menu.tiles[0 if k == Qt.Key.Key_1 else 1].click()
@@ -1966,6 +2163,10 @@ class App(QMainWindow):
                 tiles[(i + (1 if k == Qt.Key.Key_Right else -1)) % 3].setFocus()
             elif k in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
                 next((t for t in self.home.tiles if t.hasFocus()), self.home.tiles[0]).click()
+            elif k == Qt.Key.Key_S:
+                self.save_socket()
+            elif k == Qt.Key.Key_G:
+                self.open_sockets()
             elif k == Qt.Key.Key_R:
                 if self._running():
                     pass
