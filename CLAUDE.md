@@ -54,7 +54,10 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
    - `sudo -n /usr/bin/python3 /opt/lantester/radio_autotest.py --wifi-scan`
    - zrzut ekranu: `XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-0 grim /tmp/ekran.png` i `scp`
    - aplikacja po aktualizacji musi być uruchomiona ponownie (stara instancja trzyma stary kod).
-5. GUI nie da się przetestować bez ekranu testera – po zmianach w GUI zrób zrzut ekranu i obejrzyj go.
+5. **Uwaga na SSH przez Wi-Fi:** `lan-tester.local` może wskazywać adres Wi-Fi testera. Test Wi-Fi
+   z łączeniem do innej sieci (tymczasowy profil `lantester-tmp`) zrywa wtedy sesję SSH na czas testu –
+   uruchamiaj go w tle (`nohup`/`setsid`) i odczytuj wynik po powrocie połączenia, albo pracuj po kablu.
+6. GUI nie da się przetestować bez ekranu testera – po zmianach w GUI zrób zrzut ekranu i obejrzyj go.
 
 ## Ważne ustalenia (nie cofać bez powodu)
 - **EEE wyłączone** na eth0 – z EEE karta Pi gubiła pakiety co 1,2 s przez ~5 s po wpięciu kabla.
