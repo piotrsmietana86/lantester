@@ -80,6 +80,10 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
   klawisz/dotyk budzi). Wi-Fi 5 GHz (5240 MHz), 6 par po 100 pingów: straty 2–5% → 0–1%, średni RTT 11,3 → 6,4 ms,
   poziom sygnału bez zmian. Powtórka 12×150 pingów: 3–7% → 0%, po kablu bez różnicy.
   Test Wi-Fi w aplikacji też gasi ekran (do końca pomiarów L3/L4); `report.sh` uruchamia silnik bez gaszenia. Wi-Fi nie wpływa wyraźnie na skan BT.
+- **Ekran główny (LAN / Wi-Fi / Bluetooth) jest domyślny** (decyzja Piotra): po wpięciu kabla test LAN idzie w tle, a wynik
+  (kolor, „12 × OK” lub lista problemów, czas, prędkość, switch, port) jest na kafelku LAN; 12 kafelków dopiero po wejściu w LAN,
+  bez ponownego testu. Wpięcie kabla w innym trybie (Wi-Fi/BT) → test czeka na powrót na ekran główny (`lan_due`).
+  Do testów wypięcia kabla nie używać `ip link set eth0 down` – włącza z powrotem EEE; uśpić PHY (BMCR 0x0800).
 - **Autostart aplikacji**: `~/.config/autostart/lantester.desktop` (z `install.sh`); druga instancja sama się zamyka
   (`lantester-gui.lock`), więc po aktualizacji najpierw zamknąć starą (Ctrl+Q).
 - **Link < 1000: kabel czy port?** Na kablu 2-parowym switch (USW-Flex-Mini) 3× próbuje 1 Gb/s, potem przestaje go

@@ -6,7 +6,8 @@ Uruchomienie:   python3 /opt/lantester/lan_gui.py            (pełny ekran)
                 python3 /opt/lantester/lan_gui.py --window   (okno, do testów)
 
 Sterowanie:
-  ekran startowy   1 / 2 / 3 albo dotyk   – LAN / Wi-Fi / Bluetooth
+  ekran główny     1 / 2 / 3 albo dotyk   – LAN / Wi-Fi / Bluetooth, R – powtórz test LAN
+                   (po wpięciu kabla test LAN rusza sam, wynik jest na kafelku LAN)
   lista wyników    ↑ ↓ wybór, → lub Enter – szczegóły, R – powtórz, S – zapisz raport
   wszędzie         ← lub Esc – wstecz, Ctrl+Q – zamknij
 
@@ -403,6 +404,53 @@ def touch_scroll(widget):
 
 
 # ------------------------------------------------------------------ ekrany
+class LanHomeTile(QPushButton):
+    """Duży kafelek LAN na ekranie głównym: stan kabla i wynik autotestu bez wchodzenia w LAN."""
+
+    def __init__(self):
+        super().__init__()
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(12, 10, 12, 12)
+        lay.setSpacing(4)
+        self.key, self.title, self.big, self.text = QLabel("1"), QLabel("LAN"), QLabel(""), QLabel("")
+        lay.addWidget(self.key)
+        lay.addStretch(1)
+        for w in (self.title, self.big):
+            w.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            lay.addWidget(w)
+        lay.addSpacing(8)
+        self.text.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lay.addWidget(self.text)
+        lay.addStretch(2)
+        for w in (self.key, self.title, self.big, self.text):
+            w.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            w.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self._last = None
+        self.set_view("…", "", [])
+
+    def set_view(self, status, big, lines):
+        if (status, big, lines) == self._last:
+            return
+        self._last = (status, big, list(lines))
+        calm = status == "…"
+        bg, edge = TILE_BG[status], TILE_EDGE[status]
+        self.setStyleSheet(
+            f"QPushButton {{ background:{PANEL if calm else bg}; border:1px solid {edge}; border-radius:12px; }}"
+            f"QPushButton:focus {{ border:3px solid {ACCENT if calm else '#ffffff'}; }}"
+            f"QPushButton:pressed {{ background:{edge}; }}"
+            "QLabel { background: transparent; border: none; }")
+        self.key.setStyleSheet(f"color:{MUTED if calm else '#c9d4df'}; font:13px '{MONO}';")
+        self.title.setStyleSheet("font-size:26px; font-weight:600;")
+        self.big.setStyleSheet("font-size:22px; font-weight:700;")
+        self.big.setText(big)
+        f = QFont(MONO)
+        f.setPixelSize(12)
+        fm, w = QFontMetrics(f), (self.width() - 26 if self.width() > 100 else 165)
+        self.text.setStyleSheet(f"color:{MUTED if calm else '#ffffff'}; font:12px '{MONO}';")
+        self.text.setText("\n".join(fm.elidedText(x, Qt.TextElideMode.ElideRight, w) for x in lines))
+
+
 class HomePage(QWidget):
     def __init__(self, app):
         super().__init__()
@@ -414,9 +462,11 @@ class HomePage(QWidget):
         grid = QHBoxLayout()
         grid.setContentsMargins(16, 18, 16, 18)
         grid.setSpacing(14)
-        self.tiles = []
-        for key, name, sub, cb in (("1", "LAN", "eth0 · autotest L1–L4", app.start_lan),
-                                   ("2", "Wi-Fi", "skan · autotest", app.open_wifi),
+        self.lan = LanHomeTile()
+        self.lan.clicked.connect(app.open_lan)
+        grid.addWidget(self.lan, 1)
+        self.tiles = [self.lan]
+        for key, name, sub, cb in (("2", "Wi-Fi", "skan · autotest", app.open_wifi),
                                    ("3", "Bluetooth", "skan urządzeń", app.start_bt_scan)):
             b = QPushButton(f"{name}\n")
             b.setObjectName("tile")
@@ -431,10 +481,10 @@ class HomePage(QWidget):
             s.setAlignment(Qt.AlignmentFlag.AlignCenter)
             s.setStyleSheet(f"color:{MUTED}; font-size:12px; background:transparent;")
             inner.addWidget(s)
-            grid.addWidget(b)
+            grid.addWidget(b, 1)
             self.tiles.append(b)
         lay.addLayout(grid, 1)
-        lay.addWidget(Footer("1–3 lub dotyk: wybór trybu · Ctrl+Q: zamknij"))
+        lay.addWidget(Footer("1–3 lub dotyk: otwórz · R: powtórz test LAN · Ctrl+Q: zamknij"))
 
 
 TILE_BG = {"OK": "#1d5c2e", "UWAGA": "#7a5a12", "BŁĄD": "#8e2a25",
@@ -954,7 +1004,11 @@ class App(QMainWindow):
             self._write_baseline("od uruchomienia aplikacji")
         b = SysStats.battery()
         log_event("start aplikacji" + (f" · bateria {b['soc']:.0f}% {b['v']:.2f} V" if b else ""))
-        self.wait_ip_until = None
+        self.lan_saved = None             # ostatni pełny wynik LAN: plan, results, done_s
+        self.lan_note = ""                # co pokazać na głównym, gdy nie ma wyniku (np. „przerwany”)
+        # kabel wpięty już przy starcie aplikacji też ma być przetestowany
+        self.lan_due = AUTO_TEST and self.link_up
+        self.wait_ip_until = time.monotonic() + 15 if self.lan_due else None
         self.link_timer = QTimer(self)
         self.link_timer.timeout.connect(self.check_link)
         self.link_timer.start(1000)
@@ -969,6 +1023,77 @@ class App(QMainWindow):
         self.sd_timer.timeout.connect(self.shutdown_tick)
 
         self.go_home()
+
+    # --- kafelek LAN na ekranie głównym
+    def lan_view(self):
+        """(status, duży napis, wiersze) dla kafelka LAN."""
+        def summary(res, done_s, total):
+            cnt = {k: [res[i] for i in sorted(res) if res[i]["status"] == k] for k in ("OK", "UWAGA", "BŁĄD")}
+            bad, warn = cnt["BŁĄD"], cnt["UWAGA"]
+            status = "BŁĄD" if bad else "UWAGA" if warn else "OK"
+            parts = [f"{len(x)} {n}" for x, n in ((bad, "bł."), (warn, "uw.")) if x]
+            big = f"{len(cnt['OK'])} × OK" if not parts else " · ".join(parts)
+            if len(parts) == 1:                    # jest miejsce na całe słowo
+                n, forms = len(bad or warn), ("błąd", "błędy", "błędów") if bad else ("uwaga", "uwagi", "uwag")
+                big = f"{n} {forms[0 if n == 1 else 1 if n < 5 else 2]}"
+            took = f"{done_s:.1f} s".replace(".", ",") if done_s else ""
+            lines = [" · ".join(x for x in (f"{len(cnt['OK'])} z {total} OK" if parts else "", took) if x), ""]
+            link, sw = res.get(0) or {}, (res.get(3) or {}).get("details") or {}
+            sp = re.sub(r"\D", "", str((link.get("details") or {}).get("speed") or ""))
+            if sp:
+                lines.append(f"{sp} Mb/s")
+            if sw.get("system_name"):
+                lines += [sw["system_name"], *(res[3].get("short") or "").split("\n")[1:2]]      # nazwa i port
+            if parts:
+                lines += [""] + [("✗ " if r["status"] == "BŁĄD" else "! ") + r["name"] for r in (bad + warn)[:7]]
+            return status, big, lines
+        if self._running() and self.kind == "lan":
+            if self.probing:
+                return "…", "sprawdzam", ["link poniżej 1 Gb/s:", "kabel czy port?"]
+            n = len(self.plan) or 12
+            return "…", f"test {len(self.results)}/{n}", [f"{time.monotonic() - self.t0:.0f} s"]
+        if self.link_up:
+            if self.wait_ip_until:
+                return "…", "link jest", ["czekam na adres IP…"]
+            if self.lan_due:
+                return "…", "link jest", ["test ruszy po", "zakończeniu bieżącego"]
+            if self.lan_saved:
+                return summary(self.lan_saved["results"], self.lan_saved["done_s"], len(self.lan_saved["plan"]))
+            return "…", self.lan_note or "link jest", ["R: uruchom test"]
+        lines = ["wpnij kabel –", "test ruszy sam"]
+        if self.lan_note:
+            lines = [self.lan_note, ""] + lines
+        if self.lan_saved:
+            st, big, _ = summary(self.lan_saved["results"], None, len(self.lan_saved["plan"]))
+            lines += ["", "ostatni test:", big]
+        return "…", "brak kabla", lines
+
+    def update_home(self):
+        self.home.lan.set_view(*self.lan_view())
+
+    def open_lan(self):
+        """Kafelek LAN: trwający test albo ostatni wynik; gdy nie ma żadnego – nowy test."""
+        if self._running():
+            self.go_results()
+        elif self.lan_saved:
+            self.show_saved_lan()
+        elif self.link_up:
+            self.start_lan()
+        else:
+            self.show_overlay("Brak kabla\nwpnij kabel – test ruszy sam", 3000)
+
+    def show_saved_lan(self):
+        """Wynik LAN wraca na kafelki (w międzyczasie mógł je zająć test Wi-Fi)."""
+        sv, rp = self.lan_saved, self.results_page
+        if self.kind != "lan" or self.results is not sv["results"]:
+            self.kind, self.plan, self.results, self.done_s = "lan", sv["plan"], sv["results"], sv["done_s"]
+            rp.bar.title.setText("LAN")
+            rp.blink_btn.setVisible(True)
+            rp.set_rows([], {})
+            rp.set_rows(self.plan, self.results)
+            self.update_state()
+        self.last_idx = 0
+        self.go_results()
 
     # --- komunikat na wierzchu
     # --- wygaszanie ekranu (sygnał HDMI do wyświetlacza zakłóca odbiór radiowy)
@@ -1141,32 +1266,38 @@ class App(QMainWindow):
     def check_link(self):
         if self.blink_proc or self.probing:
             return
-        up = self._carrier()
+        up, at_home = self._carrier(), self.stack.currentWidget() is self.home
         if up and not self.link_up:
             self._write_baseline("od podłączenia kabla")
             log_event("link w górę")
             self.wait_ip_until = time.monotonic() + 15
-            if AUTO_TEST:
-                self.show_overlay("Link wykryty\nczekam na adres IP, potem autotest…", 0)
+            self.lan_due, self.lan_note = AUTO_TEST, ""
+            if AUTO_TEST and not at_home:
+                self.show_overlay("Link wykryty\nczekam na adres IP, potem autotest…", 3000)
         elif up and self._carrier_changes() != self.base_cc:
             self._write_baseline("od podłączenia kabla")      # link „mrugnął” przy negocjacji
         elif not up and self.link_up:
             log_event("link w dół")
-            self.wait_ip_until = None
-            if self._running():
+            self.wait_ip_until, self.lan_due = None, False
+            lan_test = self._running() and self.kind == "lan"
+            if lan_test:
                 self.aborted = True
+                self.lan_note = "test przerwany"
                 self.proc.terminate()          # SIGTERM – sudo przekaże go do silnika
-                self.show_overlay("Kabel odłączony – test przerwany", 3000)
-            else:
-                self.show_overlay("Kabel odłączony\npodłącz kolejne gniazdo", 3000)
+            if not at_home:
+                self.show_overlay("Kabel odłączony – test przerwany" if lan_test else
+                                  "Kabel odłączony\npodłącz kolejne gniazdo", 3000)
         self.link_up = up
         if self.wait_ip_until and (self._has_ipv4() or time.monotonic() > self.wait_ip_until):
             self.wait_ip_until = None
-            self.overlay.hide()
-            cur = self.stack.currentWidget()
-            lan_ctx = cur is self.home or (cur in (self.results_page, self.detail) and self.kind == "lan")
-            if AUTO_TEST and lan_ctx and not self._running() and self.shutdown_left is None:
-                self.start_lan()
+        # test rusza sam na ekranie głównym i na wynikach LAN; gdzie indziej czeka na powrót
+        cur = self.stack.currentWidget()
+        lan_ctx = at_home or (cur in (self.results_page, self.detail) and self.kind == "lan")
+        busy = (self._running() or self.dark_pending or self.bt_live or self.shutdown_left is not None
+                or (self.scan_proc and self.scan_proc.state() != QProcess.ProcessState.NotRunning))
+        if self.lan_due and up and not self.wait_ip_until and lan_ctx and not busy:
+            self.start_test("lan", show=not at_home)
+        self.update_home()
 
     # --- bateria
     def check_battery(self):
@@ -1219,6 +1350,7 @@ class App(QMainWindow):
 
     # --- nawigacja
     def go_home(self):
+        self.update_home()
         self.stack.setCurrentWidget(self.home)
         self.home.tiles[0].setFocus()
 
@@ -1250,7 +1382,7 @@ class App(QMainWindow):
     def start_lan(self):
         self.start_test("lan")
 
-    def start_test(self, kind):
+    def start_test(self, kind, show=True):
         if self.proc and self.proc.state() != QProcess.ProcessState.NotRunning:
             self.go_results()
             return
@@ -1259,7 +1391,7 @@ class App(QMainWindow):
                 self.dark_notice("Test Wi-Fi", "ok. pół minuty", self.begin_wifi_test,
                                  self.end_wifi_session)
             return
-        self.run_test(kind)
+        self.run_test(kind, show)
 
     def begin_wifi_test(self):
         self.overlay.hide()
@@ -1272,8 +1404,11 @@ class App(QMainWindow):
             sess, self.wifi_session = self.wifi_session, None
             self.restore_wifi(sess)
 
-    def run_test(self, kind):
+    def run_test(self, kind, show=True):
+        """show=False: test idzie w tle, a wynik widać na kafelku LAN ekranu głównego."""
         self.kind = kind
+        if kind == "lan":
+            self.lan_due, self.lan_saved, self.lan_note = False, None, ""
         self.results_page.bar.title.setText("LAN" if kind == "lan" else "Wi-Fi")
         self.results_page.blink_btn.setVisible(kind == "lan")
         self.results_page.blink_btn.setEnabled(False)
@@ -1281,7 +1416,8 @@ class App(QMainWindow):
         self.results_page.set_rows([], {})
         self.results_page.save_btn.setEnabled(False)
         self.results_page.again_btn.setEnabled(False)
-        self.go_results()
+        if show:
+            self.go_results()
         self.proc = QProcess(self)
         self.proc.setProcessChannelMode(QProcess.ProcessChannelMode.SeparateChannels)
         self.proc.readyReadStandardOutput.connect(self.on_output)
@@ -1308,7 +1444,9 @@ class App(QMainWindow):
                                       else "włączony – zakłóca radio, straty mogą być zawyżone"}
             elif msg.get("type") == "probe":       # silnik na chwilę zrywa link, szukając winy kabla
                 self.probing = msg["active"]
-                if self.probing:
+                if self.probing and self.stack.currentWidget() is self.home:
+                    pass                           # pokazuje to kafelek LAN
+                elif self.probing:
                     self.show_overlay("Link wolniejszy niż 1 Gb/s\nsprawdzam, czy to kabel, czy port…", 0)
                 else:
                     self.overlay.hide()
@@ -1333,18 +1471,24 @@ class App(QMainWindow):
         if self.aborted:
             self.aborted = False
             self.results_page.state.setText("przerwany – kabel odłączony")
+            self.update_home()
             return
         if code != 0 and not self.results:
             hint = ("Brak uprawnień do uruchomienia testów.\nUruchom ponownie install.sh."
                     if "password" in err.lower() or "sudo" in err.lower() else err[-300:])
             self.results_page.state.setText("Autotest nie wystartował")
+            self.lan_note = "test nie ruszył" if self.kind == "lan" else self.lan_note
             self.msg.bar.title.setText(("LAN" if self.kind == "lan" else "Wi-Fi") + " · błąd")
             self.msg.text.setText(hint or f"Silnik testów zakończył się kodem {code}.")
             self.stack.setCurrentWidget(self.msg)
             return
+        if self.kind == "lan":
+            self.lan_saved = {"plan": self.plan, "results": self.results, "done_s": self.done_s}
         self.update_state()
 
     def update_state(self):
+        if self.kind == "lan":
+            self.update_home()
         counts = {s: sum(r["status"] == s for r in self.results.values())
                   for s in ("OK", "UWAGA", "BŁĄD")}
         tail = f" · {counts['OK']} OK"          # krótko – obok jest CPU/RAM/temp.
@@ -1713,6 +1857,13 @@ class App(QMainWindow):
                 tiles[(i + (1 if k == Qt.Key.Key_Right else -1)) % 3].setFocus()
             elif k in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
                 next((t for t in self.home.tiles if t.hasFocus()), self.home.tiles[0]).click()
+            elif k == Qt.Key.Key_R:
+                if self._running():
+                    pass
+                elif self.link_up:
+                    self.start_test("lan", show=False)
+                else:
+                    self.show_overlay("Brak kabla\nwpnij kabel – test ruszy sam", 3000)
             else:
                 return False
             return True
