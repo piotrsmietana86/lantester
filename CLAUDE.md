@@ -94,6 +94,9 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
 - **Zasilanie**: z portu USB komputera (5 W) bateria praktycznie się nie ładuje przy włączonym testerze; ładowarka
   17 W daje ok. 46 %/h. Przy pustej baterii bez ładowarki tester wpada w pętlę restartów (2026-12-12).
   Wyłączając aplikację do testów zdalnych, pamiętać: nikt wtedy nie pilnuje baterii.
+- **lldpd tylko słucha** (`-r`, decyzja Piotra) i zna LLDP, CDP, EDP, FDP, SONMP – drop-in
+  `/etc/systemd/system/lldpd.service.d/lantester.conf`. Test bez sprzętu Cisco/Extreme: `testy/udawaj_switch.py cdp|edp`
+  na laptopie (kabel laptop–tester) albo na parze veth. CDP przychodzi co 60 s.
 - **Nazwa z LLDP to tylko to, co switch pamięta** (np. z dawnej adopcji w UniFi, do resetu fabrycznego); egzemplarz
   identyfikuje MAC – jest na kafelku. Ramki LLDP z USW-Flex-Mini mają tag VLAN 1 na zwykłym porcie – test VLAN pomija
   ramki link-local (01:80:c2:00:00:0x) i CDP.
@@ -101,8 +104,7 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
 - Raspberry Pi nie ma zegara RTC – czas startu pochodzi z ostatniego zapisu (fake-hwclock).
 
 ## Otwarte tematy (stan na 2026-12-12)
-- **Pierwsza paczka funkcji** (zaproponowana, czeka na decyzję Piotra): CDP/EDP w lldpd
-  (`/etc/default/lldpd`: `DAEMON_ARGS="-c -e -f -s"`), szczegóły DHCP (czas, opcje,
+- **Pierwsza paczka funkcji** (zaproponowana, czeka na decyzję Piotra): szczegóły DHCP (czas, opcje,
   druga oferta), zewnętrzny IP/operator, traceroute, nazwa gniazda przy teście.
   Potem: test w wybranym VLAN-ie, przepustowość (iperf3/HTTP), długi ping z wykresem, PCAP, IPv6.
 - **TDR**: narzędzie uLAN-Cable-Tester (github gali-master) przez MDIO; `ULAN_PHY_ADDR=1`,

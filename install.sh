@@ -91,6 +91,17 @@ CRONLINE="*/5 * * * * /usr/bin/python3 $DEST/battery_log.py"
 /usr/bin/python3 "$DEST/battery_log.py" || true
 
 echo "== 5/6 Usługa LLDP"
+# Tylko słuchanie (-r): przyrząd nie ogłasza się w cudzej sieci. Oprócz LLDP także
+# CDP (Cisco), EDP (Extreme), FDP (Foundry) i SONMP (Nortel).
+LCONF=/etc/systemd/system/lldpd.service.d/lantester.conf
+LWANT='[Service]
+Environment="LLDPD_OPTIONS=-r -c -e -f -s"'
+if [ "$(cat "$LCONF" 2>/dev/null)" != "$LWANT" ]; then
+  sudo mkdir -p "$(dirname "$LCONF")"
+  echo "$LWANT" | sudo tee "$LCONF" >/dev/null
+  sudo systemctl daemon-reload
+  sudo systemctl restart lldpd
+fi
 sudo systemctl enable --now lldpd
 
 echo "== 6/6 Skrót w menu"

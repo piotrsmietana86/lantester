@@ -564,7 +564,44 @@ def t_lldp(ctx, wait_s):
     return _lldp_result(ctx, wait_s, res, stp)
 
 
+def _since_link_up(ifname):
+    """Ile sekund temu wstał obecny link (wg GUI); None, gdy nie wiadomo."""
+    bl = _baseline(ifname, int(sysfs(f"/sys/class/net/{ifname}/carrier_changes", "0") or 0))
+    return time.time() - bl["t"] if bl and bl["t"] else None
+
+
+_PORT_SHORT = (("TwentyFiveGigE", "Twe"), ("HundredGigE", "Hu"), ("FortyGigabitEthernet", "Fo"),
+               ("TenGigabitEthernet", "Te"), ("GigabitEthernet", "Gi"), ("FastEthernet", "Fa"),
+               ("Ethernet", "Eth"))
+
+
+def short_port(p):
+    """GigabitEthernet1/0/12 → Gi1/0/12 (zapis jak w Cisco), Port 5 bez zmian."""
+    for full, short in _PORT_SHORT:
+        if str(p).startswith(full):
+            return short + str(p)[len(full):]
+    return str(p)
+
+
+def _neighbours(iface, ifname):
+    """lldpctl: jeden sąsiad = słownik, kilku = lista. Zwraca listę opisów."""
+    res = []
+    for x in iface if isinstance(iface, list) else [iface]:
+        if isinstance(x, dict):
+            res.append(x.get(ifname, x))
+    return [x for x in res if isinstance(x, dict) and "chassis" in x]
+
+
+def _sysname(n):
+    ch = n.get("chassis")
+    return next(iter(ch), "?") if isinstance(ch, dict) else "?"
+
+
 def _lldp_wait(ctx, wait_s):
+    up = _since_link_up(ctx.ifname)
+    if up is not None:
+        # lldpd słucha od wpięcia kabla: po minucie ciszy (CDP co 60 s) nie ma już na co czekać
+        wait_s = min(wait_s, max(2, 65 - up))
     deadline = time.monotonic() + wait_s
     while True:
         rc, out = run(["lldpctl", "-f", "json", ctx.ifname])
@@ -590,17 +627,19 @@ def _stp_det(stp):
 
 def _lldp_result(ctx, wait_s, iface, stp):
     if iface is None:
-        det = {"note": "switch niezarządzalny albo LLDP wyłączone"}
+        det = {"note": "switch niezarządzalny albo ma wyłączone LLDP, CDP i EDP. CDP (Cisco) wysyłane jest "
+                       "co 60 s – jeśli to może być Cisco, powtórz test minutę po wpięciu kabla"}
         det.update(_stp_det(stp))
         if stp:
             det["port_label"] = f"port {stp['port']} (STP)"
             return Result("L2", "Switch (LLDP)", WARN,
                           f"brak LLDP · STP: most {stp['bridge_mac']}, port {stp['port']}", det)
-        return Result("L2", "Switch (LLDP)", WARN, f"brak ramek LLDP/CDP przez {wait_s} s", det)
-    if isinstance(iface, list):
-        iface = iface[0]
-    if isinstance(iface, dict) and ctx.ifname in iface:
-        iface = iface[ctx.ifname]
+        return Result("L2", "Switch (LLDP)", WARN, "brak ramek LLDP/CDP/EDP", det)
+    # Prosty switch przepuszcza CDP i EDP dalej (LLDP nie powinien), więc słychać czasem także dalsze
+    # urządzenia – najbliższe jest to z LLDP.
+    nb = sorted(_neighbours(iface, ctx.ifname), key=lambda n: n.get("via") != "LLDP")
+    iface = nb[0] if nb else {}
+    others = [f"{_sysname(n)} ({n.get('via')})" for n in nb[1:] if _sysname(n) != _sysname(iface)]
     chassis = iface.get("chassis", {})
     sysname = next(iter(chassis), "?") if isinstance(chassis, dict) else "?"
     ch = chassis.get(sysname, {}) if isinstance(chassis, dict) else {}
@@ -617,7 +656,7 @@ def _lldp_result(ctx, wait_s, iface, stp):
     # a jako opis portu „eth0” na każdym porcie – wtedy LLDP nie mówi, który to port.
     generic = (pid.get("type") == "mac" and str(port_id).lower() == str(chassis_mac).lower()
                and (not port_descr or re.fullmatch(r"(eth|port)\d*", port_descr, re.I)))
-    port_src = "LLDP"
+    port_src = iface.get("via") or "LLDP"
     stp_note = None
     if generic:
         if stp and chassis_mac and _same_device(stp["bridge_mac"], chassis_mac):
@@ -630,7 +669,11 @@ def _lldp_result(ctx, wait_s, iface, stp):
                          if stp else "; brak ramek STP"))
     vlan = iface.get("vlan", {})
     if isinstance(vlan, list):
-        vlan = next((v for v in vlan if v.get("pvid")), vlan[0] if vlan else {})
+        vlans = vlan
+    else:
+        vlans = [vlan] if vlan else []
+    vlan = next((v for v in vlans if v.get("pvid")), {})
+    vlan_names = [f"{v.get('vlan-id')} {v.get('value') or ''}".strip() for v in vlans if not v.get("pvid")]
     mgmt = ch.get("mgmt-ip")
     caps = ch.get("capability", [])
     caps = [caps] if isinstance(caps, dict) else [c for c in caps if isinstance(c, dict)]
@@ -651,6 +694,10 @@ def _lldp_result(ctx, wait_s, iface, stp):
         "port_source": port_src,
     }
     det.update(_stp_det(stp))
+    if vlan_names:
+        det["switch_vlans"] = vlan_names
+    if others:
+        det["also_heard"] = others
     if stp_note:
         det["note"] = stp_note
     return Result("L2", "Switch (LLDP)", OK, f"{sysname} · {port_label}", det)
@@ -976,20 +1023,24 @@ def shorten(r):
             if "system_name" not in d:
                 if d.get("stp_bridge"):
                     return (f"brak LLDP\n{d.get('port_label')}\nmost STP:\n{d['stp_bridge']}")
-                return "brak LLDP\nswitch niezarządz.\nalbo LLDP wył."
+                return "brak LLDP/CDP/EDP\nswitch niezarządz.\nalbo wyłączone"
             pl = d.get("port_label")
             if not pl:
                 port = d.get("port_description") if d.get("port_id_type") == "mac" else d.get("port_id")
                 pl = f"port {port or '?'}"
-            elif not pl.startswith("port"):
-                pl = f"port {pl}"
+            elif not pl.lower().startswith("port"):
+                pl = f"port {short_port(pl)}"
+            if str(d.get("protocol") or "LLDP") != "LLDP":
+                pl += f" · {str(d['protocol'])[:3]}"
             if d.get("port_source") == "STP":
                 pl += " (STP)"
             L = [d["system_name"], pl]
             if d.get("chassis_mac"):            # nazwa bywa nieaktualna, MAC wskazuje egzemplarz
                 L.append(d["chassis_mac"])
             if d.get("system_description"):
-                L.append(str(d["system_description"]).split(",")[0])
+                # CDP: „cisco WS-C2960X-48FPS-L running on⏎Cisco IOS…” → sam model
+                m = str(d["system_description"]).split("\n")[0].split(",")[0]
+                L.append(re.sub(r"^cisco\s+|\s+running on$", "", m, flags=re.I))
             ips = [x.strip() for x in str(d.get("mgmt_ip") or "").split(",") if "." in x]
             if ips:
                 L.append(ips[0])
