@@ -986,6 +986,10 @@ def _short_host(h):
 def shorten(r):
     """Tekst na kafelek: do 5 linii po ok. 18 znaków (dłuższe GUI skraca „…”)."""
     d = r.details or {}
+    if r.summary.startswith("brak adresu IPv4"):
+        return "brak adresu IP"
+    if r.summary.startswith("brak bramy domy"):
+        return "brak bramy"
     if r.status == SKIP or (r.status == FAIL and not d):
         return r.summary
     n = r.name
@@ -1031,7 +1035,7 @@ def shorten(r):
             elif not pl.lower().startswith("port"):
                 pl = f"port {short_port(pl)}"
             if str(d.get("protocol") or "LLDP") != "LLDP":
-                pl += f" · {str(d['protocol'])[:3]}"
+                pl = f"{pl.removeprefix('port ')} · {str(d['protocol'])[:3]}"     # ma się zmieścić w 18 znakach
             if d.get("port_source") == "STP":
                 pl += " (STP)"
             L = [d["system_name"], pl]
@@ -1040,7 +1044,9 @@ def shorten(r):
             if d.get("system_description"):
                 # CDP: „cisco WS-C2960X-48FPS-L running on⏎Cisco IOS…” → sam model
                 m = str(d["system_description"]).split("\n")[0].split(",")[0]
-                L.append(re.sub(r"^cisco\s+|\s+running on$", "", m, flags=re.I))
+                edp = re.search(r"EDP enabled device, version (\S+)", str(d["system_description"]))
+                L.append(f"wersja {edp.group(1)}" if edp else
+                         re.sub(r"^cisco\s+|\s+running on$", "", m, flags=re.I))
             ips = [x.strip() for x in str(d.get("mgmt_ip") or "").split(",") if "." in x]
             if ips:
                 L.append(ips[0])
