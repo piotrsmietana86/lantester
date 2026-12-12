@@ -83,9 +83,13 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
 - **Autostart aplikacji**: `~/.config/autostart/lantester.desktop` (z `install.sh`); druga instancja sama się zamyka
   (`lantester-gui.lock`), więc po aktualizacji najpierw zamknąć starą (Ctrl+Q).
 - **Link < 1000 przy obu stronach oferujących 1000** = podejrzany kabel (pary 4-5 / 7-8) – ocena w `t_link`.
-- **Mruganie portem** (`--blink`, klawisz M na wynikach LAN): `ip link down/up`, cykl ok. 5 s zgaszona / 2 s świeci;
-  „stop” albo zamknięte wejście kończy, łącze zawsze wraca. Zrywa SSH po kablu – zdalnie testować przez Wi-Fi.
-  Nie wołać na końcu `ethtool --set-eee` bez potrzeby: wymusza negocjację i GUI widzi „nowy kabel”.
+- **Mruganie portem** (`--blink`, klawisz M na wynikach LAN): usypianie PHY przez rejestr BMCR i autonegocjacja tylko
+  10/100. Dioda gaśnie od razu, świeci dowolnie długo, ale zapala się najwcześniej po ok. 1,6 s (1 Gb/s: 3,4 s;
+  wymuszone 100: 1,9 s) – dlatego Morse nie ma sensu. Na koniec wracają prędkości 10/100/1000 (`restore_speed`).
+  Zrywa SSH po kablu – zdalnie testować przez Wi-Fi.
+- **Zasilanie**: z portu USB komputera (5 W) bateria praktycznie się nie ładuje przy włączonym testerze; ładowarka
+  17 W daje ok. 46 %/h. Przy pustej baterii bez ładowarki tester wpada w pętlę restartów (2026-12-12).
+  Wyłączając aplikację do testów zdalnych, pamiętać: nikt wtedy nie pilnuje baterii.
 - „drop rx” to zwykle nieobsługiwane protokoły, nie błędy łącza.
 - Raspberry Pi nie ma zegara RTC – czas startu pochodzi z ostatniego zapisu (fake-hwclock).
 

@@ -16,6 +16,7 @@ Tylko odczyt i pomiary: skrypt niczego nie zmienia w konfiguracji systemu.
 import argparse
 import concurrent.futures as cf
 import csv
+import fcntl
 import json
 import os
 import random
@@ -209,6 +210,10 @@ def t_link(ctx):
                            "przerwana lub źle zarobiona para 4-5 albo 7-8 (niebieska / brązowa), kabel "
                            "na 2 parach albo uszkodzone gniazdo. Sprawdź innym kablem krosowym.")
             return Result("L1", "Link", WARN, f"{sp} Mb/s, a switch umie 1000 – sprawdź kabel", det)
+        if mine and 1000 not in mine:              # pozostałość po przerwanym mruganiu portem
+            restore_speed(ctx.ifname)
+            det["note"] = "karta testera miała wyłączone 1000 Mb/s – przywrócone, powtórz test"
+            return Result("L1", "Link", WARN, f"{sp} Mb/s – ustawienie testera, powtórz test", det)
         if partner and 1000 not in partner:
             det["note"] = (f"druga strona oferuje najwyżej {max(partner)} Mb/s – to port lub urządzenie "
                            "bez 1 Gb/s albo port z ręcznie ograniczoną prędkością")
@@ -223,7 +228,12 @@ def _speeds(ethtool_out, header):
     return {int(x) for x in re.findall(r"(\d+)base", m.group(1))} if m else set()
 
 
-BLINK_MAX_S, BLINK_OFF_S, BLINK_ON_S = 120, 2.0, 2.0
+BLINK_MAX_S, BLINK_OFF_S, BLINK_ON_S = 120, 0.1, 1.0
+
+
+def restore_speed(ifname):
+    """Z powrotem wszystkie prędkości 10/100/1000 (mruganie chwilowo ogranicza do 100)."""
+    run(["ethtool", "-s", ifname, "autoneg", "on", "advertise", "0x03f"])
 
 
 def blink(ifname, emit):
@@ -257,14 +267,25 @@ def blink(ifname, emit):
     if not carrier():
         emit({"type": "blink_done", "link": False, "count": 0, "error": "brak linku – podłącz kabel"})
         return
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+
+    def bmcr(val):
+        """Rejestr sterujący układu PHY (SIOCGMIIPHY → SIOCSMIIREG)."""
+        name = ifname.encode()
+        r = fcntl.ioctl(sock, 0x8947, struct.pack("16s4H", name, 0, 0, 0, 0) + b"\0" * 8)
+        phy = struct.unpack_from("H", r, 16)[0]
+        fcntl.ioctl(sock, 0x8949, struct.pack("16s4H", name, phy, 0, val, 0) + b"\0" * 8)
+
     t0, n, stop = time.monotonic(), 0, False
     try:
+        # bez 1000 Mb/s link wstaje w ok. 1,6 s zamiast 3,4 s (pomiar z USW-Flex-Mini)
+        run(["ethtool", "-s", ifname, "advertise", "0x00f"])
         while not stop and time.monotonic() - t0 < BLINK_MAX_S:
             n += 1
             emit({"type": "blink", "on": False, "count": n})
-            run(["ip", "link", "set", ifname, "down"])
+            bmcr(0x0800)                                       # PHY uśpiony: dioda gaśnie od razu
             stop = stopped(BLINK_OFF_S)
-            run(["ip", "link", "set", ifname, "up"])
+            bmcr(0x1200)                                       # autonegocjacja od nowa
             if stop:
                 break
             up, stop = wait_link(8)
@@ -273,12 +294,11 @@ def blink(ifname, emit):
             emit({"type": "blink", "on": True, "count": n})
             stop = stop or stopped(BLINK_ON_S)
     finally:
-        run(["ip", "link", "set", ifname, "up"])
+        restore_speed(ifname)
+        bmcr(0x1200)
+        sock.close()
+    time.sleep(0.5)
     up, _ = wait_link(8, check_stop=False)
-    if eee_info(ifname).get("eee_local", "wyłączone") != "wyłączone":
-        run(["ethtool", "--set-eee", ifname, "eee", "off"])    # to zrywa link na chwilę
-        time.sleep(1.5)
-        up, _ = wait_link(8, check_stop=False)
     emit({"type": "blink_done", "link": up, "count": n})
 
 

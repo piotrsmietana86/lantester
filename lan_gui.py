@@ -1101,7 +1101,7 @@ class App(QMainWindow):
                     continue
                 if m["type"] == "blink" and self.shutdown_left is None:
                     self.show_overlay(f"Dioda portu: {'ŚWIECI' if m['on'] else 'ZGASZONA'} · {m['count']}\n"
-                                      "szukaj w switchu portu, który gaśnie co kilka sekund\n"
+                                      "szukaj w switchu portu, który równo mruga\n"
                                       "Dowolny klawisz lub dotyk kończy", 0)
 
         def done(_code, _st):

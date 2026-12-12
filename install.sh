@@ -61,10 +61,13 @@ if sudo ethtool --show-eee eth0 2>/dev/null | grep -q "EEE status: enabled"; the
 fi
 
 # Trwały dziennik systemu (do 50 MB) – żeby po nagłym wyłączeniu było widać, co się działo
-if [ ! -d /var/log/journal ]; then
+# (Raspberry Pi OS ustawia Storage=volatile w 40-rpi-volatile-storage.conf – nasz plik jest później)
+JCONF=/etc/systemd/journald.conf.d/90-lantester.conf
+if [ ! -f "$JCONF" ]; then
   sudo mkdir -p /var/log/journal /etc/systemd/journald.conf.d
-  printf '[Journal]\nStorage=persistent\nSystemMaxUse=50M\n' | sudo tee /etc/systemd/journald.conf.d/lantester.conf >/dev/null
+  printf '[Journal]\nStorage=persistent\nSystemMaxUse=50M\n' | sudo tee "$JCONF" >/dev/null
   sudo systemctl restart systemd-journald
+  sudo journalctl --flush
   echo "   włączono trwały dziennik systemu"
 fi
 
