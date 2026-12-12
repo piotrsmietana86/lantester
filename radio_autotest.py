@@ -295,6 +295,7 @@ def t_wifi_signal(link):
     q, st = signal_quality(link["signal"])
     det = {"signal_dbm": link["signal"], "signal_avg_dbm": link.get("signal_avg"),
            "power_save": f"było: {link.get('power_save_before', '?')}, na czas testu: wyłączone",
+           "bt_during_test": "wyłączony na czas testu (wspólne radio z Wi-Fi)",
            "quality": q, "note": "≥ −67 dBm wystarcza do rozmów wideo, poniżej −75 dBm połączenie się rwie"}
     r = Result("L1", "Sygnał", st, f"{link['signal']} dBm · {q}", det)
     r.short = f"{link['signal']} dBm\n{q}" + (f"\nśr. {link['signal_avg']} dBm" if link.get("signal_avg") else "")
@@ -426,6 +427,13 @@ def wifi_autotest(emit, ifname=WIFI_IF):
     ps_was = "on" if "on" in ps.lower() else "off"
     run(["iw", "dev", ifname, "set", "power_save", "off"])
     link["power_save_before"] = ps_was
+    # Wi-Fi i Bluetooth w Raspberry Pi to jeden układ z jedną anteną – nasłuch Bluetooth
+    # zabiera Wi-Fi czas radia (pomiar: straty 12% → 4%). Na czas testu wyłączamy BT.
+    rc, rf = run(["rfkill", "list", "bluetooth"])
+    bt_was_on = "Soft blocked: no" in rf
+    if bt_was_on:
+        run(["rfkill", "block", "bluetooth"])
+        time.sleep(0.5)
     # skan (do kanałów, zabezpieczeń i roamingu) – przed pomiarami opóźnień,
     # bo karta podczas skanu na chwilę opuszcza swój kanał
     nets = parse_iw_scan(iw_scan(ifname))
@@ -437,13 +445,28 @@ def wifi_autotest(emit, ifname=WIFI_IF):
     time.sleep(1.5)        # karta wraca na swój kanał po skanie
     latency = [(7, L.t_address), (8, L.t_gateway), (9, L.t_dns), (10, L.t_internet), (11, L.t_tcp)]
     noisy = [(5, L.t_dhcp_servers), (6, L.t_arp)]
+    try:
+        bi = float(link.get("beacon_int") or 100) * 1.024        # TU → ms
+        dtim_ms = bi * float(link.get("dtim") or 1)
+    except ValueError:
+        dtim_ms = None
+
+    def dtim_note(r):
+        mx = (r.details or {}).get("max_ms")
+        if dtim_ms and mx and abs(mx - dtim_ms) < 0.12 * dtim_ms and dtim_ms > 150:
+            r.details["note"] = (f"skoki ≈ {dtim_ms:.0f} ms = okres DTIM ({link.get('dtim')} × beacon): "
+                                 "punkt dostępowy przetrzymuje ramki dla testera do najbliższego DTIM, "
+                                 "jak dla urządzenia w trybie uśpienia")
+        return r
     with cf.ThreadPoolExecutor(max_workers=6) as ex:
         futs = {ex.submit(timed, fn, ctx): i for i, fn in latency}
         for f in cf.as_completed(futs):
-            emit(futs[f], f.result())
+            emit(futs[f], dtim_note(f.result()))
         futs = {ex.submit(timed, fn, ctx): i for i, fn in noisy}
         for f in cf.as_completed(futs):
             emit(futs[f], f.result())
+    if bt_was_on:
+        run(["rfkill", "unblock", "bluetooth"])
     return time.monotonic() - t_start
 
 
