@@ -421,6 +421,11 @@ def t_autoneg(ctx):
     summary = "partner: " + "/".join(str(s) for s in speeds)
     status = OK if 1000 in speeds else WARN
     det = {"partner_modes": modes}
+    if ctx.partner_1000 and 1000 not in speeds:
+        summary = f"partner umie 1000, zszedł na {speeds[-1]} (kabel)"
+        det["_fell_back"] = True
+        det["note"] = ("switch na początku ogłaszał 1000 Mb/s, ale po nieudanych próbach przestał – "
+                       "lista trybów pokazuje już tylko to, co działa na tym kablu")
     det.update(eee_info(ctx.ifname))
     if det.get("eee_local") == "włączone – aktywne":
         status = WARN
@@ -922,6 +927,8 @@ def shorten(r):
             if not modes:
                 return "partner nie\nraportuje trybów"
             sp = sorted({int(re.match(r"\d+", m).group()) for m in modes if re.match(r"\d+", m)})
+            if d.get("_fell_back"):
+                return f"partner umie 1000\nale zszedł na {sp[-1]}\n→ patrz Link: kabel"
             half = any("Half" in m for m in modes)
             L = ["partner max", f"{sp[-1]} Mb/s", "tryby:", "/".join(map(str, sp)),
                  "half: " + ("tak" if half else "nie")]
