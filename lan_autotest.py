@@ -26,6 +26,7 @@ import socket
 import struct
 import subprocess
 import sys
+import threading
 import time
 from dataclasses import dataclass, field, asdict
 
@@ -37,8 +38,9 @@ DNS_TEST_NAME = "www.google.com"
 TCP_TARGETS = [("1.1.1.1", 443), ("www.google.com", 443), ("www.google.com", 80)]
 LLDP_WAIT_S = 35          # switche wysyłają LLDP zwykle co 30 s
 VLAN_CAPTURE_S = 8
-DHCP_DISCOVER_S = 5
-DHCP_TRIES = 3                         # pojedyncze zapytanie (broadcast) łatwo ginie, zwłaszcza w Wi-Fi
+# Zapytania DHCP: (kiedy [s], „czekam już od” [s]); dwa ostatnie tylko, gdy nikt nie odpowiedział
+DHCP_SEND_AT = ((0, 0), (1.5, 4), (3, 12), (6, 20), (9, 30))
+DHCP_LISTEN_S, DHCP_LISTEN_MAX_S = 5.5, 13
 ARP_SCAN_MIN_PREFIX = 22  # większych podsieci nie skanujemy (za długo)
 
 
@@ -730,31 +732,125 @@ def t_vlan(ctx):
     return Result("L2", "VLAN", OK, "widoczne tagi: " + ", ".join(map(str, ids)), det)
 
 
+def _checksum(b):
+    b += b"\0" * (len(b) % 2)
+    t = sum(struct.unpack(f">{len(b) // 2}H", b))
+    while t >> 16:
+        t = (t & 0xFFFF) + (t >> 16)
+    return ~t & 0xFFFF
+
+
+def _dhcp_discover(mac, xid, secs):
+    """Cała ramka z zapytaniem DHCP DISCOVER. Adresu nie bierzemy – to tylko prośba o oferty."""
+    opts = (b"\x35\x01\x01" + b"\x3d\x07\x01" + mac
+            + bytes([55, 11, 1, 3, 6, 15, 42, 51, 54, 66, 67, 121, 150]) + b"\xff")
+    bootp = (struct.pack(">BBBBIHH", 1, 1, 6, 0, xid, secs, 0x8000) + b"\0" * 16 + mac + b"\0" * 202
+             + b"\x63\x82\x53\x63" + opts).ljust(300, b"\0")
+    udp = struct.pack(">HHHH", 68, 67, 8 + len(bootp), 0) + bootp
+    ip = struct.pack(">BBHHHBBH4s4s", 0x45, 0, 20 + len(udp), random.randrange(65536), 0, 64, 17, 0,
+                     b"\0" * 4, b"\xff" * 4)
+    ip = ip[:10] + struct.pack(">H", _checksum(ip)) + ip[12:]
+    return b"\xff" * 6 + mac + b"\x08\x00" + ip + udp
+
+
+def _dhcp_offer(frame):
+    """(xid, oferta) z ramki DHCPOFFER albo None."""
+    if len(frame) < 34 or frame[12:14] != b"\x08\x00" or frame[23] != 17:
+        return None
+    udp = frame[14 + (frame[14] & 15) * 4:]
+    b = udp[8:]
+    if udp[:2] != b"\0\x43" or len(b) < 240 or b[236:240] != b"\x63\x82\x53\x63":
+        return None
+    o, p = {}, b[240:]
+    while len(p) >= 2 and p[0] != 255:
+        if p[0] == 0:
+            p = p[1:]
+            continue
+        o[p[0]] = p[2:2 + p[1]]
+        p = p[2 + p[1]:]
+    if o.get(53) != b"\x02":
+        return None
+
+    def ips(k):
+        v = o.get(k, b"")
+        return [socket.inet_ntoa(v[i:i + 4]) for i in range(0, len(v) - 3, 4)]
+
+    def text(k):
+        return o.get(k, b"").rstrip(b"\0").decode(errors="replace") or None
+    mask, lease = o.get(1, b""), o.get(51, b"")
+    return struct.unpack(">I", b[4:8])[0], {
+        "server": (ips(54) or [socket.inet_ntoa(frame[26:30])])[0],
+        "mac": frame[6:12].hex(":"),
+        "offer": socket.inet_ntoa(b[16:20]),
+        "prefix": sum(x.bit_count() for x in mask) if len(mask) == 4 else None,
+        "gateway": ", ".join(ips(3)) or None, "dns": ips(6),
+        "lease_s": struct.unpack(">I", lease)[0] if len(lease) == 4 else None,
+        "domain": text(15), "ntp": ips(42), "tftp": text(66) or ", ".join(ips(150)) or None}
+
+
+def dhcp_probe(ifname):
+    """Pyta o oferty DHCP i zbiera odpowiedzi WSZYSTKICH serwerów. Zwraca (serwery, zapytania).
+
+    Zawsze kilka zapytań: pojedyncza ramka łatwo ginie, a drugi serwer nie może przez to umknąć.
+    Pole „secs” rośnie, bo serwery zapasowe odpowiadają dopiero klientowi, który czeka dłużej.
+    """
+    mac = bytes.fromhex(sysfs(f"/sys/class/net/{ifname}/address").replace(":", ""))
+    found, asked = {}, {}
+    threading.Thread(target=oui_vendor, args=("00:00:00:00:00:00",), daemon=True).start()   # wczytaj bazę w tle
+    with socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(3)) as s:
+        s.bind((ifname, 0))
+        t0 = time.monotonic()
+        todo = list(DHCP_SEND_AT)
+        while True:
+            now = time.monotonic() - t0
+            # dalsze zapytania (po DHCP_LISTEN_S) tylko wtedy, gdy nikt się jeszcze nie odezwał
+            if now > (DHCP_LISTEN_S if found else DHCP_LISTEN_MAX_S):
+                break
+            if todo and now >= todo[0][0] and (todo[0][0] < DHCP_LISTEN_S or not found):
+                xid = random.getrandbits(32)
+                asked[xid] = len(asked)
+                s.send(_dhcp_discover(mac, xid, todo.pop(0)[1]))
+            s.settimeout(0.1)
+            try:
+                r = _dhcp_offer(s.recv(2048))
+            except TimeoutError:
+                continue
+            if r and r[0] in asked:
+                # ten sam adres serwera z dwóch różnych kart to dwa różne urządzenia
+                srv = found.setdefault((r[1]["server"], r[1]["mac"]), {**r[1], "_xids": set()})
+                srv["_xids"].add(r[0])
+    for srv in found.values():
+        srv["answered"] = len(srv.pop("_xids"))
+        srv["vendor"] = oui_vendor(srv["mac"])
+    return list(found.values()), len(asked)
+
+
 def t_dhcp_servers(ctx):
-    if not have("nmap"):
-        return Result("L2", "Serwery DHCP", SKIP, "brak nmap")
     t0 = time.monotonic()
-    for tries in range(1, DHCP_TRIES + 1):
-        rc, out = run(["nmap", "-e", ctx.ifname, "--script", "broadcast-dhcp-discover",
-                       "--script-args", f"broadcast-dhcp-discover.timeout={DHCP_DISCOVER_S}s"],
-                      timeout=DHCP_DISCOVER_S + 25)
-        servers = sorted(set(re.findall(r"Server Identifier:\s*(\S+)", out)))
-        if servers:
-            break
-    offers = re.findall(r"IP Offered:\s*(\S+)", out)
-    det = {"servers": servers, "offered": offers, "probes": tries,
-           "probe_s": round(time.monotonic() - t0, 1)}
+    try:
+        servers, asked = dhcp_probe(ctx.ifname)
+    except OSError as e:
+        return Result("L2", "Serwery DHCP", FAIL, f"nie udało się wysłać zapytania ({e.strerror})")
+    lease = ctx.dhcp_opts.get("dhcp_server_identifier")
+    for s in servers:
+        s["ours"] = s["server"] == lease
+    servers.sort(key=lambda s: (not s["ours"], socket.inet_aton(s["server"]), s["mac"]))
+    det = {"dhcp_servers": servers, "probes": asked, "probe_s": round(time.monotonic() - t0, 1)}
+    if lease:
+        det["lease_from"] = lease
     if not servers:
-        lease = ctx.dhcp_opts.get("dhcp_server_identifier")
         if lease:                              # adres mamy z DHCP, więc serwer w sieci jest
             det["note"] = (f"tester ma adres przydzielony przez {lease}, ale serwer nie odpowiedział "
-                           f"na {tries} zapytania kontrolne")
+                           f"na zapytania kontrolne ({asked})")
             return Result("L2", "Serwery DHCP", WARN, f"{lease} nie odpowiada na sondę", det)
-        return Result("L2", "Serwery DHCP", FAIL, f"żaden serwer nie odpowiedział ({tries} próby)", det)
-    if len(servers) > 1:
-        return Result("L2", "Serwery DHCP", WARN,
-                      f"{len(servers)} serwery odpowiadają: " + ", ".join(servers), det)
-    return Result("L2", "Serwery DHCP", OK, f"1 serwer: {servers[0]}", det)
+        return Result("L2", "Serwery DHCP", FAIL, f"żaden serwer nie odpowiedział (zapytania: {asked})", det)
+    names = ", ".join(s["server"] + (f" ({s['vendor'].split()[0]})" if s["vendor"] else "") for s in servers)
+    n = len(servers)
+    if n > 1:
+        det["note"] = ("urządzenia biorą adres od tego serwera, który odpowie pierwszy. To zwykle błąd (np. drugi "
+                       "router wpięty portem LAN), chyba że to celowa para zapasowa: ta sama podsieć i brama")
+        return Result("L2", "Serwery DHCP", WARN, f"{n} {_pl(n, 'serwer', 'serwery', 'serwerów')}: {names}", det)
+    return Result("L2", "Serwery DHCP", OK, f"1 serwer: {names}", det)
 
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -767,12 +863,15 @@ OUI_FILES = [os.path.join(HERE, "ieee", f) for f in ("oui.csv", "mam.csv", "oui3
              "/usr/share/ieee-data/oui.txt",            # "00-11-22   (hex)\t\tProducent"
              "/usr/share/arp-scan/ieee-oui.txt"]        # "001122\tProducent"
 _oui = None
+_oui_lock = threading.Lock()
 _CORP = re.compile(r"[,.]?\s+(inc\.?|corporation|corp\.?|co\.?,?\s*ltd\.?|ltd\.?|limited|llc|"
                    r"gmbh|s\.?a\.?|ag|b\.?v\.?|technologies|technology|electronics)\s*$", re.I)
 
 
 def _clean_vendor(v):
     v = v.strip().strip('"')
+    if v.lower().startswith("routerboard"):              # pod tą nazwą MikroTik jest w rejestrze IEEE
+        return "MikroTik"
     for _ in range(3):
         v = _CORP.sub("", v).strip(" ,.")
     return v
@@ -818,8 +917,9 @@ def _load_oui():
 def oui_vendor(mac):
     """Producent karty po prefiksie MAC: 24 bity (MA-L), 28 (MA-M) albo 36 (MA-S)."""
     global _oui
-    if _oui is None:
-        _oui = _load_oui()
+    with _oui_lock:                       # wczytanie trwa kilka sekund – tylko raz, choć pytają dwa testy
+        if _oui is None:
+            _oui = _load_oui()
     try:
         v = int(mac.replace(":", "").replace("-", ""), 16)
     except ValueError:
@@ -983,6 +1083,11 @@ def _short_host(h):
     return h if re.match(r"\d+\.\d+\.\d+\.\d+$", h) else h.split(".")[0]
 
 
+def _lease(sec):
+    h = int(sec) // 3600
+    return f"{h} h" if h else f"{int(sec) // 60} min"
+
+
 def shorten(r):
     """Tekst na kafelek: do 5 linii po ok. 18 znaków (dłuższe GUI skraca „…”)."""
     d = r.details or {}
@@ -1061,14 +1166,25 @@ def shorten(r):
                 for i in range(0, min(len(ids), 12), 4):
                     L.append(", ".join(map(str, ids[i:i + 4])))
         elif n == "Serwery DHCP":
-            srv = d.get("servers") or []
-            L = [{0: "brak serwera", 1: "1 serwer"}.get(len(srv), f"{len(srv)} serwery!")]
-            if not srv and r.status == WARN:           # adres z DHCP jest, tylko sonda bez odpowiedzi
-                L = ["adres z DHCP jest,", "ale serwer nie", "odpowiada na sondę"]
-            L += srv[:3]
-            if d.get("offered"):
-                off = d["offered"][0] if isinstance(d["offered"], list) else d["offered"]
-                L.append("oferta ." + str(off).split(".")[-1])
+            srv = d.get("dhcp_servers") or []
+            if not srv:
+                return ("adres z DHCP jest,\nale serwer nie\nodpowiada na sondę" if r.status == WARN
+                        else "brak serwera")     # WARN: adres z DHCP jest, tylko sonda bez odpowiedzi
+
+            def who(s):
+                v = (s.get("vendor") or "").split()
+                return v[0][:12] if v else s["mac"]
+            if len(srv) == 1:
+                s = srv[0]
+                L = ["1 serwer", s["server"], who(s), "oferta ." + s["offer"].split(".")[-1]]
+                if s.get("lease_s"):
+                    L.append("dzierżawa " + _lease(s["lease_s"]))
+            elif len(srv) == 2:
+                L = ["2 serwery!"]
+                for s in srv:
+                    L += [s["server"], " " + who(s) + (" ←my" if s.get("ours") else "")]
+            else:
+                L = [f"{len(srv)} {_pl(len(srv), 'serwer', 'serwery', 'serwerów')}!"] + [s["server"] for s in srv]
         elif n == "Sąsiedzi (ARP)":
             hosts = d.get("hosts") or []
             nip = len({h.get("ip") for h in hosts})
@@ -1096,8 +1212,7 @@ def shorten(r):
                 L.append(f"DNS {dns[0]}" + (f" +{len(dns) - 1}" if len(dns) > 1 else ""))
             lease = d.get("lease_s")
             if lease and str(lease).isdigit():
-                h = int(lease) // 3600
-                L.append(f"dzierżawa {h} h" if h else f"dzierżawa {int(lease) // 60} min")
+                L.append("dzierżawa " + _lease(lease))
         elif n in ("Brama", "Internet"):
             if "avg_ms" not in d:
                 return f"brak odpowiedzi\n{d.get('target', '')}"

@@ -19,12 +19,13 @@ import json
 import os
 import re
 import signal
+import socket
 import subprocess
 import sys
 import threading
 import time
 
-from PySide6.QtCore import QEvent, QLockFile, QObject, QProcess, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QLockFile, QObject, QProcess, QSize, QSocketNotifier, Qt, QTimer, Signal
 from PySide6.QtGui import QFont, QFontMetrics, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
@@ -112,8 +113,8 @@ LABELS = {  # polskie nazwy pól w szczegółach
     "system_description": "Opis switcha", "port_id": "ID portu", "port_id_type": "Typ ID portu",
     "port_description": "Opis portu", "pvid": "VLAN portu (PVID)",
     "mgmt_ip": "Adres zarządzania", "capabilities": "Możliwości", "ttl": "TTL",
-    "tagged_vlans_seen": "Widoczne tagi VLAN", "servers": "Serwery DHCP",
-    "offered": "Oferowane adresy", "probes": "Wysłane zapytania", "probe_s": "Czas sondy [s]", "hosts": "Urządzenia",
+    "tagged_vlans_seen": "Widoczne tagi VLAN", "dhcp_servers": "Serwery DHCP",
+    "lease_from": "Adres testera dał", "mikrotik": "Słychać MikroTika", "probes": "Wysłane zapytania", "probe_s": "Czas sondy [s]", "hosts": "Urządzenia",
     "duplicates": "Konflikty IP", "ip": "Adres IP", "prefix": "Maska (prefiks)",
     "gateway": "Brama", "dns": "Serwery DNS", "dhcp_server": "Serwer DHCP",
     "lease_s": "Dzierżawa [s]", "domain": "Domena", "loss_pct": "Straty [%]",
@@ -159,6 +160,39 @@ def fmt_dur(s):
     return "< 0,1 s" if not s or s < 0.1 else num(s) + " s"
 
 
+def fmt_dhcp(s):
+    """Opis jednego serwera DHCP: kto to i co proponuje."""
+    head = f"{s['server']} · {s.get('device') or s.get('vendor') or 'producent nieznany'}"
+    if s.get("ours"):
+        head += "  ← stąd adres testera"
+    sec = s.get("lease_s")
+    lease = None if sec is None else "bez końca" if sec == 0xFFFFFFFF else (
+        f"{sec // 3600} h" if sec >= 3600 else f"{sec // 60} min")
+    rows = (("MAC", s["mac"]), ("oferta", s["offer"] + (f"/{s['prefix']}" if s.get("prefix") else "")),
+            ("brama", s.get("gateway") or "nie podaje"), ("DNS", ", ".join(s.get("dns") or []) or "nie podaje"),
+            ("dzierżawa", lease), ("domena", s.get("domain")), ("NTP", ", ".join(s.get("ntp") or [])),
+            ("TFTP", s.get("tftp")), ("odpowiedzi", f"na {s['answered']} zapytania" if s["answered"] != 1
+                                     else "na 1 zapytanie"))
+    return "\n".join([head] + [f"  {k:<11}{v}" for k, v in rows if v])
+
+
+def parse_mndp(data):
+    """Ogłoszenie MikroTika (MNDP, UDP 5678) → słownik; None, gdy to nie ono."""
+    names = {1: "mac", 5: "name", 7: "version", 8: "platform", 12: "model", 16: "port", 17: "ip"}
+    d, p = {}, data[4:]
+    while len(p) >= 4:
+        t, n = int.from_bytes(p[:2], "big"), int.from_bytes(p[2:4], "big")
+        v, p = p[4:4 + n], p[4 + n:]
+        if len(v) == n and t in names:
+            d[names[t]] = (v.hex(":") if t == 1 else ".".join(map(str, v)) if t == 17
+                           else v.decode(errors="replace"))
+    if not d.get("mac"):
+        return None
+    d["port"] = d.get("port", "").split("/")[-1]           # „bridge/ether2” → fizyczne gniazdo
+    d["version"] = d.get("version", "").split(" ")[0]
+    return d
+
+
 def fmt_value(v):
     if v is None or v == "" or v == []:
         return "–"
@@ -166,6 +200,8 @@ def fmt_value(v):
         if v and isinstance(v[0], dict) and "ip" in v[0]:          # lista sąsiadów
             return "\n".join(f"{h['ip']:<16}{h.get('mac', ''):<19}{h.get('vendor', '')}"
                              for h in v)
+        if v and isinstance(v[0], dict) and "server" in v[0]:      # serwery DHCP
+            return "\n\n".join(fmt_dhcp(s) for s in v)
         return ", ".join(str(x) for x in v)
     if isinstance(v, dict):
         if "error" in v:
@@ -695,7 +731,7 @@ class DetailPage(QWidget):
             vl.setWordWrap(True)
             vl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             vl.setStyleSheet(f"font:13px '{MONO}';")
-            if k == "hosts":                       # długa lista: pod spodem, na całą szerokość
+            if k in ("hosts", "dhcp_servers"):                       # długa lista: pod spodem, na całą szerokość
                 g.addWidget(kl, row, 0, 1, 2)
                 row += 1
                 vl.setStyleSheet(f"font:12px '{MONO}';")
@@ -1009,6 +1045,9 @@ class App(QMainWindow):
         # kabel wpięty już przy starcie aplikacji też ma być przetestowany
         self.lan_due = AUTO_TEST and self.link_up
         self.wait_ip_until = time.monotonic() + 15 if self.lan_due else None
+        self.mndp = {}                    # MikroTiki słyszane od wpięcia kabla: MAC → opis
+        self.mndp_sock = self.mndp_notifier = None
+        self.listen_mndp()
         self.link_timer = QTimer(self)
         self.link_timer.timeout.connect(self.check_link)
         self.link_timer.start(1000)
@@ -1023,6 +1062,62 @@ class App(QMainWindow):
         self.sd_timer.timeout.connect(self.shutdown_tick)
 
         self.go_home()
+
+    # --- MikroTik: ogłasza się własnym protokołem MNDP, którego lldpd nie zna; tylko słuchamy
+    def listen_mndp(self):
+        try:
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, IFNAME.encode())
+            s.bind(("", 5678))
+            s.setblocking(False)
+        except OSError as e:
+            log_event(f"nasłuch MNDP niedostępny: {e}")
+            return
+        self.mndp_sock = s
+        self.mndp_notifier = QSocketNotifier(s.fileno(), QSocketNotifier.Type.Read, self)
+        self.mndp_notifier.activated.connect(self.on_mndp)
+
+    def on_mndp(self, *_):
+        try:
+            d = parse_mndp(self.mndp_sock.recv(2048))
+        except OSError:
+            return
+        if not d or self.mndp.get(d["mac"]) == d:
+            return
+        self.mndp[d["mac"]] = d
+        if self.kind == "lan" and self.results:            # ogłoszenie przyszło już po teście
+            self.apply_mndp()
+            self.results_page.set_rows(self.plan, self.results)
+            self.update_state()
+
+    def apply_mndp(self):
+        """Dopisuje usłyszane MikroTiki do wyniku „Switch” i do serwerów DHCP."""
+        sw, dh = self.results.get(3), self.results.get(5)
+        for s in ((dh or {}).get("details") or {}).get("dhcp_servers") or []:
+            m = self.mndp.get(s["mac"]) or next((x for x in self.mndp.values() if x.get("ip") == s["server"]), None)
+            if m:
+                s["device"] = f"MikroTik {m.get('name', '')} ({m.get('model', '?')}, port {m['port'] or '?'})"
+        if not sw or not self.mndp or sw["status"] == "POMINIĘTO":
+            return
+        det = sw.setdefault("details", {})
+        known = det.get("system_name")
+        heard = [m for m in self.mndp.values() if m.get("name") != known]
+        if not heard:
+            return
+        det["mikrotik"] = "\n".join(
+            " · ".join(x for x in (m.get("name"), m.get("model"), f"port {m['port']}" if m["port"] else "",
+                                   m.get("ip"), m["mac"], f"RouterOS {m['version']}" if m["version"] else "") if x)
+            for m in heard)
+        m = heard[0]
+        if known:
+            lines = [x for x in sw["short"].split("\n") if not x.startswith("+ ")]
+            sw["short"] = "\n".join(lines[:4] + [f"+ MikroTik {m.get('name', '')}"])
+        else:                                              # nikt inny się nie przedstawił
+            sw.update(status="OK", summary=f"MikroTik {m.get('name', '')} · {m['port']} (MNDP)",
+                      short="\n".join(x for x in (f"MikroTik {m.get('name', '')}", m["port"], m["mac"],
+                                                  m.get("model"), m.get("ip")) if x))
+            det["note"] = "MikroTik może stać dalej, za prostym switchem, który sam się nie przedstawia"
 
     # --- kafelek LAN na ekranie głównym
     def lan_view(self):
@@ -1279,6 +1374,7 @@ class App(QMainWindow):
         elif not up and self.link_up:
             log_event("link w dół")
             self.wait_ip_until, self.lan_due = None, False
+            self.mndp = {}                         # następne gniazdo = inni sąsiedzi
             lan_test = self._running() and self.kind == "lan"
             if lan_test:
                 self.aborted = True
@@ -1439,6 +1535,8 @@ class App(QMainWindow):
                 self.plan = [(t["layer"], t["name"]) for t in msg["tests"]]
             elif msg.get("type") == "result":
                 self.results[msg["idx"]] = msg
+                if self.kind == "lan" and msg["idx"] in (3, 5):
+                    self.apply_mndp()
                 if self.kind == "wifi" and msg["idx"] in (8, 10) and msg.get("status") != "POMINIĘTO":
                     msg["details"] = {**(msg.get("details") or {}), "screen": "wyłączony" if self.dark
                                       else "włączony – zakłóca radio, straty mogą być zawyżone"}

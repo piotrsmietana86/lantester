@@ -101,6 +101,10 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
 - **lldpd tylko słucha** (`-r`, decyzja Piotra) i zna LLDP, CDP, EDP, FDP, SONMP – drop-in
   `/etc/systemd/system/lldpd.service.d/lantester.conf`. Test bez sprzętu Cisco/Extreme: `testy/udawaj_switch.py cdp|edp`
   na laptopie (kabel laptop–tester) albo na parze veth. CDP przychodzi co 60 s.
+- **Serwery DHCP**: własna sonda (`dhcp_probe`, bez nmap) – zawsze 3 zapytania DISCOVER z prawdziwym MAC (5, gdy cisza), rosnące
+  `secs`, serwer = para (server-id, MAC). Sprawdzone na Netis + MikroTik w jednej sieci (2026-12-12).
+- **MikroTik** przez prosty switch nie był słyszalny po CDP/LLDP, tylko po MNDP (UDP 5678 co 30 s). Słucha go aplikacja (`listen_mndp`,
+  bez roota, nic nie wysyła) i dopisuje do wyników Switch i DHCP, także po zakończeniu testu. Silnik sam MNDP nie zna.
 - **Nazwa z LLDP to tylko to, co switch pamięta** (np. z dawnej adopcji w UniFi, do resetu fabrycznego); egzemplarz
   identyfikuje MAC – jest na kafelku. Ramki LLDP z USW-Flex-Mini mają tag VLAN 1 na zwykłym porcie – test VLAN pomija
   ramki link-local (01:80:c2:00:00:0x) i CDP.
