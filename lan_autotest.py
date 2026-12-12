@@ -275,8 +275,10 @@ def blink(ifname, emit):
     finally:
         run(["ip", "link", "set", ifname, "up"])
     up, _ = wait_link(8, check_stop=False)
-    if have("ethtool"):                                        # EEE ma zostać wyłączone
-        run(["ethtool", "--set-eee", ifname, "eee", "off"])
+    if eee_info(ifname).get("eee_local", "wyłączone") != "wyłączone":
+        run(["ethtool", "--set-eee", ifname, "eee", "off"])    # to zrywa link na chwilę
+        time.sleep(1.5)
+        up, _ = wait_link(8, check_stop=False)
     emit({"type": "blink_done", "link": up, "count": n})
 
 

@@ -37,7 +37,7 @@ Właściciel: Piotr (inżynier, elektronik-hobbysta; **nie programuje** – rozm
 | `radio_autotest.py` | silnik Wi-Fi/BT (root): `--wifi-scan`, `--wifi-stream`, `--bt-scan`. Importuje `lan_autotest` (L2–L4 na `wlan0`). |
 | `lan_gui.py` | aplikacja PySide6, pełny ekran 640×480 (`--window` w oknie). Kafelki 4×3, szczegóły, listy skanów, pasek CPU/RAM/temp/BAT, autotest po wpięciu kabla, ostrzeżenie i bezpieczne wyłączenie przy pustej baterii, dziennik zdarzeń `~/.local/state/lantester/events.log`. |
 | `battery_log.py` | cron co 5 min → `~/.local/state/lantester/battery.csv` |
-| `install.sh` | pakiety, kopiuje pliki do `/opt/lantester` (root:root 644), **sudoers tylko na dokładne polecenia** (`lan_autotest.py --stream`, `radio_autotest.py --wifi-scan/--wifi-stream/--bt-scan`, `systemctl poweroff`), EEE off, Wi-Fi powersave off, arp_ignore/announce, trwały journal, cron baterii, baza OUI (IEEE + Wireshark). Idempotentny. |
+| `install.sh` | pakiety, kopiuje pliki do `/opt/lantester` (root:root 644), **sudoers tylko na dokładne polecenia** (`lan_autotest.py --stream/--blink`, `radio_autotest.py --wifi-scan/--wifi-stream/--bt-scan`, `systemctl poweroff`), EEE off, Wi-Fi powersave off, arp_ignore/announce, trwały journal, cron baterii, baza OUI (IEEE + Wireshark). Idempotentny. |
 | `update.sh` | `git pull` + `install.sh` + automatyczny raport |
 | `report.sh` / `report_setup.sh` | raport (system, bateria, autotest LAN i Wi-Fi, skany, zrzut ekranu `grim`) → prywatne repo raportów |
 | `fix_touch.sh`, `system/goodix-5d.dts` | naprawa adresu dotyku |
@@ -82,13 +82,16 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
   Test Wi-Fi w aplikacji też gasi ekran (do końca pomiarów L3/L4); `report.sh` uruchamia silnik bez gaszenia. Wi-Fi nie wpływa wyraźnie na skan BT.
 - **Autostart aplikacji**: `~/.config/autostart/lantester.desktop` (z `install.sh`); druga instancja sama się zamyka
   (`lantester-gui.lock`), więc po aktualizacji najpierw zamknąć starą (Ctrl+Q).
+- **Link < 1000 przy obu stronach oferujących 1000** = podejrzany kabel (pary 4-5 / 7-8) – ocena w `t_link`.
+- **Mruganie portem** (`--blink`, klawisz M na wynikach LAN): `ip link down/up`, cykl ok. 5 s zgaszona / 2 s świeci;
+  „stop” albo zamknięte wejście kończy, łącze zawsze wraca. Zrywa SSH po kablu – zdalnie testować przez Wi-Fi.
+  Nie wołać na końcu `ethtool --set-eee` bez potrzeby: wymusza negocjację i GUI widzi „nowy kabel”.
 - „drop rx” to zwykle nieobsługiwane protokoły, nie błędy łącza.
 - Raspberry Pi nie ma zegara RTC – czas startu pochodzi z ostatniego zapisu (fake-hwclock).
 
 ## Otwarte tematy (stan na 2026-12-12)
 - **Pierwsza paczka funkcji** (zaproponowana, czeka na decyzję Piotra): CDP/EDP w lldpd
-  (`/etc/default/lldpd`: `DAEMON_ARGS="-c -e -f -s"`), ostrzeżenie „link 100 Mb/s przy switchu 1000”
-  (kabel na 2 parach), mruganie diodą portu switcha (link up/down), szczegóły DHCP (czas, opcje,
+  (`/etc/default/lldpd`: `DAEMON_ARGS="-c -e -f -s"`), szczegóły DHCP (czas, opcje,
   druga oferta), zewnętrzny IP/operator, traceroute, nazwa gniazda przy teście.
   Potem: test w wybranym VLAN-ie, przepustowość (iperf3/HTTP), długi ping z wykresem, PCAP, IPv6.
 - **TDR**: narzędzie uLAN-Cable-Tester (github gali-master) przez MDIO; `ULAN_PHY_ADDR=1`,
