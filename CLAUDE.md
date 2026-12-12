@@ -103,6 +103,9 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
   na laptopie (kabel laptop–tester) albo na parze veth. CDP przychodzi co 60 s.
 - **Serwery DHCP**: własna sonda (`dhcp_probe`, bez nmap) – zawsze 3 zapytania DISCOVER z prawdziwym MAC (5, gdy cisza), rosnące
   `secs`, serwer = para (server-id, MAC). Sprawdzone na Netis + MikroTik w jednej sieci (2026-12-12).
+- **Internet**: adres zewnętrzny z Cloudflare (DNS CH TXT `whoami.cloudflare` @1.1.1.1, zapas HTTP `/cdn-cgi/trace`), operator z Team Cymru
+  (DNS), traceroute własny (ICMP, 3 rundy, do 20 skoków) po pingach; wynik zgodny z systemowym `traceroute -I`. Bez internetu kafelek
+  pokazuje, dokąd pakiety dochodzą.
 - **MikroTik** przez prosty switch nie był słyszalny po CDP/LLDP, tylko po MNDP (UDP 5678 co 30 s). Słucha go aplikacja (`listen_mndp`,
   bez roota, nic nie wysyła) i dopisuje do wyników Switch i DHCP, także po zakończeniu testu. Silnik sam MNDP nie zna.
 - **Nazwa z LLDP to tylko to, co switch pamięta** (np. z dawnej adopcji w UniFi, do resetu fabrycznego); egzemplarz

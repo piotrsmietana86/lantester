@@ -38,6 +38,7 @@ DNS_TEST_NAME = "www.google.com"
 TCP_TARGETS = [("1.1.1.1", 443), ("www.google.com", 443), ("www.google.com", 80)]
 LLDP_WAIT_S = 35          # switche wysyłają LLDP zwykle co 30 s
 VLAN_CAPTURE_S = 8
+TRACE_HOPS = 20
 # Zapytania DHCP: (kiedy [s], „czekam już od” [s]); dwa ostatnie tylko, gdy nikt nie odpowiedział
 DHCP_SEND_AT = ((0, 0), (1.5, 4), (3, 12), (6, 20), (9, 30))
 DHCP_LISTEN_S, DHCP_LISTEN_MAX_S = 5.5, 13
@@ -1021,10 +1022,189 @@ def t_dns(ctx):
     return Result("L3", "DNS", OK if okc == len(ctx.dns) else WARN, s, det)
 
 
+def dns_text(server, name, ifname, qtype=16, qclass=1, timeout=1.5):
+    """Pierwsza odpowiedź TXT (16) albo PTR (12) jako tekst; None, gdy brak."""
+    qid = random.getrandbits(16)
+    qname = b"".join(bytes([len(x)]) + x.encode() for x in name.split(".")) + b"\0"
+    try:
+        with bound_socket(ifname) as s:
+            s.settimeout(timeout)
+            s.sendto(struct.pack("!HHHHHH", qid, 0x0100, 1, 0, 0, 0) + qname
+                     + struct.pack("!HH", qtype, qclass), (server, 53))
+            data = s.recv(2048)
+        rid, flags, _, an = struct.unpack("!HHHH", data[:8])
+        if rid != qid or flags & 15:
+            return None
+        pos = _skip_name(data, 12) + 4
+        for _ in range(an):
+            pos = _skip_name(data, pos)
+            typ, _, _, n = struct.unpack("!HHIH", data[pos:pos + 10])
+            pos += 10
+            if typ == qtype == 16:
+                return data[pos + 1:pos + 1 + data[pos]].decode(errors="replace")
+            if typ == qtype == 12:
+                labels, q, jumps = [], pos, 0
+                while data[q] and jumps < 10:
+                    if data[q] & 0xC0 == 0xC0:
+                        q, jumps = struct.unpack("!H", data[q:q + 2])[0] & 0x3FFF, jumps + 1
+                    else:
+                        labels.append(data[q + 1:q + 1 + data[q]].decode(errors="replace"))
+                        q += data[q] + 1
+                return ".".join(labels)
+            pos += n
+    except (OSError, IndexError, struct.error):
+        pass
+    return None
+
+
+def _first_text(servers, *a, **kw):
+    return next((t for t in (dns_text(s, *a, **kw) for s in servers) if t), None)
+
+
+def external_ip(ctx):
+    """Adres, pod którym widać tę sieć z internetu, i operator, do którego należy.
+
+    Adres podaje Cloudflare (zapytanie DNS „whoami” albo strona 1.1.1.1), nazwę operatora –
+    publiczna baza Team Cymru, też przez DNS. Poza samym adresem nic tam nie trafia.
+    """
+    ip = dns_text("1.1.1.1", "whoami.cloudflare", ctx.ifname, qclass=3)
+    if not ip or not re.fullmatch(r"\d+(\.\d+){3}", ip):         # np. router przechwytuje zapytania DNS
+        ip = None
+        try:
+            with bound_socket(ctx.ifname, socket.SOCK_STREAM) as s:
+                s.settimeout(2)
+                s.connect(("1.1.1.1", 80))
+                s.sendall(b"GET /cdn-cgi/trace HTTP/1.0\r\nHost: 1.1.1.1\r\n\r\n")
+                data = b""
+                while chunk := s.recv(4096):
+                    data += chunk
+            m = re.search(rb"^ip=(\d+(?:\.\d+){3})\s*$", data, re.M)
+            ip = m.group(1).decode() if m else None
+        except OSError:
+            pass
+    if not ip:
+        return {}
+    det = {"ext_ip": ip}
+    srv = (ctx.dns[:2] + ["1.1.1.1"])[:3]
+    rev = ".".join(reversed(ip.split(".")))
+    org = _first_text(srv, f"{rev}.origin.asn.cymru.com", ctx.ifname)       # „5617 | 83.0.0.0/11 | PL | …”
+    if org:
+        asn = org.split("|")[0].split()[0]
+        name = (_first_text(srv, f"AS{asn}.asn.cymru.com", ctx.ifname) or "").split("|")[-1].strip()
+        name = re.sub(r",\s*[A-Z]{2}$", "", name)                          # kraj na końcu
+        name = name.split(" - ", 1)[-1].strip()                            # „TPNET - Orange Polska…” → nazwa
+        det["operator"] = f"{name or 'nieznany'} (AS{asn})"
+    ptr = dns_text(srv[0], f"{rev}.in-addr.arpa", ctx.ifname, qtype=12)
+    if ptr:
+        det["ext_name"] = ptr
+    return det
+
+
+def _net_kind(ip):
+    """Rodzaj adresu: „cgnat” (100.64/10), „lan” (prywatny) albo „” (publiczny)."""
+    a, b = (int(x) for x in ip.split(".")[:2])
+    if a == 100 and 64 <= b < 128:
+        return "cgnat"
+    return "lan" if a == 10 or (a == 172 and 16 <= b < 32) or (a, b) in ((192, 168), (169, 254)) else ""
+
+
+def traceroute(ctx, target):
+    """Droga pakietów do celu: ([{"hop", "ip", "ms"}…], czy_doszło); ip=None = router nie odpowiada na sondy."""
+    ident, sent, hops, end = random.getrandbits(16), {}, {}, TRACE_HOPS
+    with socket.socket(socket.AF_INET, socket.SOCK_RAW, socket.IPPROTO_ICMP) as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, ctx.ifname.encode())
+        t0 = time.monotonic()
+        todo = [(rnd * 0.6 + ttl * 0.02, ttl, rnd) for rnd in range(3) for ttl in range(1, TRACE_HOPS + 1)]
+        last_sent = t0
+        while True:
+            now = time.monotonic() - t0
+            todo = [x for x in todo if x[1] <= end]           # dalej niż cel nie ma po co pytać
+            if not todo and time.monotonic() - last_sent > 0.8:
+                break
+            if todo and now >= todo[0][0]:
+                _, ttl, rnd = todo.pop(0)
+                seq = rnd * 100 + ttl
+                pkt = struct.pack("!BBHHH", 8, 0, 0, ident, seq) + b"lantester"
+                pkt = pkt[:2] + struct.pack("!H", _checksum(pkt)) + pkt[4:]
+                s.setsockopt(socket.IPPROTO_IP, socket.IP_TTL, ttl)
+                sent[seq] = last_sent = time.monotonic()
+                try:
+                    s.sendto(pkt, (target, 0))
+                except OSError:
+                    pass
+            s.settimeout(0.01 if todo else 0.1)
+            try:
+                data, (ip, _) = s.recvfrom(1500)
+            except OSError:
+                continue
+            at = time.monotonic()
+            p = data[(data[0] & 15) * 4:]
+            if p[:1] == b"\x0b":                              # czas życia minął: w środku nasz pakiet
+                inner = p[8:]
+                p = inner[(inner[0] & 15) * 4:] if inner else b""
+                final = False
+            elif p[:1] == b"\0" and ip == target:
+                final = True
+            else:
+                continue
+            if len(p) < 8:
+                continue
+            pid, seq = struct.unpack("!HH", p[4:8])
+            if pid != ident or seq not in sent:
+                continue
+            ttl = seq % 100
+            if final:
+                end = min(end, ttl)
+            h = hops.setdefault(ttl, {"hop": ttl, "ip": ip, "ms": None})
+            ms = round((at - sent[seq]) * 1000, 1)
+            h["ms"] = ms if h["ms"] is None else min(h["ms"], ms)
+    reached = any(h["ip"] == target for h in hops.values())
+    last = end if reached else max(hops, default=0)
+    return [hops.get(i, {"hop": i, "ip": None, "ms": None}) for i in range(1, last + 1)], reached
+
+
+def _trace_det(ctx):
+    """Trasa z nazwami routerów i uwagą o NAT (drugi router, adres wspólny operatora)."""
+    try:
+        hops, reached = traceroute(ctx, INTERNET_PING)
+    except OSError:
+        return {}
+    det = {"trace": hops, "trace_end": "cel osiągnięty" if reached else "dalej nikt nie odpowiada"}
+    if ctx.dns and reached:
+        with cf.ThreadPoolExecutor(max_workers=8) as ex:
+            def name(h):
+                if h["ip"] and not _net_kind(h["ip"]):
+                    h["name"] = dns_text(ctx.dns[0], ".".join(reversed(h["ip"].split("."))) + ".in-addr.arpa",
+                                         ctx.ifname, qtype=12, timeout=1)
+            list(ex.map(name, hops))
+    inner = []                                        # adresy niepubliczne za bramą, przed internetem
+    for h in hops[1:]:
+        if h["ip"]:
+            if not _net_kind(h["ip"]):
+                break
+            inner.append(h["ip"])
+    if any(_net_kind(x) == "cgnat" for x in inner):
+        det["nat"] = ("operator używa adresów wspólnych (CGNAT) – z internetu zwykle nie da się połączyć "
+                      "z urządzeniami w tej sieci")
+    elif inner:
+        det["nat"] = (f"za bramą jest jeszcze adres prywatny {inner[0]} – drugi router (podwójny NAT) "
+                      "albo sieć wewnętrzna operatora")
+    return det
+
+
 def t_internet(ctx):
-    p = ping(INTERNET_PING, ctx.ifname)
+    with cf.ThreadPoolExecutor(max_workers=1) as ex:
+        ext = ex.submit(external_ip, ctx)             # kilka małych zapytań w czasie pingów
+        p = ping(INTERNET_PING, ctx.ifname)
+        ext = ext.result()
     p["target"] = INTERNET_PING
+    p.update(ext)
+    if ctx.gateway:
+        p.update(_trace_det(ctx))                     # dopiero po pingach, żeby im nie przeszkadzać
     if "avg_ms" not in p:
+        where = [h["ip"] for h in p.get("trace") or [] if h["ip"]]
+        if where:
+            p["last_hop"] = where[-1] + (" (brama)" if where[-1] == ctx.gateway else "")
         return Result("L3", "Internet", FAIL, f"brak odpowiedzi od {INTERNET_PING}", p)
     s = f"ping {fmt_ms(p['avg_ms'])} · jitter {fmt_ms(p['jitter_ms'])} · {p['loss_pct']:.0f}%"
     st = OK
@@ -1215,12 +1395,23 @@ def shorten(r):
                 L.append("dzierżawa " + _lease(lease))
         elif n in ("Brama", "Internet"):
             if "avg_ms" not in d:
-                return f"brak odpowiedzi\n{d.get('target', '')}"
+                s = f"brak odpowiedzi\n{d.get('target', '')}"
+                if d.get("last_hop"):
+                    s += "\ndochodzi tylko do:\n" + d["last_hop"].replace(" (", "\n(")
+                return s
             L = [f"{_ms(d['avg_ms'])} ms", f"straty {d['loss_pct']:.0f}%",
                  f"jitter {_ms(d['jitter_ms'])} ms",
                  f"min/max {_ms(d['min_ms'])}/{_ms(d['max_ms'])}"]
-            if d.get("target"):
-                L.append(("→ " if n == "Internet" else "") + d["target"])
+            if n == "Internet":
+                L = [f"{_ms(d['avg_ms'])} ms · {d['loss_pct']:.0f}%", f"jitter {_ms(d['jitter_ms'])} ms"]
+                L.append(d.get("ext_ip") or f"→ {d.get('target')}")
+                if d.get("operator"):
+                    L.append(re.sub(r"\s*\(AS\d+\)$", "", d["operator"]))
+                if d.get("trace") and d["trace"][-1]["ip"] == d.get("target"):
+                    k = len(d["trace"])
+                    L.append(f"{k} {_pl(k, 'skok', 'skoki', 'skoków')}" + ("" if not d.get("nat") else " · CGNAT" if "CGNAT" in d["nat"] else " · 2× NAT?"))
+            elif d.get("target"):
+                L.append(d["target"])
         elif n == "DNS":
             srv = {k: v for k, v in d.items() if isinstance(v, dict)}
             ok = [v["ms"] for v in srv.values() if "ms" in v]

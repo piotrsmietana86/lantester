@@ -120,6 +120,8 @@ LABELS = {  # polskie nazwy pól w szczegółach
     "lease_s": "Dzierżawa [s]", "domain": "Domena", "loss_pct": "Straty [%]",
     "min_ms": "Min [ms]", "avg_ms": "Średnio [ms]", "max_ms": "Maks [ms]",
     "jitter_ms": "Jitter [ms]", "target": "Cel",
+    "ext_ip": "Adres w internecie", "operator": "Operator", "ext_name": "Nazwa tego adresu", "nat": "NAT",
+    "trace": "Droga do internetu", "trace_end": "Koniec drogi", "last_hop": "Ostatni odpowiada",
     "port_label": "Port", "port_source": "Źródło numeru portu", "stp_bridge": "Most STP (MAC)",
     "stp_port": "Port wg STP", "stp_root": "Most główny STP", "stp_role": "Rola portu STP",
     "stp_version": "Wersja STP", "period": "Okres liczenia",
@@ -197,11 +199,15 @@ def fmt_value(v):
     if v is None or v == "" or v == []:
         return "–"
     if isinstance(v, list):
-        if v and isinstance(v[0], dict) and "ip" in v[0]:          # lista sąsiadów
+        if v and isinstance(v[0], dict) and "ip" in v[0] and "hop" not in v[0]:   # lista sąsiadów
             return "\n".join(f"{h['ip']:<16}{h.get('mac', ''):<19}{h.get('vendor', '')}"
                              for h in v)
         if v and isinstance(v[0], dict) and "server" in v[0]:      # serwery DHCP
             return "\n\n".join(fmt_dhcp(s) for s in v)
+        if v and isinstance(v[0], dict) and "hop" in v[0]:         # traceroute
+            return "\n".join(f"{h['hop']:>2}  {h['ip'] or '(milczy)':<16}"
+                             f"{num(h['ms']) + ' ms' if h['ms'] is not None else '':>9}  {h.get('name') or ''}".rstrip()
+                             for h in v)
         return ", ".join(str(x) for x in v)
     if isinstance(v, dict):
         if "error" in v:
@@ -736,7 +742,7 @@ class DetailPage(QWidget):
             vl.setWordWrap(True)
             vl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             vl.setStyleSheet(f"font:13px '{MONO}';")
-            if k in ("hosts", "dhcp_servers"):                       # długa lista: pod spodem, na całą szerokość
+            if k in ("hosts", "dhcp_servers", "trace"):                       # długa lista: pod spodem, na całą szerokość
                 g.addWidget(kl, row, 0, 1, 2)
                 row += 1
                 vl.setStyleSheet(f"font:12px '{MONO}';")
