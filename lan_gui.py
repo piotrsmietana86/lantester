@@ -747,6 +747,7 @@ class ListPage(QWidget):
         self.foot = Footer("")
         lay.addWidget(self.foot)
         self.rows, self.payloads, self.on_open = [], [], None
+        self.opened = None
         self.data = None
 
     def set_items(self, summary, items, on_open, hint, data=None):
@@ -761,7 +762,7 @@ class ListPage(QWidget):
         self.rows, self.payloads = [], []
         for it in items:
             r = Row(it["title"], it["right"], it["sub"], it["color"])
-            r.clicked.connect(lambda _=False, p=it["payload"]: self.on_open(p))
+            r.clicked.connect(lambda _=False, p=it["payload"]: self.open_item(p))
             v.addWidget(r)
             self.rows.append(r)
             self.payloads.append(it["payload"])
@@ -776,8 +777,9 @@ class ListPage(QWidget):
 
     def update_items(self, *args):
         """Odświeżenie w trakcie skanu: zostaje wybrane urządzenie i miejsce na liście."""
-        sel = next((p.get("mac") for r, p in zip(self.rows, self.payloads) if r.hasFocus()), None)
-        pos, at_top = self.scroll.verticalScrollBar().value(), self.current() == 0
+        sel = next((p.get("mac") for r, p in zip(self.rows, self.payloads) if r.hasFocus()), self.opened)
+        pos = self.scroll.verticalScrollBar().value()
+        at_top = not self.payloads or sel in (None, self.payloads[0].get("mac"))
         self.set_items(*args)
         if pos > 0 or not at_top:         # nietknięta lista zostaje przy najsilniejszym
             i = next((i for i, p in enumerate(self.payloads) if p.get("mac") == sel), None)
@@ -797,7 +799,11 @@ class ListPage(QWidget):
 
     def open_current(self):
         if self.rows:
-            self.on_open(self.payloads[self.current()])
+            self.open_item(self.payloads[self.current()])
+
+    def open_item(self, payload):
+        self.opened = payload.get("mac")       # po powrocie ze szczegółów wracamy do tego wiersza
+        self.on_open(payload)
 
 
 class PasswordPage(QWidget):
@@ -1363,6 +1369,7 @@ class App(QMainWindow):
         self.show_overlay("Skanuję Bluetooth…", 0)
         p = QProcess(self)
         self.scan_proc, self.bt_live = p, True
+        self.list_page.opened = None
         st = {"buf": b"", "first": True, "final": False}
 
         def on_out():
@@ -1399,6 +1406,7 @@ class App(QMainWindow):
         p.readyReadStandardOutput.connect(on_out)
         p.finished.connect(done)
         p.start("sudo", ["-n", "/usr/bin/python3", RADIO, "--bt-scan"])
+        p.write(b"live\n")                 # skan trwa do wyjścia z listy (najwyżej 3 min)
 
     def leave_bt(self):
         """Wyjście z listy przerywa trwający skan."""
@@ -1416,7 +1424,7 @@ class App(QMainWindow):
         devs = data.get("devices", [])
         ad = data.get("adapter", {})
         pub = sum(1 for d in devs if d["address_type"] == "publiczny")
-        head = (f"Skanuję {data['scan_pass']}/{data['passes']}… {len(devs)} urządzeń"
+        head = (f"Skanuję {data['seconds']} s… {len(devs)} urządzeń"
                 if data.get("partial") else f"{len(devs)} urządzeń w {data.get('seconds')} s")
         summ = (f"{head} · {pub} z adresem publicznym · "
                 f"{len(devs) - pub} z losowym<br>Adapter testera: {ad.get('address') or '?'}")

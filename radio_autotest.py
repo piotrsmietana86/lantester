@@ -495,7 +495,10 @@ ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x01|\x02")
 MGMT_READ_INFO, MGMT_SET_POWERED, MGMT_START, MGMT_STOP, MGMT_CONFIRM = 0x04, 0x05, 0x23, 0x24, 0x25
 EV_COMPLETE, EV_STATUS, EV_FOUND, EV_DISCOVERING = 0x01, 0x02, 0x12, 0x13
 BT_CLASSIC, BT_LE = 0x01, 0x06                  # maski typów adresów dla Start Discovery
-BT_PASSES = (BT_LE, BT_CLASSIC, BT_LE)          # każdy przebieg ok. 10 s (czas ustala jądro)
+# Słabe urządzenia (ok. −90 dBm) radio łapie raz na kilkadziesiąt sekund, więc skan musi trwać:
+# po 10 s słychać 8–12 urządzeń, po minucie 15–19. Przebiegi po ok. 10 s (czas ustala jądro),
+# wyniki się sumują. Aplikacja wysyła „live” i skanuje do wyjścia z listy.
+BT_SCAN_S, BT_LIVE_S = 60, 180
 BT_MAJOR = {1: "komputer", 2: "telefon", 3: "sieć", 4: "audio / wideo", 5: "klawiatura / mysz",
             6: "drukarka / aparat", 7: "zegarek / opaska", 8: "zabawka", 9: "zdrowie"}
 BT_APPEAR = {1: "telefon", 2: "komputer", 3: "zegarek", 5: "TV / ekran", 8: "lokalizator",
@@ -591,15 +594,15 @@ def bt_device(mac, atype, rssi, e, paired, connected):
             "services": ", ".join(BT_UUID16.get(u, f"0x{u:04x}") for u in dict.fromkeys(e["uuids"]))}
 
 
-def bt_stop_requested():
-    """Aplikacja przerywa skan, wpisując „stop” na wejście (koniec pliku nic nie znaczy)."""
+def bt_stdin():
+    """Polecenia aplikacji na wejściu: „live” – dłuższy skan, „stop” – przerwij (EOF nic nie znaczy)."""
     global _stdin_open
     if _stdin_open and select.select([0], [], [], 0)[0]:
         data = os.read(0, 64)
         if not data:
             _stdin_open = False
-        return b"stop" in data
-    return False
+        return data
+    return b""
 
 
 _stdin_open = True
@@ -641,16 +644,18 @@ def bt_scan(emit):
         rssi = None if rssi in (127, 0) else rssi
         old = found.setdefault(mac, [atype, rssi, {"uuids": []}])
         old[0] = atype
-        if rssi is not None:                    # najsilniejszy odczyt z całego skanu
-            old[1] = rssi if old[1] is None else max(old[1], rssi)
+        if rssi is not None:                    # ostatni odczyt – można chodzić i szukać nadajnika
+            old[1] = rssi
         uu = old[2]["uuids"] + e["uuids"]
         old[2].update(e)
         old[2]["uuids"] = list(dict.fromkeys(uu))
         if flags & 1:                           # jądro pyta, czy znamy nazwę – nie, niech ją pobierze
             m.send(MGMT_CONFIRM, d[:7] + b"\x00")
 
-    ok_passes = 0
-    for no, mask in enumerate(BT_PASSES, 1):
+    ok_passes, limit, no = 0, BT_SCAN_S, 0
+    while time.monotonic() - t0 < limit - 5:
+        no += 1
+        mask = BT_CLASSIC if no % 6 == 2 else BT_LE
         st = -1
         for _ in range(8):                      # 0x0A = zajęte (np. trwa skan z pulpitu)
             st, _d = m.cmd(MGMT_START, bytes([mask]))
@@ -658,11 +663,17 @@ def bt_scan(emit):
                 break
             time.sleep(1.5)
         if st != 0:
+            if not ok_passes:
+                break
+            time.sleep(1)
             continue
         ok_passes += 1
         end, last, seen_on = time.monotonic() + 20, 0.0, False
         while time.monotonic() < end:
-            if bt_stop_requested():
+            cmd = bt_stdin()
+            if b"live" in cmd:
+                limit = BT_LIVE_S
+            if b"stop" in cmd:
                 m.cmd(MGMT_STOP, bytes([mask]), timeout=1)
                 return
             msg = m.recv(0.3)
@@ -675,7 +686,7 @@ def bt_scan(emit):
                     break
             if time.monotonic() - last > 1.5:
                 last = time.monotonic()
-                snapshot(partial=True, scan_pass=no, passes=len(BT_PASSES))
+                snapshot(partial=True)
         else:
             m.cmd(MGMT_STOP, bytes([mask]), timeout=2)
     if not ok_passes:

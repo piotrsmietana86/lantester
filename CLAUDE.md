@@ -72,8 +72,11 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
 - Liczniki błędów karty liczone **od podłączenia kabla** (punkt odniesienia `/tmp/lantester-linkup.json`
   zapisuje GUI; ważny tylko przy tym samym `carrier_changes`).
 - **Skan Bluetooth idzie przez gniazdo mgmt jądra** (jak `btmgmt`), nie przez `bluetoothctl` – ten pokazywał
-  2–4 urządzenia zamiast 7–12 (pomiar 2026-12-12). 3 przebiegi po ~10 s (LE, klasyczny, LE); `--bt-scan` wypisuje
-  JSON Lines: listy częściowe (`partial`), ostatnia linia pełna; „stop” na stdin przerywa skan.
+  2–4 urządzenia. Słabe nadajniki (ok. −90 dBm) wymagają czasu: 10 s → 8–12 urządzeń, 60 s → 15–19, więc skan
+  jest ciągły i wyniki się sumują: 60 s bez aplikacji, do 3 min z aplikacją („live” na stdin; „stop” przerywa).
+  `--bt-scan` wypisuje JSON Lines: listy częściowe (`partial`), ostatnia linia pełna.
+- **Ekran zakłóca odbiór BT** (HDMI-A-1, 640×480@75): skan 30 s z ekranem 11/13/13 urządzeń, z wygaszonym
+  17/16/24 (2026-12-12). Wi-Fi włączone/wyłączone – bez wyraźnej różnicy. Wpływu na Wi-Fi 2,4 GHz nie zmierzono.
 - **Autostart aplikacji**: `~/.config/autostart/lantester.desktop` (z `install.sh`); druga instancja sama się zamyka
   (`lantester-gui.lock`), więc po aktualizacji najpierw zamknąć starą (Ctrl+Q).
 - „drop rx” to zwykle nieobsługiwane protokoły, nie błędy łącza.
