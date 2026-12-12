@@ -39,6 +39,7 @@ try:
 except OSError as e:
     print("brak odczytu:", e)
 PY
+  echo; echo "## Bateria – ostatnie 24 h (co 5 min)"; tail -n 289 "$HOME/.local/state/lantester/battery.csv" 2>&1
   echo; echo "## Dziennik zdarzeń aplikacji (ostatnie)"; tail -25 "$HOME/.local/state/lantester/events.log" 2>&1
   echo; echo "## Poprzednie uruchomienie – koniec logu systemu"; journalctl -b -1 -n 15 --no-pager 2>&1
   echo; echo "## Uruchomienia systemu"; journalctl --list-boots --no-pager 2>&1 | tail -5
@@ -74,6 +75,7 @@ fi
 
 # zostaw ostatnie 40 raportów
 ls -1d raporty/*/ 2>/dev/null | sort | head -n -40 | xargs -r git rm -rq --
+cp "$HOME/.local/state/lantester/battery.csv" "$OUT/battery.csv" 2>/dev/null || true
 rm -rf latest && cp -r "$OUT" latest
 
 git add -A

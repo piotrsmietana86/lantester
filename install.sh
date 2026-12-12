@@ -7,7 +7,7 @@ cd "$(dirname "$0")"
 USR="${SUDO_USER:-$USER}"
 DEST=/opt/lantester
 
-for f in lan_autotest.py lan_gui.py radio_autotest.py; do
+for f in lan_autotest.py lan_gui.py radio_autotest.py battery_log.py; do
   [ -f "$f" ] || { echo "Brak pliku $f w tym folderze."; exit 1; }
 done
 
@@ -18,7 +18,7 @@ sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
 
 echo "== 2/6 Program do $DEST (właściciel root, żeby nikt go nie podmienił)"
 sudo install -d -o root -g root -m 755 "$DEST"
-sudo install -o root -g root -m 644 lan_autotest.py lan_gui.py radio_autotest.py "$DEST/"
+sudo install -o root -g root -m 644 lan_autotest.py lan_gui.py radio_autotest.py battery_log.py "$DEST/"
 
 echo "== 3/6 Zgoda sudo tylko na silnik testów, bez hasła"
 RULE="$USR ALL=(root) NOPASSWD: /usr/bin/python3 $DEST/lan_autotest.py --stream"
@@ -79,6 +79,11 @@ printf '%s\n' "net.ipv4.conf.all.arp_ignore=1" "net.ipv4.conf.all.arp_announce=2
   "net.ipv4.conf.default.arp_ignore=1" "net.ipv4.conf.default.arp_announce=2" \
   | sudo tee /etc/sysctl.d/90-lantester-arp.conf >/dev/null
 sudo sysctl -q --system >/dev/null
+
+# Dziennik baterii co 5 minut (cron użytkownika, niezależnie od aplikacji)
+CRONLINE="*/5 * * * * /usr/bin/python3 $DEST/battery_log.py"
+( crontab -l 2>/dev/null | grep -v "battery_log.py"; echo "$CRONLINE" ) | crontab -
+/usr/bin/python3 "$DEST/battery_log.py" || true
 
 echo "== 5/6 Usługa LLDP"
 sudo systemctl enable --now lldpd
