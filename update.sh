@@ -9,4 +9,8 @@ echo "== Ostatnia zmiana =="
 git log -1 --format='%h  %cd  %s' --date=format:'%Y-%m-%d %H:%M'
 echo "== Instaluję =="
 bash ./install.sh
+if [ -f "$HOME/.config/lantester/raporty_repo" ]; then
+  echo "== Raport po aktualizacji"
+  bash ./report.sh "po aktualizacji $(git log -1 --format=%h)" || true
+fi
 echo "== Gotowe. Uruchom aplikację ponownie. =="
