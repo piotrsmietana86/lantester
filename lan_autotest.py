@@ -217,7 +217,10 @@ def t_link(ctx):
             return Result("L1", "Link", WARN, f"{sp} Mb/s – ustawienie testera, powtórz test", det)
         if partner and 1000 not in partner:
             det["note"] = (f"druga strona oferuje najwyżej {max(partner)} Mb/s – to port lub urządzenie "
-                           "bez 1 Gb/s albo port z ręcznie ograniczoną prędkością")
+                           "bez 1 Gb/s albo port z ręcznie ograniczoną prędkością. Kabel sprawdzony "
+                           "tylko na parach 1-2 i 3-6: 100 Mb/s nie używa par 4-5 i 7-8, więc ich "
+                           "przerwy tu nie widać – sprawdź kabel na porcie 1 Gb/s")
+            det["_port_limit"] = max(partner)
             return Result("L1", "Link", WARN, summary + f" (partner max {max(partner)})", det)
         return Result("L1", "Link", WARN, summary + " (poniżej 1 Gb/s)", det)
     return Result("L1", "Link", OK, summary, det)
@@ -920,6 +923,9 @@ def shorten(r):
             sp = re.sub(r"\D", "", d.get("speed") or "")
             L = [f"{sp} Mb/s", f"{d.get('duplex')} duplex",
                  "autoneg. " + ("wł." if d.get("auto_negotiation") == "on" else "wył.")]
+            if d.get("_port_limit"):
+                L = [f"{sp} Mb/s · {d.get('duplex')}", f"port umie max {d['_port_limit']}",
+                     "pary 4-5 i 7-8:", "nie sprawdzono"]
             if d.get("_cable_suspect"):
                 L = [f"{sp} Mb/s", "switch umie 1000", "→ sprawdź kabel", "(pary 4-5, 7-8)"]
         elif n == "Autonegocjacja":
@@ -928,7 +934,7 @@ def shorten(r):
                 return "partner nie\nraportuje trybów"
             sp = sorted({int(re.match(r"\d+", m).group()) for m in modes if re.match(r"\d+", m)})
             if d.get("_fell_back"):
-                return f"partner umie 1000\nale zszedł na {sp[-1]}\n→ patrz Link: kabel"
+                return f"partner umie 1000\nale zszedł na {sp[-1]}\n→ patrz Link"
             half = any("Half" in m for m in modes)
             L = ["partner max", f"{sp[-1]} Mb/s", "tryby:", "/".join(map(str, sp)),
                  "half: " + ("tak" if half else "nie")]
