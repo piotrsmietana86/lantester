@@ -994,7 +994,6 @@ class NamePage(QWidget):
         self.edit.setMaxLength(40)
         self.edit.setStyleSheet(f"font:20px '{MONO}'; padding:8px; background:{PANEL2};"
                                 f" color:{TEXT}; border:1px solid {ACCENT}; border-radius:6px;")
-        self.edit.returnPressed.connect(app.name_entered)
         box.addWidget(self.edit)
         self.note = QLabel("")
         self.note.setWordWrap(True)
@@ -2107,6 +2106,9 @@ class App(QMainWindow):
         if cur is self.name_page:
             if k == Qt.Key.Key_Escape:
                 self.name_cancel()
+                return True
+            if k in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+                self.name_entered()               # tu, nie w polu: pole puściłoby Enter dalej, do kafelka LAN
                 return True
             return False                          # resztę klawiszy dostaje pole nazwy
         if cur is self.sockets_page:
