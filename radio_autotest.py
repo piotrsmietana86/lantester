@@ -464,6 +464,12 @@ BT_ICONS = {"phone": "telefon", "computer": "komputer", "audio-card": "audio", "
             "camera-photo": "aparat", "printer": "drukarka", "multimedia-player": "odtwarzacz",
             "network-wireless": "sieć"}
 
+BT_UUID16 = {0xFE95: "Xiaomi", 0xFE2C: "Google (Fast Pair)", 0xFEAA: "Google (Eddystone)",
+             0xFCF1: "Google", 0xFE9F: "Google", 0xFD6F: "powiadomienia o narażeniu",
+             0xFEED: "Tile", 0xFE07: "Sonos", 0xFDF0: "Google", 0xFD5A: "Samsung",
+             0xFE03: "Amazon", 0xFE0F: "Philips (Hue)", 0x180F: "bateria", 0x181A: "czujnik środowiska",
+             0x1812: "urządzenie HID", 0x180D: "tętno", 0x1816: "rower (prędkość)"}
+
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x01|\x02")
 
 
@@ -500,7 +506,9 @@ def bt_scan(seconds=BT_SCAN_S):
             m = re.search(r"\((-?\d+)\)", r) or re.fullmatch(r"(-?\d+)", r)
             rssi = int(m.group(1)) if m else None
         connected = g("Connected") == "yes"
-        if rssi is None and not connected:
+        heard = rssi is not None or connected or re.search(
+            r"ManufacturerData|ServiceData|AdvertisingFlags|TxPower", info)
+        if not heard:
             continue                                  # znane wcześniej, teraz niewidoczne
         first = re.search(r"Device [0-9A-F:]{17} \((\w+)\)", info)
         atype = (g("AddressType") or (first.group(1) if first else "?")).lower()
@@ -509,10 +517,15 @@ def bt_scan(seconds=BT_SCAN_S):
         if manu:
             cid = int(manu.group(1), 16)
             company = BT_COMPANIES.get(cid, f"firma 0x{cid:04x}")
+        if not company:
+            for u in re.findall(r"\b0000([0-9a-f]{4})-0000-1000-8000-00805f9b34fb", info):
+                if int(u, 16) in BT_UUID16:
+                    company = BT_UUID16[int(u, 16)]
+                    break
         icon = g("Icon")
         name = g("Name") or ""
         vendor = L.oui_vendor(mac.lower()) if atype == "public" else ""
-        uuids = re.findall(r"UUID: (.+?) +\(", info)
+        uuids = [u for u in re.findall(r"UUID: (.+?) +\(", info) if u != "Unknown"]
         devs.append({"mac": mac, "name": name, "rssi": rssi,
                      "address_type": {"public": "publiczny", "random": "losowy (prywatność)"}.get(atype, atype),
                      "kind": BT_ICONS.get(icon or "", icon or ""), "vendor": vendor, "company": company,

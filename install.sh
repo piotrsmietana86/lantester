@@ -71,6 +71,15 @@ fi
 printf '[connection]\nwifi.powersave=2\n' | sudo tee /etc/NetworkManager/conf.d/lantester-wifi-powersave.conf >/dev/null
 sudo iw dev wlan0 set power_save off 2>/dev/null || true
 
+# Tester bywa w tej samej podsieci po kablu i po Wi-Fi naraz. Domyślnie Linux odpowiada
+# na ARP o adres jednej karty także przez drugą („ARP flux”) – brama gubi wtedy, którędy
+# odsyłać odpowiedzi, a testy pokazują straty i skoki opóźnień. Każda karta odpowiada
+# tylko za swój adres:
+printf '%s\n' "net.ipv4.conf.all.arp_ignore=1" "net.ipv4.conf.all.arp_announce=2" \
+  "net.ipv4.conf.default.arp_ignore=1" "net.ipv4.conf.default.arp_announce=2" \
+  | sudo tee /etc/sysctl.d/90-lantester-arp.conf >/dev/null
+sudo sysctl -q --system >/dev/null
+
 echo "== 5/6 Usługa LLDP"
 sudo systemctl enable --now lldpd
 
