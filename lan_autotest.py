@@ -255,6 +255,22 @@ class Mii:
         return self._io(0x8948 if val is None else 0x8949, reg, val or 0)[3]
 
 
+def stable_link(ifname, limit, hold=2.5):
+    """Czeka, aż link będzie trwał nieprzerwanie `hold` sekund. Po ponownym uzgodnieniu potrafi
+    wstać, zniknąć po ok. 1 s i wrócić – bez tego test trafia w przerwę i widzi „brak linku”."""
+    path = f"/sys/class/net/{ifname}/carrier"
+    end, since = time.monotonic() + limit, None
+    while time.monotonic() < end:
+        if sysfs(path, "0") != "1":
+            since = None
+        elif since is None:
+            since = time.monotonic()
+        elif time.monotonic() - since >= hold:
+            return True
+        time.sleep(0.05)
+    return sysfs(path, "0") == "1"
+
+
 CABLE_FILE = "/run/lantester-cable.json"
 
 
@@ -301,9 +317,7 @@ def cable_probe(ctx, event):
             mii(9, 0)
             mii(0, 0x1200)
         time.sleep(1.2)                                        # system zauważa zmianę do 1 s później
-        end = time.monotonic() + 15
-        while time.monotonic() < end and sysfs(f"/sys/class/net/{ifname}/carrier", "0") != "1":
-            time.sleep(0.1)
+        stable_link(ifname, 20)
     except OSError:
         return None
     finally:
@@ -407,7 +421,7 @@ def blink(ifname, emit):
         mii(9, 0x0300 if gigabit else 0)
         mii(0, 0x1200)
         time.sleep(1.2)
-        up, _ = wait_link(10, check_stop=False)
+        up = stable_link(ifname, 15)
         mii(9, 0x0300)                                         # na przyszłe uzgodnienia
     emit({"type": "blink_done", "link": up, "count": n, "gigabit": gigabit})
 
