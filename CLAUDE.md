@@ -76,7 +76,9 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
   jest ciągły i wyniki się sumują: 60 s bez aplikacji, do 3 min z aplikacją („live” na stdin; „stop” przerywa).
   `--bt-scan` wypisuje JSON Lines: listy częściowe (`partial`), ostatnia linia pełna.
 - **Ekran zakłóca odbiór BT** (HDMI-A-1, 640×480@75): skan 30 s z ekranem 11/13/13 urządzeń, z wygaszonym
-  17/16/24 (2026-12-12). Wi-Fi włączone/wyłączone – bez wyraźnej różnicy. Wpływu na Wi-Fi 2,4 GHz nie zmierzono.
+  17/16/24, powtórka 6/5/4 → 10/9/10 (2026-12-12). Dlatego skan BT sam gasi ekran na 30 s (`wlopm`, po komunikacie;
+  klawisz/dotyk budzi). Wi-Fi 5 GHz (5240 MHz), 6 par po 100 pingów: straty 2–5% → 0–1%, średni RTT 11,3 → 6,4 ms,
+  poziom sygnału bez zmian. Test Wi-Fi ekranu na razie NIE gasi. Wi-Fi nie wpływa wyraźnie na skan BT.
 - **Autostart aplikacji**: `~/.config/autostart/lantester.desktop` (z `install.sh`); druga instancja sama się zamyka
   (`lantester-gui.lock`), więc po aktualizacji najpierw zamknąć starą (Ctrl+Q).
 - „drop rx” to zwykle nieobsługiwane protokoły, nie błędy łącza.

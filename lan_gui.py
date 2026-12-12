@@ -38,6 +38,7 @@ COUNTER_KEYS = ["rx_crc_errors", "rx_errors", "rx_dropped", "rx_frame_errors",
                 "rx_length_errors", "tx_errors", "tx_dropped", "collisions"]
 BAT_WARN, BAT_CRIT, BAT_CRIT_V = 10, 5, 3.40   # %, %, V
 SHUTDOWN_COUNTDOWN_S = 30
+DARK_NOTICE_S, DARK_S = 4, 30          # skan Bluetooth: komunikat, potem wygaszony ekran
 EVENT_LOG = os.path.expanduser("~/.local/state/lantester/events.log")
 
 
@@ -901,6 +902,12 @@ class App(QMainWindow):
         self.bg = Bg()
         self.bg.done.connect(lambda cb, res: cb(res))
         self.scan_proc = None
+        self.dark = self.dark_pending = False      # ekran wygaszony / zaraz zgaśnie
+        self.woke_at = 0.0
+        self.dark_timer = QTimer(self)
+        self.dark_timer.setSingleShot(True)
+        self.dark_timer.timeout.connect(self.screen_on)
+        QApplication.instance().aboutToQuit.connect(self.screen_on)
         self.bt_live = False              # trwa skan Bluetooth i lista czeka na wyniki
         self.wifi_session = None          # {"prev": nazwa, "connect_s": s} gdy łączyliśmy się sami
         self.pending_net = None
@@ -948,7 +955,32 @@ class App(QMainWindow):
         self.go_home()
 
     # --- komunikat na wierzchu
+    # --- wygaszanie ekranu (sygnał HDMI do wyświetlacza zakłóca odbiór radiowy)
+    def screen_off(self, seconds):
+        try:
+            # bezpiecznik: ekran wróci, nawet gdyby aplikacja w tym czasie padła
+            subprocess.Popen(["sh", "-c", f"sleep {seconds + 5}; wlopm --on '*'"],
+                             start_new_session=True, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL)
+            if subprocess.run(["wlopm", "--off", "*"], capture_output=True, timeout=5).returncode:
+                return
+        except (OSError, subprocess.SubprocessError):
+            return                                 # bez wygaszania skan też działa, tylko słabiej
+        self.dark = True
+        self.dark_timer.start(seconds * 1000)
+
+    def screen_on(self):
+        self.dark_timer.stop()
+        if not self.dark:
+            return
+        self.dark, self.woke_at = False, time.monotonic()
+        try:
+            subprocess.run(["wlopm", "--on", "*"], capture_output=True, timeout=5)
+        except (OSError, subprocess.SubprocessError):
+            pass                                   # włączy go bezpiecznik
+
     def show_overlay(self, text, ms=4000, danger=False):
+        self.screen_on()                           # każdy komunikat musi być widoczny
         bg, edge = ("#5c1e1b", "#f85149") if danger else (PANEL2, ACCENT)
         self.overlay.setStyleSheet(f"background:{bg}; color:{TEXT}; border:2px solid {edge};"
                                    " border-radius:10px; font-size:17px; font-weight:700; padding:12px;")
@@ -1364,9 +1396,23 @@ class App(QMainWindow):
     # --- Bluetooth
     def start_bt_scan(self):
         """Lista uzupełnia się na żywo: silnik co chwilę podaje wszystko, co dotąd usłyszał."""
-        if self.scan_proc and self.scan_proc.state() != QProcess.ProcessState.NotRunning:
+        if self.dark_pending or (self.scan_proc and
+                                 self.scan_proc.state() != QProcess.ProcessState.NotRunning):
+            return
+        self.dark_pending = True
+        self.show_overlay(f"Skan Bluetooth – wyłączam ekran na {DARK_S} s\n"
+                          "(ekran zakłóca odbiór radiowy)\n"
+                          "Dowolny klawisz lub dotyk włączy go wcześniej", 0)
+        QTimer.singleShot(DARK_NOTICE_S * 1000, self.begin_bt_scan)
+
+    def begin_bt_scan(self):
+        if not self.dark_pending:                  # anulowane klawiszem Esc
+            return
+        self.dark_pending = False
+        if self.shutdown_left is not None:         # trwa odliczanie do wyłączenia – bateria ważniejsza
             return
         self.show_overlay("Skanuję Bluetooth…", 0)
+        self.screen_off(DARK_S)
         p = QProcess(self)
         self.scan_proc, self.bt_live = p, True
         self.list_page.opened = None
@@ -1394,6 +1440,7 @@ class App(QMainWindow):
 
         def done(code, _st):
             on_out()
+            self.screen_on()
             if self.bt_live and not st["final"]:
                 self.overlay.hide()
                 err = bytes(p.readAllStandardError()).decode(errors="replace").strip()
@@ -1467,6 +1514,15 @@ class App(QMainWindow):
 
     # --- klawiatura (filtr na całą aplikację: listy i przyciski nie "zjadają" klawiszy)
     def eventFilter(self, obj, e):
+        if e.type() in (QEvent.Type.KeyPress, QEvent.Type.MouseButtonPress, QEvent.Type.TouchBegin):
+            if self.dark or time.monotonic() - self.woke_at < 0.4:
+                self.screen_on()                   # ten dotyk / klawisz tylko budzi ekran
+                return True
+            if self.dark_pending:                  # komunikat przed zgaśnięciem: Esc rezygnuje
+                if e.type() == QEvent.Type.KeyPress and e.key() == Qt.Key.Key_Escape:
+                    self.dark_pending = False
+                    self.overlay.hide()
+                return True
         if e.type() == QEvent.Type.KeyPress and self.isActiveWindow():
             return self.handle_key(e)
         return False
