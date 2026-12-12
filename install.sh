@@ -82,7 +82,8 @@ sudo sysctl -q --system >/dev/null
 
 # Dziennik baterii co 5 minut (cron użytkownika, niezależnie od aplikacji)
 CRONLINE="*/5 * * * * /usr/bin/python3 $DEST/battery_log.py"
-( crontab -l 2>/dev/null | grep -v "battery_log.py"; echo "$CRONLINE" ) | crontab -
+# "|| true": przy pustym crontabie grep zwraca 1, a set -e przerywało przed dopisaniem wpisu
+( crontab -l 2>/dev/null | grep -v "battery_log.py" || true; echo "$CRONLINE" ) | crontab -
 /usr/bin/python3 "$DEST/battery_log.py" || true
 
 echo "== 5/6 Usługa LLDP"
