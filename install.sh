@@ -63,9 +63,9 @@ fi
 # Trwały dziennik systemu (do 50 MB) – żeby po nagłym wyłączeniu było widać, co się działo
 # (Raspberry Pi OS ustawia Storage=volatile w 40-rpi-volatile-storage.conf – nasz plik jest później)
 JCONF=/etc/systemd/journald.conf.d/90-lantester.conf
-if [ ! -f "$JCONF" ]; then
+if ! grep -q SyncInterval "$JCONF" 2>/dev/null; then
   sudo mkdir -p /var/log/journal /etc/systemd/journald.conf.d
-  printf '[Journal]\nStorage=persistent\nSystemMaxUse=50M\n' | sudo tee "$JCONF" >/dev/null
+  printf '[Journal]\nStorage=persistent\nSystemMaxUse=50M\nSyncIntervalSec=30s\n' | sudo tee "$JCONF" >/dev/null
   sudo systemctl restart systemd-journald
   sudo journalctl --flush
   echo "   włączono trwały dziennik systemu"

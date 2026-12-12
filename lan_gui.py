@@ -43,7 +43,10 @@ AUTO_TEST = True                       # autotest sam startuje po podłączeniu 
 BASELINE_FILE = "/tmp/lantester-linkup.json"
 COUNTER_KEYS = ["rx_crc_errors", "rx_errors", "rx_dropped", "rx_frame_errors",
                 "rx_length_errors", "tx_errors", "tx_dropped", "collisions"]
-BAT_WARN, BAT_CRIT, BAT_CRIT_V = 10, 5, 3.40   # %, %, V
+BAT_WARN, BAT_CRIT, BAT_CRIT_V = 15, 8, 3.40   # %, %, V (przy 5% zasilanie padało, zanim system się zamknął)
+# Przy rozładowywaniu i ≤ 15% ogniwo ma pod obciążeniem najwyżej ok. 3,47 V. Wyraźnie więcej = ładowarka.
+# Procent z miernika i jego trend rosną dopiero po kilku minutach, a napięcie – od razu.
+BAT_CHARGE_V = 3.60
 SHUTDOWN_COUNTDOWN_S = 30
 DARK_NOTICE_S, DARK_S = 4, 30          # komunikat, potem wygaszony ekran (skan Bluetooth)
 DARK_WIFI_S = 60                       # test Wi-Fi: ekran wraca po pomiarach, najpóźniej po tym czasie
@@ -235,6 +238,15 @@ def pill(status):
     lab.setStyleSheet(f"background:{STATUS_BG.get(status, '#30363d')}; color:#0d1117;"
                       f"border-radius:4px; font:600 11px '{MONO}'; padding:3px 0;")
     return lab
+
+
+def bat_state(soc, v, rate_avg):
+    """„charging” / „critical” / „low” / „ok”."""
+    if (rate_avg is not None and rate_avg > 0.5) or (soc <= BAT_WARN + 5 and v >= BAT_CHARGE_V):
+        return "charging"
+    if soc <= BAT_CRIT or v <= BAT_CRIT_V:
+        return "critical"
+    return "low" if soc <= BAT_WARN else "ok"
 
 
 class SysStats:
@@ -1514,18 +1526,22 @@ class App(QMainWindow):
         b = SysStats.battery()
         if not b:
             return
-        ra = b.get("rate_avg")
-        if ra is not None and ra > 0.5:                       # ładowanie
+        state = bat_state(b["soc"], b["v"], b.get("rate_avg"))
+        if state == "charging":
             self.bat_streak = 0
+            if self.shutdown_left is not None:
+                log_event(f"wyłączanie odwołane – ładowarka ({b['v']:.2f} V)")
+                self.sd_timer.stop()
+                self.shutdown_left = None
+                self.show_overlay("Ładowarka podłączona\nnie wyłączam", 3000)
             if b["soc"] > BAT_WARN + 5:
                 self.bat_warned = False
             return
-        if b["soc"] <= BAT_WARN and not self.bat_warned:
+        if state in ("low", "critical") and not self.bat_warned:
             self.bat_warned = True
             log_event(f"ostrzeżenie: bateria {b['soc']:.0f}% {b['v']:.2f} V")
             self.show_overlay(f"Bateria {b['soc']:.0f}%\npodłącz ładowarkę", 8000, danger=True)
-        crit = b["soc"] <= BAT_CRIT or b["v"] <= BAT_CRIT_V
-        self.bat_streak = self.bat_streak + 1 if crit else 0
+        self.bat_streak = self.bat_streak + 1 if state == "critical" else 0
         if (self.bat_streak >= 3 and self.shutdown_left is None
                 and time.monotonic() > self.snooze_until):
             self.shutdown_left = SHUTDOWN_COUNTDOWN_S
@@ -1536,11 +1552,16 @@ class App(QMainWindow):
     def shutdown_tick(self):
         if self.shutdown_left is None:
             return
+        if self.shutdown_left <= 10:
+            self.check_battery()                              # ostatnia szansa, żeby zauważyć ładowarkę
+            if self.shutdown_left is None:
+                return
         if self.shutdown_left <= 0:
             self.sd_timer.stop()
             self.show_overlay("Wyłączam system…", 0, danger=True)
             log_event("wyłączam system (pusta bateria)")
             QApplication.processEvents()
+            os.sync()
             r = subprocess.run(["sudo", "-n", "/usr/bin/systemctl", "poweroff"],
                                capture_output=True)
             if r.returncode != 0:

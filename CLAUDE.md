@@ -99,6 +99,10 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
 - **Zasilanie**: z portu USB komputera (5 W) bateria praktycznie się nie ładuje przy włączonym testerze; ładowarka
   17 W daje ok. 46 %/h. Przy pustej baterii bez ładowarki tester wpada w pętlę restartów (2026-12-12).
   Wyłączając aplikację do testów zdalnych, pamiętać: nikt wtedy nie pilnuje baterii.
+- **Pętla restartów przy pustej baterii** (2026-12-12): po starcie na ładowarce miernik jeszcze przez minuty pokazuje 3%, a trend jest
+  znany dopiero po 5 min – aplikacja wyłączała ładujący się tester. Teraz ładowarkę poznaje po napięciu (`bat_state`, ≥ 3,60 V przy
+  ≤ 20%) i odwołuje odliczanie. Wyłączanie przy 8% (było 5%): po `poweroff` przy 3,43 V dziennik urwał się bez śladu zamykania.
+  Nie wyjaśnione: co samo włącza tester po `poweroff` bez ładowarki (podejrzany moduł UPS).
 - **lldpd tylko słucha** (`-r`, decyzja Piotra) i zna LLDP, CDP, EDP, FDP, SONMP – drop-in
   `/etc/systemd/system/lldpd.service.d/lantester.conf`. Test bez sprzętu Cisco/Extreme: `testy/udawaj_switch.py cdp|edp`
   na laptopie (kabel laptop–tester) albo na parze veth. CDP przychodzi co 60 s.
