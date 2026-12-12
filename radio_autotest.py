@@ -657,10 +657,13 @@ def bt_scan(emit):
         no += 1
         mask = BT_CLASSIC if no % 6 == 2 else BT_LE
         st = -1
-        for _ in range(8):                      # 0x0A = zajęte (np. trwa skan z pulpitu)
+        for att in range(8):                    # 0x0A = zajęte (np. trwa skan z pulpitu)
             st, _d = m.cmd(MGMT_START, bytes([mask]))
             if st != 0x0A:
                 break
+            if att == 5:                        # dalej zajęte = kontroler utknął; pomaga restart modułu
+                m.cmd(MGMT_SET_POWERED, b"\x00", timeout=10)
+                m.cmd(MGMT_SET_POWERED, b"\x01", timeout=10)
             time.sleep(1.5)
         if st != 0:
             if not ok_passes:
@@ -690,7 +693,8 @@ def bt_scan(emit):
         else:
             m.cmd(MGMT_STOP, bytes([mask]), timeout=2)
     if not ok_passes:
-        return fail("skan Bluetooth nie wystartował (kontroler zajęty albo wyłączony) – spróbuj ponownie")
+        return fail("skan Bluetooth nie wystartował (kontroler zajęty albo wyłączony, "
+                    f"kod {st}) – spróbuj ponownie")
     snapshot()
 
 
