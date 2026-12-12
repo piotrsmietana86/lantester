@@ -5,7 +5,7 @@ Tester sieci – testy radiowe: Wi-Fi (skan otoczenia, autotest połączenia) i 
 Uruchamiany jako root przez interfejs (reguły sudo z install.sh, tylko te dokładne polecenia):
   radio_autotest.py --wifi-scan     skan sieci Wi-Fi, jeden obiekt JSON
   radio_autotest.py --wifi-stream   autotest bieżącego połączenia Wi-Fi (JSON Lines jak LAN)
-  radio_autotest.py --bt-scan       skan urządzeń Bluetooth, jeden obiekt JSON
+  radio_autotest.py --bt-scan       skan urządzeń Bluetooth (JSON Lines: listy częściowe „partial”, ostatnia pełna)
 
 Ręcznie (w terminalu):  sudo python3 radio_autotest.py --wifi-scan | python3 -m json.tool
 """
@@ -15,6 +15,8 @@ import concurrent.futures as cf
 import json
 import os
 import re
+import select
+import struct
 import sys
 import time
 from dataclasses import asdict
@@ -23,7 +25,6 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lan_autotest as L  # noqa: E402  (testy L3/L4, Result, run, oui_vendor)
 
 WIFI_IF = "wlan0"
-BT_SCAN_S = 12
 OK, WARN, FAIL, SKIP = L.OK, L.WARN, L.FAIL, L.SKIP
 Result = L.Result
 run = L.run
@@ -481,12 +482,6 @@ BT_COMPANIES = {0x004C: "Apple", 0x0006: "Microsoft", 0x0075: "Samsung", 0x00E0:
                 0x0047: "Sony Ericsson", 0x012D: "Sony", 0x0078: "Nike", 0x01A9: "Canon",
                 0x00C4: "LG Electronics", 0x0397: "LEGO", 0x0154: "Bose", 0x009E: "Bose",
                 0x0057: "Harman"}
-BT_ICONS = {"phone": "telefon", "computer": "komputer", "audio-card": "audio", "audio-headset":
-            "słuchawki", "audio-headphones": "słuchawki", "input-keyboard": "klawiatura",
-            "input-mouse": "mysz", "input-gaming": "kontroler gier", "video-display": "TV / ekran",
-            "camera-photo": "aparat", "printer": "drukarka", "multimedia-player": "odtwarzacz",
-            "network-wireless": "sieć"}
-
 BT_UUID16 = {0xFE95: "Xiaomi", 0xFE2C: "Google (Fast Pair)", 0xFEAA: "Google (Eddystone)",
              0xFCF1: "Google", 0xFE9F: "Google", 0xFD6F: "powiadomienia o narażeniu",
              0xFEED: "Tile", 0xFE07: "Sonos", 0xFDF0: "Google", 0xFD5A: "Samsung",
@@ -495,78 +490,197 @@ BT_UUID16 = {0xFE95: "Xiaomi", 0xFE2C: "Google (Fast Pair)", 0xFEAA: "Google (Ed
 
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x01|\x02")
 
+# Skan idzie wprost przez jądro (gniazdo „mgmt”, jak w narzędziu btmgmt), a nie przez
+# bluetoothctl: tamten pokazywał 2–4 urządzenia tam, gdzie radio słyszało 6–14.
+MGMT_READ_INFO, MGMT_SET_POWERED, MGMT_START, MGMT_STOP, MGMT_CONFIRM = 0x04, 0x05, 0x23, 0x24, 0x25
+EV_COMPLETE, EV_STATUS, EV_FOUND, EV_DISCOVERING = 0x01, 0x02, 0x12, 0x13
+BT_CLASSIC, BT_LE = 0x01, 0x06                  # maski typów adresów dla Start Discovery
+BT_PASSES = (BT_LE, BT_CLASSIC, BT_LE)          # każdy przebieg ok. 10 s (czas ustala jądro)
+BT_MAJOR = {1: "komputer", 2: "telefon", 3: "sieć", 4: "audio / wideo", 5: "klawiatura / mysz",
+            6: "drukarka / aparat", 7: "zegarek / opaska", 8: "zabawka", 9: "zdrowie"}
+BT_APPEAR = {1: "telefon", 2: "komputer", 3: "zegarek", 5: "TV / ekran", 8: "lokalizator",
+             12: "termometr", 13: "czujnik tętna", 15: "klawiatura / mysz", 21: "czujnik"}
 
-def bt_scan(seconds=BT_SCAN_S):
-    import subprocess
+
+class Mgmt:
+    """Minimalny klient interfejsu zarządzania Bluetooth w jądrze (wymaga roota)."""
+
+    def __init__(self, index=0):
+        import ctypes
+        import socket
+        self.index = index
+        self.sock = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_RAW, socket.BTPROTO_HCI)
+        # bind() Pythona nie umie wybrać kanału sterującego – robimy to przez libc
+        addr = struct.pack("<HHH", socket.AF_BLUETOOTH, 0xFFFF, 3)
+        libc = ctypes.CDLL(None, use_errno=True)
+        if libc.bind(self.sock.fileno(), addr, len(addr)) != 0:
+            raise OSError(ctypes.get_errno(), "bind mgmt")
+
+    def send(self, op, data=b""):
+        self.sock.send(struct.pack("<HHH", op, self.index, len(data)) + data)
+
+    def recv(self, timeout):
+        """(zdarzenie, dane) albo None po upływie czasu."""
+        end = time.monotonic() + timeout
+        while True:
+            left = end - time.monotonic()
+            if left <= 0 or not select.select([self.sock], [], [], left)[0]:
+                return None
+            pkt = self.sock.recv(4096)
+            ev, idx, _n = struct.unpack_from("<HHH", pkt)
+            if idx == self.index:
+                return ev, pkt[6:]
+
+    def cmd(self, op, data=b"", timeout=5):
+        """Wysyła polecenie i czeka na odpowiedź: (status, dane)."""
+        self.send(op, data)
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            m = self.recv(end - time.monotonic())
+            if m and m[0] in (EV_COMPLETE, EV_STATUS) and struct.unpack_from("<H", m[1])[0] == op:
+                return m[1][2], m[1][3:]
+        return -1, b""
+
+
+def parse_eir(eir):
+    """Pola ogłoszenia Bluetooth: nazwa, producent, usługi, klasa, wygląd, moc."""
+    r, i = {"uuids": []}, 0
+    while i + 1 < len(eir):
+        n = eir[i]
+        if n == 0:
+            break
+        t, v = eir[i + 1], eir[i + 2:i + 1 + n]
+        i += n + 1
+        if t in (0x08, 0x09):
+            name = v.decode("utf-8", "replace").replace("\0", "").strip()
+            if name and (t == 0x09 or "name" not in r):
+                r["name"] = name
+        elif t == 0xFF and len(v) >= 2:
+            r["company_id"] = v[0] | v[1] << 8
+        elif t in (0x02, 0x03):
+            r["uuids"] += [v[k] | v[k + 1] << 8 for k in range(0, len(v) - 1, 2)]
+        elif t == 0x16 and len(v) >= 2:
+            r["uuids"].append(v[0] | v[1] << 8)
+        elif t == 0x0A and v:
+            r["tx_power"] = f"{v[0] - 256 if v[0] > 127 else v[0]} dBm"
+        elif t == 0x0D and len(v) >= 3:
+            r["kind"] = BT_MAJOR.get(v[1] & 0x1F, "")
+        elif t == 0x19 and len(v) >= 2:
+            r.setdefault("kind", BT_APPEAR.get((v[0] | v[1] << 8) >> 6, ""))
+    return r
+
+
+def bt_known(which):
+    """Adresy urządzeń sparowanych / połączonych z testerem (z bluetoothd)."""
+    rc, out = run(["bluetoothctl", "devices", which])
+    return dict(re.findall(r"Device ([0-9A-F:]{17}) ?(.*)", ANSI.sub("", out))) if rc == 0 else {}
+
+
+def bt_device(mac, atype, rssi, e, paired, connected):
+    cid = e.get("company_id")
+    company = BT_COMPANIES.get(cid, f"firma 0x{cid:04x}") if cid is not None else None
+    if not company or cid not in BT_COMPANIES:
+        company = next((BT_UUID16[u] for u in e["uuids"] if u in BT_UUID16), company)
+    return {"mac": mac, "name": e.get("name", ""), "rssi": rssi,
+            "address_type": "losowy (prywatność)" if atype == 2 else "publiczny",
+            "bt_type": "klasyczny" if atype == 0 else "LE (niskoenergetyczny)",
+            "kind": e.get("kind", ""), "company": company,
+            "vendor": L.oui_vendor(mac.lower()) if atype != 2 else "",
+            "paired": mac in paired, "connected": mac in connected,
+            "tx_power": e.get("tx_power"),
+            "services": ", ".join(BT_UUID16.get(u, f"0x{u:04x}") for u in dict.fromkeys(e["uuids"]))}
+
+
+def bt_stop_requested():
+    """Aplikacja przerywa skan, wpisując „stop” na wejście (koniec pliku nic nie znaczy)."""
+    global _stdin_open
+    if _stdin_open and select.select([0], [], [], 0)[0]:
+        data = os.read(0, 64)
+        if not data:
+            _stdin_open = False
+        return b"stop" in data
+    return False
+
+
+_stdin_open = True
+
+
+def bt_scan(emit):
+    """Skan Bluetooth. emit() dostaje co chwilę listę częściową („partial”), na końcu pełną."""
     t0 = time.monotonic()
-    run(["rfkill", "unblock", "bluetooth"])
-    rc, show = run(["bluetoothctl", "show"])
-    show = ANSI.sub("", show)
-    if rc != 0 or "Controller" not in show:
-        return {"type": "bt_scan", "error": "brak kontrolera Bluetooth (usługa bluetooth wyłączona?)",
-                "devices": []}
-    run(["bluetoothctl", "power", "on"])
-    # skan w tle; informacje (z RSSI) czytamy, gdy wykrywanie jeszcze trwa –
-    # po jego zakończeniu bluetoothd kasuje RSSI
-    scan = subprocess.Popen(["bluetoothctl", "--timeout", str(seconds + 8), "scan", "on"],
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    time.sleep(seconds)
-    rc, lst = run(["bluetoothctl", "devices"])
-    macs = re.findall(r"Device ([0-9A-F:]{17})", ANSI.sub("", lst))
-    devs, raw_sample = [], ""
-    for mac in macs:
-        rc, info = run(["bluetoothctl", "info", mac])
-        info = ANSI.sub("", info)
-        if not raw_sample and "RSSI" in info:
-            raw_sample = info[:1500]
 
-        def g(key):
-            m = re.search(rf"^\s*{key}: (.+)$", info, re.M)
-            return m.group(1).strip() if m else None
-        r = g("RSSI")
-        rssi = None
-        if r:
-            m = re.search(r"\((-?\d+)\)", r) or re.fullmatch(r"(-?\d+)", r)
-            rssi = int(m.group(1)) if m else None
-        connected = g("Connected") == "yes"
-        heard = rssi is not None or connected or re.search(
-            r"ManufacturerData|ServiceData|AdvertisingFlags|TxPower", info)
-        if not heard:
-            continue                                  # znane wcześniej, teraz niewidoczne
-        first = re.search(r"Device [0-9A-F:]{17} \((\w+)\)", info)
-        atype = (g("AddressType") or (first.group(1) if first else "?")).lower()
-        manu = re.search(r"ManufacturerData\.?\s?Key: 0x([0-9a-f]{4})", info)
-        company = None
-        if manu:
-            cid = int(manu.group(1), 16)
-            company = BT_COMPANIES.get(cid, f"firma 0x{cid:04x}")
-        if not company:
-            for u in re.findall(r"\b0000([0-9a-f]{4})-0000-1000-8000-00805f9b34fb", info):
-                if int(u, 16) in BT_UUID16:
-                    company = BT_UUID16[int(u, 16)]
-                    break
-        icon = g("Icon")
-        name = g("Name") or ""
-        vendor = L.oui_vendor(mac.lower()) if atype == "public" else ""
-        uuids = [u for u in re.findall(r"UUID: (.+?) +\(", info) if u != "Unknown"]
-        devs.append({"mac": mac, "name": name, "rssi": rssi,
-                     "address_type": {"public": "publiczny", "random": "losowy (prywatność)"}.get(atype, atype),
-                     "kind": BT_ICONS.get(icon or "", icon or ""), "vendor": vendor, "company": company,
-                     "paired": g("Paired") == "yes", "connected": connected,
-                     "tx_power": g("TxPower"), "services": ", ".join(uuids[:6])})
-    run(["bluetoothctl", "scan", "off"])
+    def fail(txt):
+        emit({"type": "bt_scan", "error": txt, "devices": []})
+    run(["rfkill", "unblock", "bluetooth"])
     try:
-        scan.wait(timeout=10)
-    except subprocess.TimeoutExpired:
-        scan.kill()
-    devs.sort(key=lambda d: (d["rssi"] is None, -(d["rssi"] or -200)))
-    m = re.search(r"Controller ([0-9A-F:]{17})", show)
-    adapter = {"address": m.group(1) if m else None}
-    for key in ("Name", "Powered"):
-        m = re.search(rf"^\s*{key}: (.+)$", show, re.M)
-        adapter[key.lower()] = m.group(1).strip() if m else None
-    return {"type": "bt_scan", "devices": devs, "adapter": adapter, "seconds": seconds,
-            "duration_s": round(time.monotonic() - t0, 1), "raw_sample": raw_sample}
+        m = Mgmt()
+        st, info = m.cmd(MGMT_READ_INFO)
+    except OSError as ex:
+        return fail(f"brak dostępu do Bluetooth: {ex}")
+    if st != 0 or len(info) < 20:
+        return fail("brak kontrolera Bluetooth")
+    if not struct.unpack_from("<I", info, 13)[0] & 1:
+        m.cmd(MGMT_SET_POWERED, b"\x01")
+    adapter = {"address": ":".join(f"{x:02X}" for x in info[5::-1]), "powered": "yes"}
+    paired, connected = bt_known("Paired"), bt_known("Connected")
+    found = {}                                  # mac → [typ adresu, rssi, pola ogłoszenia]
+    for mac, name in connected.items():         # połączone zwykle się nie ogłaszają
+        found[mac] = [1, None, {"uuids": [], "name": name}]
+
+    def snapshot(**extra):
+        devs = [bt_device(mac, *v, paired, connected) for mac, v in found.items()]
+        devs.sort(key=lambda d: (d["rssi"] is None, -(d["rssi"] or 0)))
+        dt = time.monotonic() - t0
+        emit({"type": "bt_scan", "devices": devs, "adapter": adapter,
+              "seconds": round(dt), "duration_s": round(dt, 1), **extra})
+
+    def on_found(d):
+        mac = ":".join(f"{x:02X}" for x in d[5::-1])
+        atype, rssi, flags, n = struct.unpack_from("<BbIH", d, 6)
+        e = parse_eir(d[14:14 + n])
+        rssi = None if rssi in (127, 0) else rssi
+        old = found.setdefault(mac, [atype, rssi, {"uuids": []}])
+        old[0] = atype
+        if rssi is not None:                    # najsilniejszy odczyt z całego skanu
+            old[1] = rssi if old[1] is None else max(old[1], rssi)
+        uu = old[2]["uuids"] + e["uuids"]
+        old[2].update(e)
+        old[2]["uuids"] = list(dict.fromkeys(uu))
+        if flags & 1:                           # jądro pyta, czy znamy nazwę – nie, niech ją pobierze
+            m.send(MGMT_CONFIRM, d[:7] + b"\x00")
+
+    ok_passes = 0
+    for no, mask in enumerate(BT_PASSES, 1):
+        st = -1
+        for _ in range(8):                      # 0x0A = zajęte (np. trwa skan z pulpitu)
+            st, _d = m.cmd(MGMT_START, bytes([mask]))
+            if st != 0x0A:
+                break
+            time.sleep(1.5)
+        if st != 0:
+            continue
+        ok_passes += 1
+        end, last, seen_on = time.monotonic() + 20, 0.0, False
+        while time.monotonic() < end:
+            if bt_stop_requested():
+                m.cmd(MGMT_STOP, bytes([mask]), timeout=1)
+                return
+            msg = m.recv(0.3)
+            if msg and msg[0] == EV_FOUND:
+                on_found(msg[1])
+            elif msg and msg[0] == EV_DISCOVERING:
+                if msg[1][1]:
+                    seen_on = True
+                elif seen_on or time.monotonic() > end - 18:
+                    break
+            if time.monotonic() - last > 1.5:
+                last = time.monotonic()
+                snapshot(partial=True, scan_pass=no, passes=len(BT_PASSES))
+        else:
+            m.cmd(MGMT_STOP, bytes([mask]), timeout=2)
+    if not ok_passes:
+        return fail("skan Bluetooth nie wystartował (kontroler zajęty albo wyłączony) – spróbuj ponownie")
+    snapshot()
 
 
 # ================================================================== main
@@ -586,7 +700,7 @@ def main():
     if args.wifi_scan:
         out(wifi_scan())
     elif args.bt_scan:
-        out(bt_scan())
+        bt_scan(out)
     else:
         out({"type": "plan", "interface": WIFI_IF,
              "tests": [{"layer": la, "name": n} for la, n in WIFI_PLAN]})

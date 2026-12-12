@@ -22,7 +22,7 @@ import sys
 import threading
 import time
 
-from PySide6.QtCore import QEvent, QObject, QProcess, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QLockFile, QObject, QProcess, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QFont, QFontMetrics, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
@@ -134,7 +134,7 @@ LABELS = {  # polskie nazwy pól w szczegółach
     # Bluetooth
     "mac": "Adres", "name": "Nazwa", "rssi": "Sygnał [dBm]", "address_type": "Rodzaj adresu",
     "kind": "Typ urządzenia", "company": "Producent (z ogłoszenia)", "paired": "Sparowany",
-    "tx_power": "Moc nadawania", "services": "Usługi",
+    "bt_type": "Rodzaj Bluetooth", "tx_power": "Moc nadawania", "services": "Usługi",
     "power_save": "Oszczędzanie energii Wi-Fi", "bt_during_test": "Bluetooth", "drop_note": "Uwaga do „drop”",
 }
 
@@ -774,6 +774,17 @@ class ListPage(QWidget):
         if self.rows:
             self.rows[0].setFocus()
 
+    def update_items(self, *args):
+        """Odświeżenie w trakcie skanu: zostaje wybrane urządzenie i miejsce na liście."""
+        sel = next((p.get("mac") for r, p in zip(self.rows, self.payloads) if r.hasFocus()), None)
+        pos = self.scroll.verticalScrollBar().value()
+        self.set_items(*args)
+        if pos > 0:                       # na samej górze zostajemy przy najsilniejszym
+            i = next((i for i, p in enumerate(self.payloads) if p.get("mac") == sel), None)
+            if i is not None:
+                self.rows[i].setFocus()
+            QTimer.singleShot(0, lambda: self.scroll.verticalScrollBar().setValue(pos))
+
     def current(self):
         return next((i for i, r in enumerate(self.rows) if r.hasFocus()), 0)
 
@@ -884,6 +895,7 @@ class App(QMainWindow):
         self.bg = Bg()
         self.bg.done.connect(lambda cb, res: cb(res))
         self.scan_proc = None
+        self.bt_live = False              # trwa skan Bluetooth i lista czeka na wyniki
         self.wifi_session = None          # {"prev": nazwa, "connect_s": s} gdy łączyliśmy się sami
         self.pending_net = None
 
@@ -1345,9 +1357,57 @@ class App(QMainWindow):
 
     # --- Bluetooth
     def start_bt_scan(self):
-        self.run_json(["--bt-scan"], self.show_bt_scan, "Skanuję Bluetooth…\n(ok. 15 s)")
+        """Lista uzupełnia się na żywo: silnik co chwilę podaje wszystko, co dotąd usłyszał."""
+        if self.scan_proc and self.scan_proc.state() != QProcess.ProcessState.NotRunning:
+            return
+        self.show_overlay("Skanuję Bluetooth…", 0)
+        p = QProcess(self)
+        self.scan_proc, self.bt_live = p, True
+        st = {"buf": b"", "first": True, "final": False}
 
-    def show_bt_scan(self, data):
+        def on_out():
+            st["buf"] += bytes(p.readAllStandardOutput())
+            *lines, st["buf"] = st["buf"].split(b"\n")
+            data = None
+            for ln in lines:
+                try:
+                    data = json.loads(ln)
+                except json.JSONDecodeError:
+                    continue
+            if data is None or not self.bt_live:
+                return
+            partial = bool(data.get("partial"))
+            st["final"] = not partial
+            if partial and (not data["devices"]
+                            or QApplication.mouseButtons() != Qt.MouseButton.NoButton):
+                return                     # nic jeszcze nie ma albo palec jest na ekranie
+            self.overlay.hide()
+            self.show_bt_scan(data, live=not st["first"])
+            st["first"] = False
+
+        def done(code, _st):
+            on_out()
+            if self.bt_live and not st["final"]:
+                self.overlay.hide()
+                err = bytes(p.readAllStandardError()).decode(errors="replace").strip()
+                self.msg.bar.title.setText("Bluetooth · błąd")
+                self.msg.text.setText(("Brak uprawnień – uruchom ponownie install.sh."
+                                       if "sudo" in err.lower() or "password" in err.lower()
+                                       else err[-300:]) or f"Kod {code}")
+                self.stack.setCurrentWidget(self.msg)
+            self.bt_live = False
+        p.readyReadStandardOutput.connect(on_out)
+        p.finished.connect(done)
+        p.start("sudo", ["-n", "/usr/bin/python3", RADIO, "--bt-scan"])
+
+    def leave_bt(self):
+        """Wyjście z listy przerywa trwający skan."""
+        if self.bt_live:
+            self.bt_live = False
+            self.scan_proc.write(b"stop\n")
+        self.go_home()
+
+    def show_bt_scan(self, data, live=False):
         if data.get("error"):
             self.msg.bar.title.setText("Bluetooth")
             self.msg.text.setText(data["error"])
@@ -1356,7 +1416,9 @@ class App(QMainWindow):
         devs = data.get("devices", [])
         ad = data.get("adapter", {})
         pub = sum(1 for d in devs if d["address_type"] == "publiczny")
-        summ = (f"{len(devs)} urządzeń w {data.get('seconds')} s · {pub} z adresem publicznym · "
+        head = (f"Skanuję {data['scan_pass']}/{data['passes']}… {len(devs)} urządzeń"
+                if data.get("partial") else f"{len(devs)} urządzeń w {data.get('seconds')} s")
+        summ = (f"{head} · {pub} z adresem publicznym · "
                 f"{len(devs) - pub} z losowym<br>Adapter testera: {ad.get('address') or '?'}")
         items = []
         for d in devs:
@@ -1366,12 +1428,13 @@ class App(QMainWindow):
                           "right": f"{d['rssi']} dBm" if d["rssi"] is not None else "?",
                           "sub": sub, "color": sig_color(d["rssi"]), "payload": d})
         self.list_page.bar.title.setText("Bluetooth · skan")
-        self.list_page.back_cb = self.go_home
-        self.list_page.set_items(summ, items, self.open_bt_dev,
-                                 "↑↓ wybór · Enter: szczegóły · R: skanuj ponownie · S: zapisz · Esc: wstecz",
-                                 data)
+        self.list_page.back_cb = self.leave_bt
         self.list_kind = "bt"
-        self.stack.setCurrentWidget(self.list_page)
+        (self.list_page.update_items if live else self.list_page.set_items)(
+            summ, items, self.open_bt_dev,
+            "↑↓ wybór · Enter: szczegóły · R: skanuj ponownie · S: zapisz · Esc: wstecz", data)
+        if not live:                       # w trakcie skanu nie wyrywaj z ekranu szczegółów
+            self.stack.setCurrentWidget(self.list_page)
 
     def open_bt_dev(self, d):
         det = dict(d)
@@ -1551,6 +1614,11 @@ def main():
     f = QFont("DejaVu Sans")
     f.setPixelSize(14)
     app.setFont(f)
+    # Autostart + uruchomienie z menu = dwie aplikacje naraz; druga od razu się zamyka
+    lock = QLockFile(os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "lantester-gui.lock"))
+    lock.setStaleLockTime(0)
+    if not lock.tryLock(100):
+        sys.exit("Tester sieci jest już uruchomiony.")
     w = App()
     if "--window" in sys.argv:
         w.resize(640, 480)

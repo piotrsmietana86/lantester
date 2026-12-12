@@ -100,6 +100,8 @@ Exec=/usr/bin/python3 $DEST/lan_gui.py
 Terminal=false
 Categories=Network;Utility;
 EOF
+# Autostart po włączeniu testera – aplikacja pilnuje baterii i bezpiecznego wyłączenia
+install -D -m 644 "$HOME/.local/share/applications/lantester.desktop" "$HOME/.config/autostart/lantester.desktop"
 
 echo
 echo "Gotowe. Uruchom z menu (Internet → Tester sieci) albo poleceniem:"
