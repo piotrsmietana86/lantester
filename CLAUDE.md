@@ -1,0 +1,89 @@
+# lantester – kontekst projektu dla Claude
+
+Ręczny tester sieci LAN 1 Gb/s (warstwy 1–4) z trybami Wi-Fi i Bluetooth, na Raspberry Pi 4B.
+Właściciel: Piotr (inżynier, elektronik-hobbysta; **nie programuje** – rozmawia o potrzebach i ogląda wyniki).
+
+## Jak rozmawiać z Piotrem
+- **Po polsku**, zwięźle, najpierw odpowiedź. Często czyta z telefonu.
+- Nie zakładaj, że zna Pythona/Qt. Polecenia podawaj gotowe do wklejenia.
+- Tester ma działać **samodzielnie w każdej sieci** – bez konfiguracji po stronie switcha (SNMP),
+  bez kontrolera (UniFi). Wszystko tester ma ustalić sam z tego, co słyszy na kablu/w eterze.
+- Wszystkie napisy w aplikacji po polsku, liczby z przecinkiem dziesiętnym.
+
+## Sprzęt
+- Waveshare **PocketTerm35-Pi4**: Raspberry Pi 4B Rev 1.5, **2 GB RAM**, ekran DPI 3,5" **640×480**
+  z dotykiem, klawiatura QWERTY, moduł UPS, bateria 5000 mAh (realnie ok. 3–4,5 h).
+- Ethernet: BCM2711 GENET + PHY BCM54213PE (PHYAD 1). `ethtool --cable-test` nieobsługiwany.
+- Dotyk: Goodix GT911 na I2C-1. Kontroler wstaje pod adresem **0x5d**, a nakładka Waveshare zna tylko
+  0x14 → naprawione nakładką `system/goodix-5d.dts` (`fix_touch.sh`, `dtoverlay=goodix-5d`).
+- Miernik baterii **MAX17048** (Adafruit 5580) na **I2C-1, adres 0x36** (piny 1/3/5/6), wpięty równolegle
+  do ogniwa. Rejestry: 0x02 VCELL ×78,125 µV, 0x04 SOC /256 %, 0x16 CRATE ×0,208 %/h (ze znakiem).
+- Wi-Fi/BT: CYW43455 (jedno radio, jedna antena). 2,4/5 GHz, 802.11ac 1×1, brak trybu monitora.
+- Radiator Geekworm P165-B (pełna osłona) – zamówiony; bez niego ok. 55–70°C.
+- System: oficjalny **Raspberry Pi OS (Debian 13 trixie), jądro 6.18**, Wayland (labwc). Host `lan-tester`,
+  użytkownik `piotr`. Dostęp zdalny: SSH i Raspberry Pi Connect.
+- Wyłączanie: `sudo poweroff`, poczekać aż zgaśnie zielona dioda, potem 2× przycisk zasilania
+  (2× przycisk sam w sobie od razu odcina prąd – niebezpieczne dla karty).
+
+## Repozytoria
+- `piotrsmietana86/lantester` (**publiczne**) – kod. Na testerze sklonowane w `~/lantester`.
+- `piotrsmietana86/lantester-raporty` (**prywatne**) – raporty z testera (zawierają dane sieci:
+  IP, MAC, nazwy – **nigdy nie wrzucać ich do publicznego repo**).
+
+## Pliki
+| plik | rola |
+|---|---|
+| `lan_autotest.py` | silnik LAN (root). `--stream` = JSON Lines: `plan` → `result` (z `idx`) → `done`. 12 testów: Link, Autonegocjacja, Błędy karty, Switch (LLDP+STP), VLAN, Serwery DHCP, Sąsiedzi (ARP), Adres IP, Brama, DNS, Internet, Porty TCP. `shorten()` = tekst na kafelek (≤5 linii po ~18 znaków). |
+| `radio_autotest.py` | silnik Wi-Fi/BT (root): `--wifi-scan`, `--wifi-stream`, `--bt-scan`. Importuje `lan_autotest` (L2–L4 na `wlan0`). |
+| `lan_gui.py` | aplikacja PySide6, pełny ekran 640×480 (`--window` w oknie). Kafelki 4×3, szczegóły, listy skanów, pasek CPU/RAM/temp/BAT, autotest po wpięciu kabla, ostrzeżenie i bezpieczne wyłączenie przy pustej baterii, dziennik zdarzeń `~/.local/state/lantester/events.log`. |
+| `battery_log.py` | cron co 5 min → `~/.local/state/lantester/battery.csv` |
+| `install.sh` | pakiety, kopiuje pliki do `/opt/lantester` (root:root 644), **sudoers tylko na dokładne polecenia** (`lan_autotest.py --stream`, `radio_autotest.py --wifi-scan/--wifi-stream/--bt-scan`, `systemctl poweroff`), EEE off, Wi-Fi powersave off, arp_ignore/announce, trwały journal, cron baterii, baza OUI (IEEE + Wireshark). Idempotentny. |
+| `update.sh` | `git pull` + `install.sh` + automatyczny raport |
+| `report.sh` / `report_setup.sh` | raport (system, bateria, autotest LAN i Wi-Fi, skany, zrzut ekranu `grim`) → prywatne repo raportów |
+| `fix_touch.sh`, `system/goodix-5d.dts` | naprawa adresu dotyku |
+
+Zasada: zmiana w silniku = te same argumenty wywołania, bo sudoers dopuszcza tylko dokładne polecenia.
+Nowe polecenie roota → dopisz regułę w `install.sh`.
+
+## Cykl pracy (z laptopa z dostępem SSH do testera)
+1. Edytuj kod lokalnie w klonie repo, `python3 -m py_compile *.py`, `bash -n *.sh`.
+2. Commit po polsku, push do `main`.
+3. `ssh lan-tester 'bash ~/lantester/update.sh'` – instaluje i wysyła raport.
+4. Sprawdzenie na żywo przez SSH, np.:
+   - `sudo -n /usr/bin/python3 /opt/lantester/lan_autotest.py --stream`
+   - `sudo -n /usr/bin/python3 /opt/lantester/radio_autotest.py --wifi-scan`
+   - zrzut ekranu: `XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-0 grim /tmp/ekran.png` i `scp`
+   - aplikacja po aktualizacji musi być uruchomiona ponownie (stara instancja trzyma stary kod).
+5. GUI nie da się przetestować bez ekranu testera – po zmianach w GUI zrób zrzut ekranu i obejrzyj go.
+
+## Ważne ustalenia (nie cofać bez powodu)
+- **EEE wyłączone** na eth0 – z EEE karta Pi gubiła pakiety co 1,2 s przez ~5 s po wpięciu kabla.
+- **Skan ARP i sonda DHCP po pomiarach opóźnień** – zalew ARP gubił pingi.
+- Ping: 2 pakiety rozgrzewki + 20 pomiarowych co 0,2 s, w szczegółach numery zgubionych.
+- **arp_ignore=1 / arp_announce=2** – tester bywa po kablu i po Wi-Fi w tej samej podsieci.
+- Wi-Fi: powersave off; na czas testu Wi-Fi **Bluetooth wyłączony** (wspólne radio: straty 12% → 4%).
+  Zostają skoki ~307 ms = DTIM 3 × beacon – ograniczenie karty Pi; tester to opisuje w szczegółach.
+- LLDP: USW-Flex (UniFi) wysyła jako ID portu MAC całego switcha i opis „eth0” na każdym porcie →
+  tester pokazuje „port nieznany”. Zapas: numer portu z ramek STP, gdy most STP = ten sam switch.
+  Flex Mini podaje porty poprawnie.
+- Liczniki błędów karty liczone **od podłączenia kabla** (punkt odniesienia `/tmp/lantester-linkup.json`
+  zapisuje GUI; ważny tylko przy tym samym `carrier_changes`).
+- „drop rx” to zwykle nieobsługiwane protokoły, nie błędy łącza.
+- Raspberry Pi nie ma zegara RTC – czas startu pochodzi z ostatniego zapisu (fake-hwclock).
+
+## Otwarte tematy (stan na 2026-12-12)
+- **Pierwsza paczka funkcji** (zaproponowana, czeka na decyzję Piotra): CDP/EDP w lldpd
+  (`/etc/default/lldpd`: `DAEMON_ARGS="-c -e -f -s"`), ostrzeżenie „link 100 Mb/s przy switchu 1000”
+  (kabel na 2 parach), mruganie diodą portu switcha (link up/down), szczegóły DHCP (czas, opcje,
+  druga oferta), zewnętrzny IP/operator, traceroute, nazwa gniazda przy teście.
+  Potem: test w wybranym VLAN-ie, przepustowość (iperf3/HTTP), długi ping z wykresem, PCAP, IPv6.
+- **TDR**: narzędzie uLAN-Cable-Tester (github gali-master) przez MDIO; `ULAN_PHY_ADDR=1`,
+  kalibracja 97,4 jedn./m. Piotr robi kabel 10 m → pomiary: koniec wolny, koniec w switchu,
+  powtórka; potem kafelek „Kabel (TDR)” uruchamiany, gdy nie ma linku.
+- **Bluetooth** widzi mniej urządzeń niż telefon (3 vs 9). Najpierw `sudo btmgmt find -l`: jeśli sprzęt
+  słyszy ~9 → przepisać skaner (LE-only, pełny duty cycle, lista na żywo); jeśli 3–4 → wyłączyć tryb BT.
+- **Wi-Fi**: test porównawczy z siecią `zdenki` (WPA3, nie wirtualny AP) vs `zdenki-smarthome`.
+- **Bateria**: zebrać dane z `battery.csv` (pełny cykl bez RPi Connect) → prawdziwy czas pracy;
+  potem oszczędzanie energii (przyciemnianie ekranu, radia tylko w trybach Wi-Fi/BT).
+- System tylko do odczytu (overlay) na koniec – wtedy journal i logi do RAM, raporty w osobnym miejscu.
+- Nakładka PoE – odłożona.
