@@ -83,8 +83,9 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
 - **Autostart aplikacji**: `~/.config/autostart/lantester.desktop` (z `install.sh`); druga instancja sama się zamyka
   (`lantester-gui.lock`), więc po aktualizacji najpierw zamknąć starą (Ctrl+Q).
 - **Link < 1000 przy obu stronach oferujących 1000** = podejrzany kabel (pary 4-5 / 7-8) – ocena w `t_link`.
-- **Mruganie portem** (`--blink`, klawisz M na wynikach LAN): usypianie PHY przez rejestr BMCR i autonegocjacja tylko
-  10/100. Dioda gaśnie od razu, świeci dowolnie długo, ale zapala się najwcześniej po ok. 1,6 s (1 Gb/s: 3,4 s;
+- **Mruganie portem** (`--blink`, klawisz M na wynikach LAN): PHY sterowany rejestrami MII; wzór `BLINK_PATTERN`:
+  3 krótkie błyski 100 Mb/s + 1 długi 1 Gb/s (na USW-Flex-Mini: pomarańczowa / zielona); gdy 1 Gb/s nie wstaje – same krótkie.
+  Dioda gaśnie od razu, świeci dowolnie długo, ale zapala się najwcześniej po ok. 1,6 s (1 Gb/s: 3,4 s;
   wymuszone 100: 1,9 s) – dlatego Morse nie ma sensu. Na koniec wracają prędkości 10/100/1000 (`restore_speed`).
   Zrywa SSH po kablu – zdalnie testować przez Wi-Fi.
 - **Zasilanie**: z portu USB komputera (5 W) bateria praktycznie się nie ładuje przy włączonym testerze; ładowarka

@@ -228,7 +228,10 @@ def _speeds(ethtool_out, header):
     return {int(x) for x in re.findall(r"(\d+)base", m.group(1))} if m else set()
 
 
-BLINK_MAX_S, BLINK_OFF_S, BLINK_ON_S = 120, 0.1, 1.0
+BLINK_MAX_S, BLINK_OFF_S = 120, 0.1
+# (prędkość, ile sekund świeci): 3 szybkie błyski 100 Mb/s, potem dłuższy 1 Gb/s. Wiele switchy
+# pokazuje prędkość kolorem diody, więc port mruga np. 3× pomarańczowo i 1× zielono.
+BLINK_PATTERN = ((100, 0.8), (100, 0.8), (100, 0.8), (1000, 2.5))
 
 
 def restore_speed(ifname):
@@ -269,37 +272,63 @@ def blink(ifname, emit):
         return
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 
-    def bmcr(val):
-        """Rejestr sterujący układu PHY (SIOCGMIIPHY → SIOCSMIIREG)."""
-        name = ifname.encode()
-        r = fcntl.ioctl(sock, 0x8947, struct.pack("16s4H", name, 0, 0, 0, 0) + b"\0" * 8)
-        phy = struct.unpack_from("H", r, 16)[0]
-        fcntl.ioctl(sock, 0x8949, struct.pack("16s4H", name, phy, 0, val, 0) + b"\0" * 8)
+    req = struct.pack("16s4H", ifname.encode(), 0, 0, 0, 0) + b"\0" * 8
+    phy = struct.unpack_from("H", fcntl.ioctl(sock, 0x8947, req), 16)[0]
 
-    t0, n, stop = time.monotonic(), 0, False
+    def mii(reg, val=None):
+        """Odczyt / zapis rejestru układu PHY (SIOCGMIIREG / SIOCSMIIREG)."""
+        req = struct.pack("16s4H", ifname.encode(), phy, reg, val or 0, 0) + b"\0" * 8
+        return struct.unpack_from("4H", fcntl.ioctl(sock, 0x8948 if val is None else 0x8949, req), 16)[3]
+
+    def phy_link(limit):
+        """Link prosto z PHY – system zauważa go nawet sekundę później. (jest link, prośba o koniec)"""
+        end = time.monotonic() + limit
+        while time.monotonic() < end:
+            mii(1)                                             # bit linku jest zatrzaskiwany
+            if mii(1) & 0x0004:
+                return True, False
+            if stopped(0.03):
+                return False, True
+        return False, False
+
+    t0, n, stop, gigabit = time.monotonic(), 0, False, True
     try:
-        # bez 1000 Mb/s link wstaje w ok. 1,6 s zamiast 3,4 s (pomiar z USW-Flex-Mini)
-        run(["ethtool", "-s", ifname, "advertise", "0x00f"])
         while not stop and time.monotonic() - t0 < BLINK_MAX_S:
-            n += 1
-            emit({"type": "blink", "on": False, "count": n})
-            bmcr(0x0800)                                       # PHY uśpiony: dioda gaśnie od razu
-            stop = stopped(BLINK_OFF_S)
-            bmcr(0x1200)                                       # autonegocjacja od nowa
-            if stop:
-                break
-            up, stop = wait_link(8)
-            if not up and not stop:
-                break                                          # kabel wypięty w trakcie
-            emit({"type": "blink", "on": True, "count": n})
-            stop = stop or stopped(BLINK_ON_S)
+            for speed, on_s in BLINK_PATTERN:
+                if speed == 1000 and not gigabit:
+                    continue
+                n += 1
+                emit({"type": "blink", "on": False, "count": n, "speed": speed, "gigabit": gigabit})
+                mii(0, 0x0800)                                 # PHY uśpiony: dioda gaśnie od razu
+                stop = stopped(BLINK_OFF_S)
+                mii(9, 0x0300 if speed == 1000 else 0)         # co oferujemy: z 1 Gb/s albo bez
+                mii(0, 0x1200)                                 # autonegocjacja od nowa
+                if stop:
+                    break
+                up, stop = phy_link(7)
+                if stop:
+                    break
+                if not up:
+                    if speed == 1000:                          # np. przerwana para 4-5 / 7-8
+                        gigabit = False
+                        continue
+                    stop = True                                # kabel wypięty w trakcie
+                    break
+                emit({"type": "blink", "on": True, "count": n, "speed": speed, "gigabit": gigabit})
+                stop = stopped(on_s)
+                if speed == 1000 and not stop and carrier() \
+                        and int(sysfs(f"/sys/class/net/{ifname}/speed", "0") or 0) < 1000:
+                    gigabit = False                            # link wstał, ale wolniej
+                if stop:
+                    break
     finally:
+        mii(9, 0x0300)
         restore_speed(ifname)
-        bmcr(0x1200)
+        mii(0, 0x1200)
         sock.close()
     time.sleep(0.5)
     up, _ = wait_link(8, check_stop=False)
-    emit({"type": "blink_done", "link": up, "count": n})
+    emit({"type": "blink_done", "link": up, "count": n, "gigabit": gigabit})
 
 
 def t_autoneg(ctx):

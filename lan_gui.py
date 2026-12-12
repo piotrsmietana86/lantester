@@ -1100,9 +1100,11 @@ class App(QMainWindow):
                 except json.JSONDecodeError:
                     continue
                 if m["type"] == "blink" and self.shutdown_left is None:
-                    self.show_overlay(f"Dioda portu: {'ŚWIECI' if m['on'] else 'ZGASZONA'} · {m['count']}\n"
-                                      "szukaj w switchu portu, który równo mruga\n"
-                                      "Dowolny klawisz lub dotyk kończy", 0)
+                    how = "1 Gb/s" if m["speed"] == 1000 else "100 Mb/s"
+                    self.show_overlay(f"Dioda portu: {'ŚWIECI' if m['on'] else 'ciemno, zaraz'} · {how}\n"
+                                      + ("szukaj: 3 krótkie błyski, potem 1 długi\n" if m["gigabit"] else
+                                         "szukaj krótkich błysków (1 Gb/s nie wstaje)\n")
+                                      + "Dowolny klawisz lub dotyk kończy", 0)
 
         def done(_code, _st):
             on_out()
