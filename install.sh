@@ -57,6 +57,14 @@ if sudo ethtool --show-eee eth0 2>/dev/null | grep -q "EEE status: enabled"; the
   sudo ethtool --set-eee eth0 eee off || true
 fi
 
+# Trwały dziennik systemu (do 50 MB) – żeby po nagłym wyłączeniu było widać, co się działo
+if [ ! -d /var/log/journal ]; then
+  sudo mkdir -p /var/log/journal /etc/systemd/journald.conf.d
+  printf '[Journal]\nStorage=persistent\nSystemMaxUse=50M\n' | sudo tee /etc/systemd/journald.conf.d/lantester.conf >/dev/null
+  sudo systemctl restart systemd-journald
+  echo "   włączono trwały dziennik systemu"
+fi
+
 echo "== 5/6 Usługa LLDP"
 sudo systemctl enable --now lldpd
 

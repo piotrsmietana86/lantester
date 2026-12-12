@@ -39,7 +39,9 @@ try:
 except OSError as e:
     print("brak odczytu:", e)
 PY
-  echo; echo "## Poprzednie uruchomienie – koniec logu"; journalctl -b -1 -n 15 --no-pager 2>&1
+  echo; echo "## Dziennik zdarzeń aplikacji (ostatnie)"; tail -25 "$HOME/.local/state/lantester/events.log" 2>&1
+  echo; echo "## Poprzednie uruchomienie – koniec logu systemu"; journalctl -b -1 -n 15 --no-pager 2>&1
+  echo; echo "## Uruchomienia systemu"; journalctl --list-boots --no-pager 2>&1 | tail -5
   echo; echo "## Ethernet"; ethtool eth0 2>&1 | grep -E "Speed|Duplex|Link detected|Auto-neg"
   sudo -n ethtool --show-eee eth0 2>/dev/null | head -3 || ethtool --show-eee eth0 2>&1 | head -3
   ip -br addr; nmcli -t -f DEVICE,STATE,CONNECTION dev 2>&1

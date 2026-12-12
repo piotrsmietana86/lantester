@@ -36,6 +36,24 @@ COUNTER_KEYS = ["rx_crc_errors", "rx_errors", "rx_dropped", "rx_frame_errors",
                 "rx_length_errors", "tx_errors", "tx_dropped", "collisions"]
 BAT_WARN, BAT_CRIT, BAT_CRIT_V = 10, 5, 3.40   # %, %, V
 SHUTDOWN_COUNTDOWN_S = 30
+EVENT_LOG = os.path.expanduser("~/.local/state/lantester/events.log")
+
+
+def log_event(msg):
+    """Krótki dziennik zdarzeń (bateria, link, wyłączenie) – trwały, z fsync."""
+    try:
+        os.makedirs(os.path.dirname(EVENT_LOG), exist_ok=True)
+        with open(EVENT_LOG, "a") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + msg + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+        if os.path.getsize(EVENT_LOG) > 200_000:                 # przytnij do ~ostatnich wpisów
+            with open(EVENT_LOG) as f:
+                tail = f.readlines()[-1000:]
+            with open(EVENT_LOG, "w") as f:
+                f.writelines(tail)
+    except OSError:
+        pass
 ENGINE = os.path.join(HERE, "lan_autotest.py")
 REPORT_DIR = os.path.expanduser("~/raporty")
 
@@ -659,6 +677,8 @@ class App(QMainWindow):
         self.base_cc = None
         if self.link_up:
             self._write_baseline("od uruchomienia aplikacji")
+        b = SysStats.battery()
+        log_event("start aplikacji" + (f" · bateria {b['soc']:.0f}% {b['v']:.2f} V" if b else ""))
         self.wait_ip_until = None
         self.link_timer = QTimer(self)
         self.link_timer.timeout.connect(self.check_link)
@@ -736,12 +756,14 @@ class App(QMainWindow):
         up = self._carrier()
         if up and not self.link_up:
             self._write_baseline("od podłączenia kabla")
+            log_event("link w górę")
             self.wait_ip_until = time.monotonic() + 15
             if AUTO_TEST:
                 self.show_overlay("Link wykryty\nczekam na adres IP, potem autotest…", 0)
         elif up and self._carrier_changes() != self.base_cc:
             self._write_baseline("od podłączenia kabla")      # link „mrugnął” przy negocjacji
         elif not up and self.link_up:
+            log_event("link w dół")
             self.wait_ip_until = None
             if self._running():
                 self.aborted = True
@@ -769,12 +791,14 @@ class App(QMainWindow):
             return
         if b["soc"] <= BAT_WARN and not self.bat_warned:
             self.bat_warned = True
+            log_event(f"ostrzeżenie: bateria {b['soc']:.0f}% {b['v']:.2f} V")
             self.show_overlay(f"Bateria {b['soc']:.0f}%\npodłącz ładowarkę", 8000, danger=True)
         crit = b["soc"] <= BAT_CRIT or b["v"] <= BAT_CRIT_V
         self.bat_streak = self.bat_streak + 1 if crit else 0
         if (self.bat_streak >= 3 and self.shutdown_left is None
                 and time.monotonic() > self.snooze_until):
             self.shutdown_left = SHUTDOWN_COUNTDOWN_S
+            log_event(f"odliczanie do wyłączenia: bateria {b['soc']:.0f}% {b['v']:.2f} V")
             self.sd_timer.start(1000)
             self.shutdown_tick()
 
@@ -784,6 +808,7 @@ class App(QMainWindow):
         if self.shutdown_left <= 0:
             self.sd_timer.stop()
             self.show_overlay("Wyłączam system…", 0, danger=True)
+            log_event("wyłączam system (pusta bateria)")
             QApplication.processEvents()
             r = subprocess.run(["sudo", "-n", "/usr/bin/systemctl", "poweroff"],
                                capture_output=True)
@@ -795,6 +820,7 @@ class App(QMainWindow):
         self.shutdown_left -= 1
 
     def cancel_shutdown(self):
+        log_event("wyłączanie anulowane (Esc)")
         self.sd_timer.stop()
         self.shutdown_left = None
         self.snooze_until = time.monotonic() + 300            # wróci za 5 min
