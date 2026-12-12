@@ -39,7 +39,9 @@ COUNTER_KEYS = ["rx_crc_errors", "rx_errors", "rx_dropped", "rx_frame_errors",
                 "rx_length_errors", "tx_errors", "tx_dropped", "collisions"]
 BAT_WARN, BAT_CRIT, BAT_CRIT_V = 10, 5, 3.40   # %, %, V
 SHUTDOWN_COUNTDOWN_S = 30
-DARK_NOTICE_S, DARK_S = 4, 30          # skan Bluetooth: komunikat, potem wygaszony ekran
+DARK_NOTICE_S, DARK_S = 4, 30          # komunikat, potem wygaszony ekran (skan Bluetooth)
+DARK_WIFI_S = 60                       # test Wi-Fi: ekran wraca po pomiarach, najpóźniej po tym czasie
+WIFI_L34 = range(7, 12)                # testy Wi-Fi czułe na zakłócenia: Adres IP … Porty TCP
 EVENT_LOG = os.path.expanduser("~/.local/state/lantester/events.log")
 
 
@@ -136,7 +138,7 @@ LABELS = {  # polskie nazwy pól w szczegółach
     # Bluetooth
     "mac": "Adres", "name": "Nazwa", "rssi": "Sygnał [dBm]", "address_type": "Rodzaj adresu",
     "kind": "Typ urządzenia", "company": "Producent (z ogłoszenia)", "paired": "Sparowany",
-    "bt_type": "Rodzaj Bluetooth", "tx_power": "Moc nadawania", "services": "Usługi",
+    "screen": "Ekran podczas pomiaru", "bt_type": "Rodzaj Bluetooth", "tx_power": "Moc nadawania", "services": "Usługi",
     "power_save": "Oszczędzanie energii Wi-Fi", "bt_during_test": "Bluetooth", "drop_note": "Uwaga do „drop”",
 }
 
@@ -905,6 +907,10 @@ class App(QMainWindow):
         self.scan_proc = None
         self.dark = self.dark_pending = False      # ekran wygaszony / zaraz zgaśnie
         self.woke_at = 0.0
+        self.dark_go = self.dark_cancel = None
+        self.notice_timer = QTimer(self)
+        self.notice_timer.setSingleShot(True)
+        self.notice_timer.timeout.connect(self.notice_done)
         self.dark_timer = QTimer(self)
         self.dark_timer.setSingleShot(True)
         self.dark_timer.timeout.connect(self.screen_on)
@@ -957,6 +963,26 @@ class App(QMainWindow):
 
     # --- komunikat na wierzchu
     # --- wygaszanie ekranu (sygnał HDMI do wyświetlacza zakłóca odbiór radiowy)
+    def dark_notice(self, what, how_long, go, cancel=None):
+        """Komunikat, że ekran zaraz zgaśnie i dlaczego; potem go(). Esc rezygnuje → cancel()."""
+        self.dark_pending, self.dark_go, self.dark_cancel = True, go, cancel
+        self.show_overlay(f"{what} – wyłączam ekran na {how_long}\n"
+                          "(ekran zakłóca odbiór radiowy)\n"
+                          "Dowolny klawisz lub dotyk włączy go wcześniej", 0)
+        self.notice_timer.start(DARK_NOTICE_S * 1000)
+
+    def notice_done(self, cancelled=False):
+        self.notice_timer.stop()
+        self.dark_pending = False
+        # w międzyczasie ruszył test LAN albo odliczanie do wyłączenia – mają pierwszeństwo
+        if cancelled or self._running() or self.shutdown_left is not None:
+            if self.shutdown_left is None:
+                self.overlay.hide()
+            if self.dark_cancel:
+                self.dark_cancel()
+        else:
+            self.dark_go()
+
     def screen_off(self, seconds):
         try:
             # bezpiecznik: ekran wróci, nawet gdyby aplikacja w tym czasie padła
@@ -1161,6 +1187,25 @@ class App(QMainWindow):
         if self.proc and self.proc.state() != QProcess.ProcessState.NotRunning:
             self.go_results()
             return
+        if kind == "wifi":
+            if not self.dark_pending:
+                self.dark_notice("Test Wi-Fi", "ok. pół minuty", self.begin_wifi_test,
+                                 self.end_wifi_session)
+            return
+        self.run_test(kind)
+
+    def begin_wifi_test(self):
+        self.overlay.hide()
+        self.screen_off(DARK_WIFI_S)
+        self.run_test("wifi")
+
+    def end_wifi_session(self):
+        """Po teście (albo rezygnacji) wraca Wi-Fi sprzed łączenia z wybraną siecią."""
+        if self.wifi_session:
+            sess, self.wifi_session = self.wifi_session, None
+            self.restore_wifi(sess)
+
+    def run_test(self, kind):
         self.kind = kind
         self.results_page.bar.title.setText("LAN" if kind == "lan" else "Wi-Fi")
         self.plan, self.results, self.buf, self.done_s = [], {}, "", None
@@ -1189,19 +1234,24 @@ class App(QMainWindow):
                 self.plan = [(t["layer"], t["name"]) for t in msg["tests"]]
             elif msg.get("type") == "result":
                 self.results[msg["idx"]] = msg
+                if self.kind == "wifi" and msg["idx"] in (8, 10) and msg.get("status") != "POMINIĘTO":
+                    msg["details"] = {**(msg.get("details") or {}), "screen": "wyłączony" if self.dark
+                                      else "włączony – zakłóca radio, straty mogą być zawyżone"}
             elif msg.get("type") == "done":
                 self.done_s = msg.get("duration_s")
             self.results_page.set_rows(self.plan, self.results)
         self.update_state()
+        if self.kind == "wifi" and all(i in self.results for i in WIFI_L34):
+            self.screen_on()                       # pomiary czułe na zakłócenia już są
 
     def on_finished(self, code, _status):
         self.ticker.stop()
+        self.screen_on()
         err = bytes(self.proc.readAllStandardError()).decode(errors="replace").strip()
         self.results_page.again_btn.setEnabled(True)
         self.results_page.save_btn.setEnabled(bool(self.results))
-        if self.kind == "wifi" and self.wifi_session:
-            sess, self.wifi_session = self.wifi_session, None
-            self.restore_wifi(sess)
+        if self.kind == "wifi":
+            self.end_wifi_session()
         if self.aborted:
             self.aborted = False
             self.results_page.state.setText("przerwany – kabel odłączony")
@@ -1410,18 +1460,9 @@ class App(QMainWindow):
         if self.dark_pending or (self.scan_proc and
                                  self.scan_proc.state() != QProcess.ProcessState.NotRunning):
             return
-        self.dark_pending = True
-        self.show_overlay(f"Skan Bluetooth – wyłączam ekran na {DARK_S} s\n"
-                          "(ekran zakłóca odbiór radiowy)\n"
-                          "Dowolny klawisz lub dotyk włączy go wcześniej", 0)
-        QTimer.singleShot(DARK_NOTICE_S * 1000, self.begin_bt_scan)
+        self.dark_notice("Skan Bluetooth", f"{DARK_S} s", self.begin_bt_scan)
 
     def begin_bt_scan(self):
-        if not self.dark_pending:                  # anulowane klawiszem Esc
-            return
-        self.dark_pending = False
-        if self.shutdown_left is not None:         # trwa odliczanie do wyłączenia – bateria ważniejsza
-            return
         self.show_overlay("Skanuję Bluetooth…", 0)
         self.screen_off(DARK_S)
         p = QProcess(self)
@@ -1531,8 +1572,7 @@ class App(QMainWindow):
                 return True
             if self.dark_pending:                  # komunikat przed zgaśnięciem: Esc rezygnuje
                 if e.type() == QEvent.Type.KeyPress and e.key() == Qt.Key.Key_Escape:
-                    self.dark_pending = False
-                    self.overlay.hide()
+                    self.notice_done(cancelled=True)
                 return True
         if e.type() == QEvent.Type.KeyPress and self.isActiveWindow():
             return self.handle_key(e)
