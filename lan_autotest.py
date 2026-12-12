@@ -286,6 +286,9 @@ def t_counters(ctx):
     status = OK
     if vals["rx_crc_errors"] or vals["rx_frame_errors"] or vals["collisions"]:
         status = WARN
+    if vals.get("rx_dropped"):
+        vals["drop_note"] = ("„odrzucone rx” to zwykle ramki protokołów, których system nie obsługuje "
+                             "(rozgłoszenia innych urządzeń) – to nie są błędy łącza")
     return Result("L1", "Błędy karty", status, summary, vals)
 
 

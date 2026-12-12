@@ -67,6 +67,10 @@ if [ ! -d /var/log/journal ]; then
   echo "   włączono trwały dziennik systemu"
 fi
 
+# Oszczędzanie energii karty Wi-Fi daje skoki opóźnień do ~300 ms – wyłączone na stałe
+printf '[connection]\nwifi.powersave=2\n' | sudo tee /etc/NetworkManager/conf.d/lantester-wifi-powersave.conf >/dev/null
+sudo iw dev wlan0 set power_save off 2>/dev/null || true
+
 echo "== 5/6 Usługa LLDP"
 sudo systemctl enable --now lldpd
 

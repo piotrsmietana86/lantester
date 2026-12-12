@@ -135,6 +135,7 @@ LABELS = {  # polskie nazwy pól w szczegółach
     "mac": "Adres", "name": "Nazwa", "rssi": "Sygnał [dBm]", "address_type": "Rodzaj adresu",
     "kind": "Typ urządzenia", "company": "Producent (z ogłoszenia)", "paired": "Sparowany",
     "tx_power": "Moc nadawania", "services": "Usługi",
+    "power_save": "Oszczędzanie energii Wi-Fi", "drop_note": "Uwaga do „drop”",
 }
 
 

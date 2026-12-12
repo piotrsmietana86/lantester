@@ -118,12 +118,26 @@ def parse_iw_scan(text):
         ut = re.search(r"channel utili[sz]ation:\s*(\d+)/255", block)
         d["stations"] = int(st.group(1)) if st else None
         d["utilization_pct"] = round(int(ut.group(1)) * 100 / 255) if ut else None
-        d["vendor"] = L.oui_vendor(d["bssid"])
+        d["vendor"] = ap_vendor(d["bssid"])
         d["connected"] = "-- associated" in block.split("\n", 1)[0]
         d["warnings"] = wifi_warnings(d)
         nets.append(d)
     nets.sort(key=lambda n: (n["signal"] is None, -(n["signal"] or -200)))
     return nets
+
+
+def ap_vendor(bssid):
+    """Punkty dostępowe nadające kilka sieci używają „lokalnych” BSSID (bit 0x02) –
+    producenta szukamy wtedy po adresie z wyzerowanym tym bitem."""
+    try:
+        b0 = int(bssid[:2], 16)
+    except ValueError:
+        return ""
+    if b0 & 0x02:
+        base = f"{b0 & ~0x02:02x}" + bssid[2:]
+        v = L.oui_vendor(base)
+        return f"{v} (wirtualny AP)" if v and v != "losowy MAC" else "wirtualny AP"
+    return L.oui_vendor(bssid)
 
 
 def wifi_warnings(d):
@@ -251,6 +265,8 @@ def _rate(s):
     if not m:
         return None, s
     rest = m.group(2)
+    if not rest.strip():
+        return float(m.group(1)), ""
     parts = []
     mcs = re.search(r"((?:EHT|HE|VHT)-MCS \d+|MCS \d+)", rest)
     if mcs:
@@ -278,6 +294,7 @@ def signal_quality(dbm):
 def t_wifi_signal(link):
     q, st = signal_quality(link["signal"])
     det = {"signal_dbm": link["signal"], "signal_avg_dbm": link.get("signal_avg"),
+           "power_save": f"było: {link.get('power_save_before', '?')}, na czas testu: wyłączone",
            "quality": q, "note": "≥ −67 dBm wystarcza do rozmów wideo, poniżej −75 dBm połączenie się rwie"}
     r = Result("L1", "Sygnał", st, f"{link['signal']} dBm · {q}", det)
     r.short = f"{link['signal']} dBm\n{q}" + (f"\nśr. {link['signal_avg']} dBm" if link.get("signal_avg") else "")
@@ -298,9 +315,11 @@ def t_wifi_rate(link):
     det = {"tx_rate": link.get("tx"), "rx_rate": link.get("rx"), "tx_retries": retr,
            "tx_failed": link.get("tx_failed"), "retry_pct": retry_pct}
     r = Result("L1", "Prędkość", st, f"tx {tx or '?'} / rx {rx or '?'} Mb/s", det)
+    det["note"] = "rx to prędkość ostatniej odebranej ramki – przy małym ruchu bywa niska (ramki zarządzania)"
+    mcs = txd.split(" · ")[0] if txd and "MCS" in txd else ""
     r.short = "\n".join(x for x in (f"tx {tx:g} Mb/s" if tx else "tx ?",
-                                    f"rx {rx:g} Mb/s" if rx else "rx ?",
-                                    txd.split(" · ")[0] if txd else "",
+                                    f"rx {rx:g} Mb/s (ost.)" if rx else "rx ?",
+                                    mcs,
                                     f"powtórzenia {retry_pct:g}%".replace(".", ",") if retry_pct is not None else "") if x)
     return r
 
@@ -320,7 +339,7 @@ def t_wifi_channel(link, nets):
     strong = [n for n in same if (n["signal"] or -100) >= -75]
     st = WARN if (band == "2,4 GHz" and len(strong) >= 4) else OK
     det = {"channel": ch, "band": band, "freq_mhz": f, "width_mhz": width, "bssid": link.get("bssid"),
-           "ap_vendor": L.oui_vendor(link.get("bssid") or ""), "standard": me.get("standard"),
+           "ap_vendor": ap_vendor(link.get("bssid") or ""), "standard": me.get("standard"),
            "beacon_int": link.get("beacon_int"), "dtim": link.get("dtim"),
            "neighbours_same_channel": len(same), "neighbours_strong": len(strong),
            "stations": me.get("stations"), "utilization_pct": me.get("utilization_pct")}
@@ -401,6 +420,12 @@ def wifi_autotest(emit, ifname=WIFI_IF):
             emit(i, r)
         return time.monotonic() - t_start
 
+    # Oszczędzanie energii karty Wi-Fi (domyślnie włączone w Raspberry Pi) daje skoki
+    # opóźnień do ~300 ms i gubienie pingów – na czas testu wyłączamy je.
+    rc, ps = run(["iw", "dev", ifname, "get", "power_save"])
+    ps_was = "on" if "on" in ps.lower() else "off"
+    run(["iw", "dev", ifname, "set", "power_save", "off"])
+    link["power_save_before"] = ps_was
     # skan (do kanałów, zabezpieczeń i roamingu) – przed pomiarami opóźnień,
     # bo karta podczas skanu na chwilę opuszcza swój kanał
     nets = parse_iw_scan(iw_scan(ifname))
@@ -409,6 +434,7 @@ def wifi_autotest(emit, ifname=WIFI_IF):
              (t_wifi_security, link, nets), (t_wifi_roaming, link, nets)]
     for i, (fn, *a) in enumerate(radio):
         emit(i, timed(fn, *a))
+    time.sleep(1.5)        # karta wraca na swój kanał po skanie
     latency = [(7, L.t_address), (8, L.t_gateway), (9, L.t_dns), (10, L.t_internet), (11, L.t_tcp)]
     noisy = [(5, L.t_dhcp_servers), (6, L.t_arp)]
     with cf.ThreadPoolExecutor(max_workers=6) as ex:
@@ -442,63 +468,69 @@ ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x01|\x02")
 
 
 def bt_scan(seconds=BT_SCAN_S):
+    import subprocess
     t0 = time.monotonic()
     run(["rfkill", "unblock", "bluetooth"])
     rc, show = run(["bluetoothctl", "show"])
+    show = ANSI.sub("", show)
     if rc != 0 or "Controller" not in show:
         return {"type": "bt_scan", "error": "brak kontrolera Bluetooth (usługa bluetooth wyłączona?)",
                 "devices": []}
     run(["bluetoothctl", "power", "on"])
-    rc, out = run(["bluetoothctl", "--timeout", str(seconds), "scan", "on"], timeout=seconds + 10)
-    out = ANSI.sub("", out)
-    rssi, seen = {}, set()
-    for m in re.finditer(r"Device ([0-9A-F:]{17}) RSSI: (?:0x[0-9a-f]+ )?\(?(-?\d+)\)?", out):
-        rssi[m.group(1)] = int(m.group(2))
-        seen.add(m.group(1))
-    scan_names = {}
-    for m in re.finditer(r"\[NEW\] Device ([0-9A-F:]{17}) ?(.*)", out):
-        seen.add(m.group(1))
-        nm = m.group(2).strip()
-        if nm and nm.replace("-", ":") != m.group(1):
-            scan_names[m.group(1)] = nm
-    devs = []
-    for mac in sorted(seen):
+    # skan w tle; informacje (z RSSI) czytamy, gdy wykrywanie jeszcze trwa –
+    # po jego zakończeniu bluetoothd kasuje RSSI
+    scan = subprocess.Popen(["bluetoothctl", "--timeout", str(seconds + 8), "scan", "on"],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(seconds)
+    rc, lst = run(["bluetoothctl", "devices"])
+    macs = re.findall(r"Device ([0-9A-F:]{17})", ANSI.sub("", lst))
+    devs, raw_sample = [], ""
+    for mac in macs:
         rc, info = run(["bluetoothctl", "info", mac])
         info = ANSI.sub("", info)
+        if not raw_sample and "RSSI" in info:
+            raw_sample = info[:1500]
 
         def g(key):
             m = re.search(rf"^\s*{key}: (.+)$", info, re.M)
             return m.group(1).strip() if m else None
-        name = g("Name") or scan_names.get(mac)
-        atype = g("AddressType") or "?"
         r = g("RSSI")
+        rssi = None
         if r:
             m = re.search(r"\((-?\d+)\)", r) or re.fullmatch(r"(-?\d+)", r)
-            if m:
-                rssi[mac] = int(m.group(1))
-        manu = re.search(r"ManufacturerData\.Key: 0x([0-9a-f]{4})|ManufacturerData Key: 0x([0-9a-f]{4})", info)
+            rssi = int(m.group(1)) if m else None
+        connected = g("Connected") == "yes"
+        if rssi is None and not connected:
+            continue                                  # znane wcześniej, teraz niewidoczne
+        first = re.search(r"Device [0-9A-F:]{17} \((\w+)\)", info)
+        atype = (g("AddressType") or (first.group(1) if first else "?")).lower()
+        manu = re.search(r"ManufacturerData\.?\s?Key: 0x([0-9a-f]{4})", info)
         company = None
         if manu:
-            cid = int(manu.group(1) or manu.group(2), 16)
+            cid = int(manu.group(1), 16)
             company = BT_COMPANIES.get(cid, f"firma 0x{cid:04x}")
         icon = g("Icon")
+        name = g("Name") or ""
         vendor = L.oui_vendor(mac.lower()) if atype == "public" else ""
         uuids = re.findall(r"UUID: (.+?) +\(", info)
-        tx = g("TxPower")
-        devs.append({"mac": mac, "name": name or "", "rssi": rssi.get(mac),
-                     "address_type": "publiczny" if atype == "public" else "losowy (prywatność)" if atype == "random" else atype,
+        devs.append({"mac": mac, "name": name, "rssi": rssi,
+                     "address_type": {"public": "publiczny", "random": "losowy (prywatność)"}.get(atype, atype),
                      "kind": BT_ICONS.get(icon or "", icon or ""), "vendor": vendor, "company": company,
-                     "paired": g("Paired") == "yes", "connected": g("Connected") == "yes",
-                     "tx_power": tx, "services": ", ".join(uuids[:6])})
+                     "paired": g("Paired") == "yes", "connected": connected,
+                     "tx_power": g("TxPower"), "services": ", ".join(uuids[:6])})
+    run(["bluetoothctl", "scan", "off"])
+    try:
+        scan.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        scan.kill()
     devs.sort(key=lambda d: (d["rssi"] is None, -(d["rssi"] or -200)))
-    clean = ANSI.sub("", show)
-    m = re.search(r"Controller ([0-9A-F:]{17})", clean)
+    m = re.search(r"Controller ([0-9A-F:]{17})", show)
     adapter = {"address": m.group(1) if m else None}
     for key in ("Name", "Powered"):
-        m = re.search(rf"^\s*{key}: (.+)$", clean, re.M)
+        m = re.search(rf"^\s*{key}: (.+)$", show, re.M)
         adapter[key.lower()] = m.group(1).strip() if m else None
     return {"type": "bt_scan", "devices": devs, "adapter": adapter, "seconds": seconds,
-            "duration_s": round(time.monotonic() - t0, 1)}
+            "duration_s": round(time.monotonic() - t0, 1), "raw_sample": raw_sample}
 
 
 # ================================================================== main
