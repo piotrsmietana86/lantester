@@ -52,9 +52,24 @@ fetch https://www.wireshark.org/download/automated/data/manuf "$DEST/manuf" 5000
 getent group i2c >/dev/null && sudo usermod -aG i2c "$USR"   # odczyt baterii (MAX17048) bez roota
 
 # EEE (oszczędzanie energii na łączu) w karcie Raspberry Pi 4 gubi pojedyncze pakiety
-# przez kilka sekund po podłączeniu kabla – fałszywe straty w testach. Wyłączamy na stałe.
-echo 'ACTION=="add", SUBSYSTEM=="net", KERNEL=="eth0", RUN+="/usr/sbin/ethtool --set-eee eth0 eee off"' \
-  | sudo tee /etc/udev/rules.d/70-lantester-eee.rules >/dev/null
+# przez kilka sekund po podłączeniu kabla – fałszywe straty w testach. Wyłączamy na stałe
+# w config.txt (działa od następnego startu). Reguła udev działała za wcześnie (karta
+# jeszcze niegotowa, błąd 76) – usuwana. Wpis zaraz po ostatnim [all], przed nakładkami,
+# bo dtparam po dtoverlay dotyczy najpierw tej nakładki.
+sudo rm -f /etc/udev/rules.d/70-lantester-eee.rules
+BOOTCFG=/boot/firmware/config.txt
+if [ -f "$BOOTCFG" ] && ! grep -q '^dtparam=eee=off' "$BOOTCFG"; then
+  NEWCFG=$(mktemp)
+  awk '{ l[NR] = $0; if ($0 ~ /^\[all\]/) n = NR }
+       END { for (i = 1; i <= NR; i++) { print l[i]; if (i == n) print "dtparam=eee=off" }
+             if (!n) print "[all]\ndtoverlay=\ndtparam=eee=off" }' "$BOOTCFG" > "$NEWCFG"
+  if grep -q '^dtparam=eee=off' "$NEWCFG" && [ "$(wc -l < "$NEWCFG")" -gt "$(wc -l < "$BOOTCFG")" ]; then
+    sudo cp "$BOOTCFG" "$BOOTCFG.przed-eee"
+    sudo cp "$NEWCFG" "$BOOTCFG.nowy" && sudo sync && sudo mv "$BOOTCFG.nowy" "$BOOTCFG" && sudo sync
+    echo "   EEE wyłączone na stałe w config.txt (od następnego startu)"
+  fi
+  rm -f "$NEWCFG"
+fi
 if sudo ethtool --show-eee eth0 2>/dev/null | grep -q "EEE status: enabled"; then
   echo "   wyłączam EEE na eth0 (łącze przez chwilę się rozłączy)"
   sudo ethtool --set-eee eth0 eee off || true

@@ -62,6 +62,8 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
 
 ## Ważne ustalenia (nie cofać bez powodu)
 - **EEE wyłączone** na eth0 – z EEE karta Pi gubiła pakiety co 1,2 s przez ~5 s po wpięciu kabla.
+  Robi to `dtparam=eee=off` w `config.txt` (`install.sh`). Wcześniejsza reguła udev nigdy nie działała przy starcie (błąd 76, karta
+  jeszcze niegotowa) i EEE wracało po każdym restarcie (wykryte 2026-12-13).
 - **Skan ARP i sonda DHCP po pomiarach opóźnień** – zalew ARP gubił pingi.
 - Ping: 2 pakiety rozgrzewki + 20 pomiarowych co 0,2 s, w szczegółach numery zgubionych.
 - **arp_ignore=1 / arp_announce=2** – tester bywa po kablu i po Wi-Fi w tej samej podsieci.

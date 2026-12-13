@@ -448,6 +448,9 @@ def t_autoneg(ctx):
                        "lista trybów pokazuje już tylko to, co działa na tym kablu")
     det.update(eee_info(ctx.ifname))
     if det.get("eee_local") == "włączone – aktywne":
+        if status == OK:            # łącze jest dobre, ostrzeżenie dotyczy samego testera
+            summary = "EEE włączone na testerze (gubi pakiety)"
+            det["_eee_only"] = True
         status = WARN
         det["note"] = ("EEE aktywne na karcie testera – Raspberry Pi 4 gubi wtedy pojedyncze "
                        "pakiety po podłączeniu kabla (uruchom install.sh, wyłączy EEE)")
@@ -1298,6 +1301,8 @@ def shorten(r):
             sp = sorted({int(re.match(r"\d+", m).group()) for m in modes if re.match(r"\d+", m)})
             if d.get("_fell_back"):
                 return f"partner umie 1000\nale zszedł na {sp[-1]}\n→ patrz Link"
+            if d.get("_eee_only"):
+                return "łącze dobre, ale\nEEE włączone\nna testerze:\nmożliwe straty"
             half = any("Half" in m for m in modes)
             L = ["partner max", f"{sp[-1]} Mb/s", "tryby:", "/".join(map(str, sp)),
                  "half: " + ("tak" if half else "nie")]
