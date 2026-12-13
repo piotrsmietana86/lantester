@@ -465,7 +465,7 @@ def eee_info(ifname):
     st = re.search(r"EEE status:\s*(.+)", out)
     partner = re.search(r"Link partner advertised EEE link modes:\s*(.+?)(?:\n\S|\Z)", out, re.S)
     st = st.group(1).strip() if st else ""
-    local = ("wyłączone" if st.startswith("disabled") else
+    local = ("wyłączone" if st.startswith(("disabled", "not supported")) else   # „not supported” = dtparam=eee=off
              "włączone – aktywne" if "- active" in st else "włączone – nieaktywne")
     pm = partner.group(1).split() if partner else []
     pm = [m for m in pm if re.match(r"\d+base", m)]
