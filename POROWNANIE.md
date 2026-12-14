@@ -41,7 +41,9 @@ Platinum Tools Net Chaser (starszy; B&H oznacza go jako wycofany). Wybór własn
 9. Odczyt PoE z ogłoszeń LLDP, jeśli switch je wysyła (USW-Flex-Mini Piotra nie wysyła).
 
 ## Wymaga dodatkowej elektroniki
-- **Mapa żył**: osobne gniazdo RJ45 z układem pomiarowym i końcówka na drugi koniec – gotowy projekt WireHound (niżej). Jeszcze bez decyzji.
+- **Mapa żył**: osobne gniazdo RJ45 z układem pomiarowym i końcówka na drugi koniec – gotowy projekt WireHound (niżej). Piotr najpewniej odpuszcza (2026-12-14): robi to jego
+  Fluke MicroScanner PoE, a lutowanie to za dużo zachodu. Nie proponować ponownie bez pytania; wrócić, gdyby pojawił się gotowy moduł.
+  Obudowa ma osłabienie do wyłamania przy złączu GPIO, więc dostęp z zewnątrz jest możliwy.
 - **Sygnał do szukania kabla**: generator na żyłach i sonda; generator mógłby być w tym samym układzie co mapa żył.
 - **Pomiar PoE**: układ udający odbiornik i sztuczne obciążenie.
 
@@ -55,7 +57,7 @@ Gotowej nakładki (HAT) z mapą żył ani z pomiarem PoE nie znaleziono. Najbli�
   4,7 kΩ przy pasywnym 48 V wydziela ok. 0,4 W – dać 10 kΩ / 0,5 W i poprawić obliczenia.
 - **uLAN Cable Tester** (https://github.com/gali-master/uLAN-Cable-Tester, MIT): TDR na wbudowanym gnieździe; autor podaje sprawdzenie na Raspberry Pi 4
   z prawdziwym kablem. Bez dodatkowego sprzętu. Długość przybliżona, wymaga kalibracji.
-- **Network Goblin ND-2** (https://github.com/MostlyWithinSpec/Network-Goblin-ND-2): przystawka USB z TDR (LAN7801 + 88E1512), autor zapłacił ok. 160 USD za
+- **Network Goblin ND-2** (https://github.com/MostlyWithinSpec/Network-Goblin-ND-2): przystawka USB z TDR (LAN7801 + 88E1512), koszt wg autora ok. 160 USD + wysyłka za
   5 płytek, w tym 2 zmontowane. Zbędna, jeśli uLAN zadziała.
 - **PoE**: tylko samodzielne mierniki przelotowe (np. PoE-T100), bez podłączenia do Raspberry. Piotr ma Fluke MicroScanner PoE
   (klasa PoE, mapa żył, długość, sygnał, 7 końcówek, sonda).
