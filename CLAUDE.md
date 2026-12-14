@@ -146,6 +146,10 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
   Pendrive otwiera się tylko z aplikacji uruchomionej z autostartu (sesja przy ekranie); uruchomiona przez SSH nie ma zgody polkit.
   **Nagrania zawierają cudzy ruch – nie wysyłać na GitHub** (żaden skrypt tego nie robi).
 - **GUI da się obejrzeć na laptopie** bez testera: `QT_QPA_PLATFORM=offscreen` + PySide6 (koło z PyPI) i `w.grab().save()`.
+- **Zabezpieczenia** (decyzja Piotra 2026-12-14, robi je `install.sh`): SSH tylko kluczem, zapora `system/firewall.nft` (z zewnątrz tylko SSH; nowy
+  nasłuch w aplikacji = dopisać regułę), wyłączone rpcbind/NFS, avahi nie ogłasza nazwy – **`lan-tester.local` już nie działa**, w `~/.ssh/config`
+  laptopa jest adres IP (może się zmienić: wtedy odczytać z kafelka „Adres IP”). Zmiany w SSH i zaporze wgrywać zdalnie tylko z samoczynnym cofnięciem
+  (`systemd-run --on-active=300 …`). Nazw sieci, adresów i MAC-ów nie wpisywać do tego repo – jest publiczne.
 - „drop rx” to zwykle nieobsługiwane protokoły, nie błędy łącza.
 - Raspberry Pi nie ma zegara RTC – czas startu pochodzi z ostatniego zapisu (fake-hwclock).
 
@@ -157,7 +161,7 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
 - **TDR**: narzędzie uLAN-Cable-Tester (github gali-master) przez MDIO; `ULAN_PHY_ADDR=1`,
   kalibracja 97,4 jedn./m. Piotr robi kabel 10 m → pomiary: koniec wolny, koniec w switchu,
   powtórka; potem kafelek „Kabel (TDR)” uruchamiany, gdy nie ma linku.
-- **Wi-Fi**: test porównawczy z siecią `zdenki` (WPA3, nie wirtualny AP) vs `zdenki-smarthome`.
+- **Wi-Fi**: test porównawczy między dwiema sieciami Piotra: główną (WPA3, nie wirtualny AP) i tą dla urządzeń smart home.
 - **Pendrive**: sprawdzić kopiowanie nagrania na prawdziwy pendrive (dotąd tylko wykrywanie na sucho i zgoda polkit).
 - **IPv6 na żywo**: sprawdzić test przy okazji w cudzej sieci z IPv6 (dotąd tylko symulacja w `ip netns`); Piotr zapisze tam gniazdo.
   U siebie IPv6 nie włączamy i nie pytamy operatora (decyzja Piotra 2026-12-14).

@@ -7,7 +7,7 @@ cd "$(dirname "$0")"
 USR="${SUDO_USER:-$USER}"
 DEST=/opt/lantester
 
-for f in lan_autotest.py lan_gui.py radio_autotest.py battery_log.py pomiary.py dlugi_ping.py predkosc.py nagrywanie.py raport_pdf.py cele.py; do
+for f in system/firewall.nft lan_autotest.py lan_gui.py radio_autotest.py battery_log.py pomiary.py dlugi_ping.py predkosc.py nagrywanie.py raport_pdf.py cele.py; do
   [ -f "$f" ] || { echo "Brak pliku $f w tym folderze."; exit 1; }
 done
 
@@ -120,6 +120,49 @@ if [ "$(cat "$LCONF" 2>/dev/null)" != "$LWANT" ]; then
   sudo systemctl restart lldpd
 fi
 sudo systemctl enable --now lldpd
+
+echo "   zabezpieczenia: SSH tylko kluczem, zapora, bez zbędnych usług"
+# SSH bez haseł – tester bywa w cudzych sieciach. Tylko gdy jest czym się zalogować.
+if [ -s "$HOME/.ssh/authorized_keys" ]; then
+  # nazwa 10-…: w sshd wygrywa pierwszy wpis, a 50-cloud-init.conf włącza hasła
+  SCONF=/etc/ssh/sshd_config.d/10-lantester.conf
+  printf '%s\n' "PasswordAuthentication no" "KbdInteractiveAuthentication no" "PermitRootLogin no" "X11Forwarding no" \
+    "MaxAuthTries 3" | sudo tee "$SCONF" >/dev/null
+  if sudo /usr/sbin/sshd -t; then sudo systemctl reload ssh; else sudo rm -f "$SCONF"; echo "   SSH: błąd ustawień, zostają poprzednie"; fi
+else
+  echo "   SSH: brak klucza w authorized_keys – logowanie hasłem zostaje"
+fi
+sudo install -D -o root -g root -m 644 system/firewall.nft /etc/lantester/firewall.nft
+sudo tee /etc/systemd/system/lantester-firewall.service >/dev/null <<'EOF'
+[Unit]
+Description=Zapora testera sieci
+DefaultDependencies=no
+Wants=network-pre.target
+Before=network-pre.target shutdown.target
+Conflicts=shutdown.target
+After=local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/lantester/firewall.nft
+ExecReload=/usr/sbin/nft -f /etc/lantester/firewall.nft
+ExecStop=/usr/sbin/nft delete table inet lantester
+
+[Install]
+WantedBy=sysinit.target
+EOF
+sudo systemctl daemon-reload
+sudo systemctl enable -q lantester-firewall
+sudo systemctl restart lantester-firewall
+# dyski sieciowe (NFS) – nieużywane, a nasłuchują na porcie 111
+sudo systemctl disable -q --now rpcbind.socket rpcbind.service nfs-blkmap.service 2>/dev/null || true
+# avahi: nazwy .local zna, ale własnej nie ogłasza (do testera łączyć się po adresie z ekranu)
+ACONF=/etc/avahi/avahi-daemon.conf
+if [ -f "$ACONF" ] && ! grep -q '^disable-publishing=yes' "$ACONF"; then
+  sudo sed -i '/^#\?disable-publishing=/d; s/^\[publish\]$/[publish]\ndisable-publishing=yes/' "$ACONF"
+  sudo systemctl restart avahi-daemon
+fi
 
 echo "== 6/6 Skrót w menu"
 mkdir -p "$HOME/.local/share/applications"

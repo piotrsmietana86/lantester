@@ -10,11 +10,12 @@ Rzeczy, których nie da się zrobić zdalnie. Dopisywać na bieżąco, zrobione 
 - [ ] **Wi-Fi z wyborem sieci**: skan, połączenie z hasłem, test; po wyjściu Wi-Fi ma się wyłączyć.
 
 ## Dłuższe
+- [ ] **Aktualizacje systemu** (ok. 50, w tym ok. 15 bezpieczeństwa): z ładowarką i przy ekranie, potem restart i pełny test.
 - [ ] **Włączanie po zamknięciu systemu** (nowe ustawienia EEPROM): `sudo poweroff`, zielona dioda gaśnie, 2× przycisk, włączyć ponownie.
   Przy okazji: co robi ekran, czy moduł zasilania sam się wyłączy, ile baterii ubywa przez kilka godzin.
 - [ ] **Prędkość 1 Gb/s**: laptop z iperf3 na kablu, klawisz T.
 - [ ] **TDR (długość kabla)**: kabel 10 m wpięty w tester, drugi koniec wolny; potem koniec w switchu. Kod jeszcze nie napisany.
-- [ ] **Wi-Fi**: porównanie sieci `zdenki` i `zdenki-smarthome`.
+- [ ] **Wi-Fi**: porównanie Twojej sieci głównej i sieci smart home.
 
 ## Lutowanie (odcięcie zasilania)
 - [ ] Zmierzyć napięcie na stykach przycisku (gdzie plus), zrobić zdjęcie, sprawdzić 2× klik z ładowarką.
