@@ -233,7 +233,7 @@ def send():
         if rc == 0:
             _write_sent({os.path.relpath(r["path"], BASE) for r in recs})
             return 0, f"Wysłano na GitHub: {len(todo)}"
-    return 1, "Nie udało się połączyć z GitHubem\nwyniki czekają na testerze"
+    return 1, "Nie udało się połączyć z GitHubem\nwepnij kabel z internetem – wyniki czekają"
 
 
 if __name__ == "__main__":

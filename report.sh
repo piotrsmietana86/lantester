@@ -57,8 +57,14 @@ sudo -n /usr/bin/python3 /opt/lantester/lan_autotest.py --stream > "$OUT/autotes
 [ -s "$OUT/autotest.err" ] || rm -f "$OUT/autotest.err"
 
 echo "== Skan Wi-Fi i Bluetooth"
+WIFI_BYLO=$(nmcli radio wifi 2>/dev/null || true)      # na co dzień Wi-Fi jest wyłączone – włącz na czas pomiaru
+if [ "$WIFI_BYLO" = "disabled" ]; then
+  sudo -n nmcli radio wifi on || true
+  for _ in $(seq 20); do nmcli -t -f DEVICE,STATE device | grep -q '^wlan0:connected' && break; sleep 1; done
+fi
 sudo -n /usr/bin/python3 /opt/lantester/radio_autotest.py --wifi-scan > "$OUT/wifi_skan.json" 2>/dev/null || rm -f "$OUT/wifi_skan.json"
 sudo -n /usr/bin/python3 /opt/lantester/radio_autotest.py --wifi-stream > "$OUT/wifi_autotest.jsonl" 2>/dev/null || true
+if [ "$WIFI_BYLO" = "disabled" ]; then sudo -n nmcli radio wifi off || true; fi
 sudo -n /usr/bin/python3 /opt/lantester/radio_autotest.py --bt-scan 2>/dev/null | tail -n 1 > "$OUT/bt_skan.json"; [ -s "$OUT/bt_skan.json" ] || rm -f "$OUT/bt_skan.json"
 
 echo "== Zrzut ekranu"

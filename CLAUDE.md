@@ -134,6 +134,9 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
 - **IPv6** (`t_ipv6`): wysyła zapytanie o router (RS) i 4 s zbiera ogłoszenia (RA). Brak IPv6 = OK; UWAGA, gdy ogłoszone, a nie działa, brak
   adresu, 2 routery albo giną duże pakiety. Sieć Piotra nie ma IPv6 (2026-12-14) – sprawdzane w `ip netns` na testerze; nigdy nie ogłaszać
   RA w prawdziwej sieci.
+- **Wi-Fi jest na stałe wyłączone** (decyzja Piotra 2026-12-14): aplikacja włącza radio (`nmcli radio wifi on`, sudoers) po wejściu w tryb Wi-Fi i
+  wyłącza 10 s po wyjściu (`check_radio`). **SSH tylko po kablu**; gdy testy zrywają link, uruchamiać je w tle. Ctrl+Q w aplikacji włącza Wi-Fi.
+  Bez kabla z internetem zegar się nie ustawi (brak RTC), a wyniki gniazd czekają na wysyłkę.
 - **GUI da się obejrzeć na laptopie** bez testera: `QT_QPA_PLATFORM=offscreen` + PySide6 (koło z PyPI) i `w.grab().save()`.
 - „drop rx” to zwykle nieobsługiwane protokoły, nie błędy łącza.
 - Raspberry Pi nie ma zegara RTC – czas startu pochodzi z ostatniego zapisu (fake-hwclock).
@@ -146,7 +149,6 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
   powtórka; potem kafelek „Kabel (TDR)” uruchamiany, gdy nie ma linku.
 - **Wi-Fi**: test porównawczy z siecią `zdenki` (WPA3, nie wirtualny AP) vs `zdenki-smarthome`.
 - **IPv6 na żywo**: sprawdzić test w prawdziwej sieci z IPv6 (dotąd tylko symulacja w `ip netns`); Piotr zapisze tam gniazdo.
-- **Ręczny wyłącznik Wi-Fi** (dłuższa praca o ok. 20 min; do zrobienia). Wi-Fi domyślnie zostaje włączone – przez nie jest zdalny dostęp.
 - **Bateria**: ekran gaśnie po 3 min bez dotykania, tylko na baterii (`check_idle`, `IDLE_DARK_S`); budzi klawisz, dotyk (czytany wprost z
   `/dev/input`), zmiana linku, każdy komunikat i ładowarka. Długi ping idzie dalej po ciemku. Zmierzone 2026-12-14 skokami napięcia (5× wł./wył., całość ok. 187 mV ≈ 6 W): ekran 39 mV (21%),
   Wi-Fi 15 mV (8%), Bluetooth < 1%, LAN 1000→100 6 mV (3%), LAN bez kabla 16 mV (9%), procesor 100% +194 mV (pobór ×2).

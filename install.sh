@@ -26,6 +26,7 @@ RULE2="$USR ALL=(root) NOPASSWD: /usr/bin/systemctl poweroff"     # wyłączenie
 R="$USR ALL=(root) NOPASSWD: /usr/bin/python3 $DEST/radio_autotest.py"
 RULE3="$USR ALL=(root) NOPASSWD: /usr/bin/python3 $DEST/lan_autotest.py --blink"   # dioda portu w switchu
 printf '%s\n' "$RULE" "$RULE2" "$RULE3" "$R --wifi-scan" "$R --wifi-stream" "$R --bt-scan" \
+  "$USR ALL=(root) NOPASSWD: /usr/bin/nmcli radio wifi on" "$USR ALL=(root) NOPASSWD: /usr/bin/nmcli radio wifi off" \
   | sudo tee /etc/sudoers.d/lantester >/dev/null
 sudo chmod 440 /etc/sudoers.d/lantester
 sudo visudo -cf /etc/sudoers.d/lantester
