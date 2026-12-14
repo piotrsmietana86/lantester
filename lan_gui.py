@@ -7,7 +7,8 @@ Uruchomienie:   python3 /opt/lantester/lan_gui.py            (pełny ekran)
 
 Sterowanie:
   ekran główny     1 / 2 / 3 albo dotyk   – LAN / Wi-Fi / Bluetooth, R – powtórz test LAN,
-                   S – zapisz wynik pod nazwą gniazda, G – lista gniazd i wysyłka na GitHub
+                   S – zapisz wynik pod nazwą gniazda, G – lista gniazd i wysyłka na GitHub,
+                   P – długi ping bramy i internetu z wykresem (też na wynikach LAN)
                    (po wpięciu kabla test LAN rusza sam, wynik jest na kafelku LAN)
   lista wyników    ↑ ↓ wybór, → lub Enter – szczegóły, R – powtórz, S – zapisz raport
   wszędzie         ← lub Esc – wstecz, Ctrl+Q – zamknij
@@ -28,13 +29,14 @@ import threading
 import time
 
 from PySide6.QtCore import QEvent, QLockFile, QObject, QProcess, QSize, QSocketNotifier, Qt, QTimer, Signal
-from PySide6.QtGui import QFont, QFontMetrics, QKeySequence, QShortcut
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QKeySequence, QPainter, QPen, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
     QListWidgetItem, QMainWindow, QPushButton, QScrollArea, QScroller,
     QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
 )
 
+import dlugi_ping
 import pomiary
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -71,6 +73,7 @@ def log_event(msg):
         pass
 ENGINE = os.path.join(HERE, "lan_autotest.py")
 RADIO = os.path.join(HERE, "radio_autotest.py")
+PINGER = os.path.join(HERE, "dlugi_ping.py")       # bez roota
 WIFI_IF = "wlan0"
 TMP_CON = "lantester-tmp"
 ENGINE_CMD = {"lan": [ENGINE, "--stream"], "wifi": [RADIO, "--wifi-stream"]}
@@ -129,7 +132,7 @@ LABELS = {  # polskie nazwy pól w szczegółach
     "min_ms": "Min [ms]", "avg_ms": "Średnio [ms]", "max_ms": "Maks [ms]",
     "jitter_ms": "Jitter [ms]", "target": "Cel",
     "ext_ip": "Adres w internecie", "operator": "Operator", "ext_name": "Nazwa tego adresu", "nat": "NAT",
-    "trace": "Droga do internetu", "trace_end": "Koniec drogi", "last_hop": "Ostatni odpowiada",
+    "outages": "Przerwy od najnowszej", "trace": "Droga do internetu", "trace_end": "Koniec drogi", "last_hop": "Ostatni odpowiada",
     "port_label": "Port", "port_source": "Źródło numeru portu", "stp_bridge": "Most STP (MAC)",
     "stp_port": "Port wg STP", "stp_root": "Most główny STP", "stp_role": "Rola portu STP",
     "stp_version": "Wersja STP", "period": "Okres liczenia",
@@ -571,8 +574,8 @@ class HomePage(QWidget):
             grid.addWidget(b, 1)
             self.tiles.append(b)
         lay.addLayout(grid, 1)
-        foot, (self.save_btn, _) = button_footer(
-            "1–3: otwórz  R: powtórz LAN", ("Zapisz gniazdo (S)", app.save_socket), ("Lista gniazd (G)", app.open_sockets))
+        foot, (_, self.save_btn, _) = button_footer(
+            "1–3: otwórz  R: LAN", ("Długi ping (P)", app.open_ping), ("Zapisz gniazdo (S)", app.save_socket), ("Lista gniazd (G)", app.open_sockets))
         self.save_btn.setEnabled(False)
         lay.addWidget(foot)
 
@@ -666,7 +669,7 @@ class ResultsPage(QWidget):
         fl = QHBoxLayout(foot)
         fl.setContentsMargins(10, 4, 10, 4)
         fl.setSpacing(8)
-        hint = QLabel("Enter: szczegóły  Esc: wstecz")
+        hint = QLabel("Enter: szczegóły")
         hint.setStyleSheet(f"font-family:'{MONO}'; font-size:11px; color:{MUTED};")
         fl.addWidget(hint, 1)
         self.save_btn = QPushButton("Zapisz (S)")
@@ -675,7 +678,9 @@ class ResultsPage(QWidget):
         self.again_btn.clicked.connect(lambda: app.start_test(app.kind))
         self.blink_btn = QPushButton("Mrugaj portem (M)")
         self.blink_btn.clicked.connect(app.start_blink)
-        for b in (self.blink_btn, self.save_btn, self.again_btn):
+        self.ping_btn = QPushButton("Ping (P)")
+        self.ping_btn.clicked.connect(app.open_ping)
+        for b in (self.ping_btn, self.blink_btn, self.save_btn, self.again_btn):
             b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             b.setStyleSheet("font-size:12px; padding:4px 12px;")
             fl.addWidget(b)
@@ -785,7 +790,7 @@ class DetailPage(QWidget):
             vl.setWordWrap(True)
             vl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             vl.setStyleSheet(f"font:13px '{MONO}';")
-            if k in ("hosts", "dhcp_servers", "trace"):                       # długa lista: pod spodem, na całą szerokość
+            if k in ("hosts", "dhcp_servers", "trace", "outages"):                       # długa lista: pod spodem, na całą szerokość
                 g.addWidget(kl, row, 0, 1, 2)
                 row += 1
                 vl.setStyleSheet(f"font:12px '{MONO}';")
@@ -1024,6 +1029,276 @@ class NamePage(QWidget):
         self.edit.setFocus()
 
 
+def fmt_long(s):
+    """Czas trwania: „45 s”, „12 min 05 s”, „2 h 10 min”."""
+    s = int(s)
+    if s < 60:
+        return f"{s} s"
+    return f"{s // 60} min {s % 60:02d} s" if s < 3600 else f"{s // 3600} h {s % 3600 // 60:02d} min"
+
+
+class PingChart(QWidget):
+    """Wykres jednego celu: linia = średnia, jasny pas = min–maks, czerwone = zgubione pakiety."""
+    LEFT, HEAD = 38, 20
+
+    def __init__(self, name, color):
+        super().__init__()
+        self.name, self.color, self.target = name, QColor(color), ""
+        self.track, self.whole = None, True
+
+    @staticmethod
+    def top(cols):
+        """Góra skali: pojedynczy skok nie może spłaszczyć reszty wykresu."""
+        tops = sorted(c[1] for c in cols if c[1] is not None)
+        if not tops:
+            return 1
+        want = min(tops[-1], tops[int(len(tops) * 0.95)] * 3) * 1.1
+        return next((m * 10 ** e for e in range(0, 5) for m in (1, 2, 5) if m * 10 ** e >= want), 10000)
+
+    def paintEvent(self, _):
+        q, tr = QPainter(self), self.track
+        w, h = self.width() - 10, self.height()
+        f = QFont(MONO)
+        f.setPixelSize(12)
+        q.setFont(f)
+        n = tr.numbers() if tr else None
+        q.setPen(self.color)
+        q.drawText(8, 14, self.name)
+        if n and n["sent"]:
+            txt = (f"śr. {num(n['avg_ms'])}  maks {num(n['max_ms'])} ms" if tr.ok else "nie odpowiada")
+            loss = f"straty {n['lost']} ({num(n['loss_pct'], 1 if n['loss_pct'] < 10 else 0)}%)"
+            q.setPen(QColor("#f85149" if n["lost"] else MUTED))
+            q.drawText(0, 0, w, 18, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, loss)
+            q.setPen(QColor(TEXT))
+            q.drawText(0, 0, w - 150, 18, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, txt)
+        q.setPen(QColor(MUTED))
+        q.drawText(80, 14, self.target)
+        x0, y0, pw, ph = self.LEFT, self.HEAD, w - self.LEFT, h - self.HEAD - 6
+        q.fillRect(x0, y0, pw, ph, QColor(PANEL))
+        cols = tr.columns(self.whole)[0] if tr else []
+        top = self.top(cols)
+        f.setPixelSize(10)
+        q.setFont(f)
+        for frac in (0, 0.5, 1):
+            y = int(y0 + ph * (1 - frac))
+            q.setPen(QColor(LINE))
+            q.drawLine(x0, y, x0 + pw, y)
+            q.setPen(QColor(MUTED))
+            q.drawText(0, y - (1 if frac == 1 else 7), x0 - 5, 14, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                       f"{top * frac:g}".replace(".", ","))
+        if not cols:
+            return
+        slots = max(60, len(cols)) if self.whole else 300        # na początku nie rozciągaj paru próbek
+        step = pw / slots
+
+        def y_of(ms):
+            return y0 + ph * (1 - min(ms, top) / top)
+        band, red, spike = QColor(self.color), QColor("#f85149"), QColor("#d29922")
+        band.setAlpha(90)
+        prev = None
+        for i, c in enumerate(cols):
+            x = x0 + i * step
+            cw = max(1, int(x0 + (i + 1) * step) - int(x))
+            if c[4]:                                              # im więcej zgubionych, tym mocniejsza czerwień
+                red.setAlpha(110 + int(145 * c[4] / (c[3] + c[4])))
+                q.fillRect(int(x), y0, max(2, cw), ph, red)
+            if not c[3]:
+                prev = None
+                continue
+            lo, hi, avg = y_of(c[0]), y_of(c[1]), y_of(c[2] / c[3])
+            if lo - hi >= 1:
+                q.fillRect(int(x), int(hi), cw, int(lo - hi) + 1, band)
+            if c[1] > top:                                        # skok poza skalę
+                q.fillRect(int(x), y0, max(2, cw), 5, spike)
+            mid = x + step / 2
+            q.setPen(QPen(self.color, 1.5))
+            if prev:
+                q.drawLine(int(prev[0]), int(prev[1]), int(mid), int(avg))
+            else:
+                q.drawPoint(int(mid), int(avg))
+            prev = (mid, avg)
+
+
+class PingPage(QWidget):
+    """Długi ping bramy i internetu. Pierwsze Esc kończy pomiar, drugie wychodzi."""
+
+    def __init__(self, app):
+        super().__init__()
+        self.app, self.proc, self.buf, self.stats = app, None, b"", None
+        self.reported = None                      # trwająca przerwa, o której początku już jest wpis w dzienniku
+        self.setObjectName("page")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        self.bar = TopBar("Długi ping", on_back=self.back)
+        lay.addWidget(self.bar)
+        self.state = QLabel("")
+        self.state.setFixedHeight(30)
+        lay.addWidget(self.state)
+        self.gw, self.net = PingChart("Brama", "#4493f8"), PingChart("Internet", "#3fb950")
+        lay.addWidget(self.gw, 1)
+        lay.addWidget(self.net, 1)
+        self.axis = QLabel("")
+        self.axis.setStyleSheet(f"font:11px '{MONO}'; color:{MUTED}; padding-left:38px;")
+        self.axis.setFixedHeight(16)
+        lay.addWidget(self.axis)
+        self.list = QLabel("")
+        self.list.setStyleSheet(f"font:12px '{MONO}'; padding:4px 10px;")
+        self.list.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self.list.setFixedHeight(86)
+        lay.addWidget(self.list)
+        foot, (self.list_btn, self.zoom_btn, self.run_btn) = button_footer(
+            "Esc: koniec / wstecz", ("Przerwy (Enter)", self.show_outages), ("Ostatnie 5 min (Z)", self.zoom),
+            ("Zakończ (R)", self.toggle))
+        lay.addWidget(foot)
+
+    def running(self):
+        return self.proc is not None
+
+    def start(self):
+        if self.proc:
+            return
+        self.stats, self.buf, self.reported = dlugi_ping.Stats(), b"", None
+        for ch, tr in ((self.gw, self.stats.gw), (self.net, self.stats.net)):
+            ch.track, ch.whole, ch.target = tr, True, ""
+        self.zoom_btn.setText("Ostatnie 5 min (Z)")
+        self.error = ""
+        p = self.proc = QProcess(self)
+        p.readyReadStandardOutput.connect(self.on_output)
+        p.finished.connect(self.on_finished)
+        p.errorOccurred.connect(lambda e: self.on_finished() if e == QProcess.ProcessError.FailedToStart else None)
+        p.start("/usr/bin/python3", [PINGER, "-i", IFNAME])
+        log_event("długi ping: start")
+        self.refresh()
+
+    def stop(self):
+        """Kończy pomiar i zapisuje wynik. Wywoływane też przed wyłączeniem systemu."""
+        p = self.proc
+        if not p:
+            return
+        p.finished.disconnect()
+        if not self.stats.n:
+            self.error = "przerwany, zanim coś zmierzył"
+        p.terminate()
+        p.waitForFinished(1500)
+        self.on_finished()
+
+    def on_finished(self, *_):
+        if not self.proc:
+            return
+        self.on_output()
+        err = bytes(self.proc.readAllStandardError()).decode(errors="replace").strip()
+        self.proc.deleteLater()
+        self.proc = None
+        st = self.stats
+        if not st.n:
+            self.error = self.error or err[-150:] or "pomiar nie ruszył"
+        else:
+            rep = st.report()
+            st.close()                            # przerwa trwająca do końca pomiaru też się liczy
+            rep.update(kind="ping", gateway_ip=self.gw.target, internet_ip=self.net.target)
+            try:
+                self.app._write_json("ping", rep)
+            except OSError:
+                self.error = "nie udało się zapisać wyniku"
+            log_event(f"długi ping: koniec, {fmt_long(st.n)}, przerw {st.outages_n}, "
+                      f"zgubione: brama {st.gw.lost}, internet {st.net.lost}")
+        self.refresh()
+
+    def on_output(self):
+        if not self.proc:
+            return
+        self.buf += bytes(self.proc.readAllStandardOutput())
+        *lines, self.buf = self.buf.split(b"\n")
+        for ln in lines:
+            try:
+                m = json.loads(ln)
+            except json.JSONDecodeError:
+                continue
+            if m["type"] in ("start", "gateway"):
+                self.gw.target = m["gateway"] or "brak bramy"
+                self.net.target = m.get("internet") or self.net.target
+            elif m["type"] == "error":
+                self.error = m["text"]
+            elif m["type"] == "ping":
+                done = self.stats.add(m)
+                cur = self.stats.ongoing()
+                if cur and cur is not self.reported:              # od razu, bo prąd może się skończyć
+                    self.reported = cur
+                    log_event(f"długi ping: {dlugi_ping.CAUSES[cur['cause']]}")
+                if done:
+                    log_event(f"długi ping: wróciło po {done['s']} s")
+        if self.isVisible():
+            self.refresh()
+
+    def refresh(self):
+        st = self.stats
+        if not st:
+            return
+        cur, lvl, n = st.ongoing(), st.level(), st.outages_n
+        if self.error:
+            text, bg = self.error, "#5c1e1b"
+        elif not st.n:
+            text, bg = "zaczynam…", PANEL2
+        elif cur:
+            text = f"TERAZ {fmt_long(cur['s'])}: {dlugi_ping.CAUSES[cur['cause']]}"
+            bg = TILE_BG["BŁĄD"]
+        else:
+            lost = sum(t.lost for t in (st.gw, st.net) if t.ok)
+            what = (f"{n} {'przerwa' if n == 1 else 'przerwy' if n % 10 in (2, 3, 4) and n % 100 not in (12, 13, 14) else 'przerw'}"
+                    f", razem {fmt_long(st.outage_s)}" if n else
+                    "bez przerw, pojedyncze straty" if lost else "bez przerw i strat" if lvl == "OK" else "nic nie odpowiada")
+            text, bg = f"{'trwa' if self.proc else 'koniec,'} {fmt_long(st.n)} · {what}", TILE_BG[lvl]
+        self.state.setText(text)
+        self.state.setStyleSheet(f"background:{bg}; font-size:15px; font-weight:600; padding-left:10px;")
+        if st.n:
+            span = "cały pomiar" if self.gw.whole else "ostatnie 5 min"
+            per = f", 1 kolumna = {fmt_long(st.gw.per)}" if self.gw.whole and st.gw.per > 1 else ""
+            a = st.start if self.gw.whole else max(st.start, st.end - 299)
+            self.axis.setText(f"{time.strftime('%H:%M:%S', time.localtime(a))} – "
+                              f"{time.strftime('%H:%M:%S', time.localtime(st.end))} · {span}{per}")
+        else:
+            self.axis.setText("")
+        last = list(reversed(st.outages))
+        rows = [self.outage_text(o) for o in last[:4 if len(last) <= 4 else 3]]
+        if len(last) > 4:
+            rows.append(f"… i {n - 3} wcześniejszych (Enter)")
+        if not rows:
+            rows = ["Tu pojawią się przerwy: od 2 sekund bez odpowiedzi."] if not cur else []
+        self.list.setText("\n".join(rows))
+        self.list_btn.setEnabled(bool(last))
+        self.run_btn.setText("Zakończ (R)" if self.proc else "Od nowa (R)")
+        self.gw.update()
+        self.net.update()
+
+    @staticmethod
+    def outage_text(o):
+        return (time.strftime("%H:%M:%S", time.localtime(o["t"]))
+                + f"  {fmt_long(o['s']):<12}{dlugi_ping.CAUSES[o['cause']]}")
+
+    def zoom(self):
+        whole = not self.gw.whole
+        self.gw.whole = self.net.whole = whole
+        self.zoom_btn.setText("Ostatnie 5 min (Z)" if whole else "Cały pomiar (Z)")
+        self.refresh()
+
+    def toggle(self):
+        if self.proc:
+            self.stop()
+        else:
+            self.app.open_ping()
+
+    def back(self):
+        if self.proc:
+            self.stop()
+        else:
+            self.app.leave_ping()
+
+    def show_outages(self):
+        if self.stats and self.stats.outages:
+            self.app.open_outages([self.outage_text(o) for o in reversed(self.stats.outages)], self.stats)
+
+
 class PasswordPage(QWidget):
     def __init__(self, app):
         super().__init__()
@@ -1113,10 +1388,11 @@ class App(QMainWindow):
         self.list_page = ListPage(self, "")
         self.pw_page = PasswordPage(self)
         self.name_page, self.sockets_page = NamePage(self), SocketsPage(self)
+        self.ping_page, self.ping_back = PingPage(self), None
         self.name_for = self.name_back = None      # zapisywany wynik i strona, na którą wrócić
         self.sending = False
         for p in (self.home, self.results_page, self.detail, self.msg, self.wifi_menu,
-                  self.list_page, self.pw_page, self.name_page, self.sockets_page):
+                  self.list_page, self.pw_page, self.name_page, self.sockets_page, self.ping_page):
             self.stack.addWidget(p)
         self.kind = "lan"
         self.bg = Bg()
@@ -1309,6 +1585,7 @@ class App(QMainWindow):
             self.kind, self.plan, self.results, self.done_s = "lan", sv["plan"], sv["results"], sv["done_s"]
             rp.bar.title.setText("LAN")
             rp.blink_btn.setVisible(True)
+            rp.ping_btn.setVisible(True)
             rp.set_rows([], {})
             rp.set_rows(self.plan, self.results)
             self.update_state()
@@ -1365,6 +1642,7 @@ class App(QMainWindow):
 
     def on_quit(self):
         self.screen_on()
+        self.ping_page.stop()
         if self.blink_proc:                        # silnik sam włączy łącze po zamknięciu wejścia
             self.blink_proc.write(b"stop\n")
             self.blink_proc.waitForFinished(10000)
@@ -1487,12 +1765,13 @@ class App(QMainWindow):
         if self.blink_proc or self.probing:
             return
         up, at_home = self._carrier(), self.stack.currentWidget() is self.home
+        quiet = at_home or self.ping_page.running()            # długi ping sam pokazuje wypięty kabel
         if up and not self.link_up:
             self._write_baseline("od podłączenia kabla")
             log_event("link w górę")
             self.wait_ip_until = time.monotonic() + 15
             self.lan_due, self.lan_note = AUTO_TEST, ""
-            if AUTO_TEST and not at_home:
+            if AUTO_TEST and not quiet:
                 self.show_overlay("Link wykryty\nczekam na adres IP, potem autotest…", 3000)
         elif up and self._carrier_changes() != self.base_cc:
             self._write_baseline("od podłączenia kabla")      # link „mrugnął” przy negocjacji
@@ -1505,7 +1784,7 @@ class App(QMainWindow):
                 self.aborted = True
                 self.lan_note = "test przerwany"
                 self.proc.terminate()          # SIGTERM – sudo przekaże go do silnika
-            if not at_home:
+            if not quiet:
                 self.show_overlay("Kabel odłączony – test przerwany" if lan_test else
                                   "Kabel odłączony\npodłącz kolejne gniazdo", 3000)
         self.link_up = up
@@ -1514,8 +1793,8 @@ class App(QMainWindow):
         # test rusza sam na ekranie głównym i na wynikach LAN; gdzie indziej czeka na powrót
         cur = self.stack.currentWidget()
         lan_ctx = at_home or (self.kind == "lan" and (cur is self.results_page or (
-            cur is self.detail and self.detail.back_cb != self.back_to_sockets)))
-        busy = (self._running() or self.dark_pending or self.bt_live or self.shutdown_left is not None
+            cur is self.detail and self.detail.back_cb == self.go_results)))
+        busy = (self._running() or self.ping_page.running() or self.dark_pending or self.bt_live or self.shutdown_left is not None
                 or (self.scan_proc and self.scan_proc.state() != QProcess.ProcessState.NotRunning))
         if self.lan_due and up and not self.wait_ip_until and lan_ctx and not busy:
             self.start_test("lan", show=not at_home)
@@ -1560,6 +1839,7 @@ class App(QMainWindow):
             self.sd_timer.stop()
             self.show_overlay("Wyłączam system…", 0, danger=True)
             log_event("wyłączam system (pusta bateria)")
+            self.ping_page.stop()                             # zapisuje dotychczasowy wynik
             QApplication.processEvents()
             os.sync()
             r = subprocess.run(["sudo", "-n", "/usr/bin/systemctl", "poweroff"],
@@ -1642,6 +1922,7 @@ class App(QMainWindow):
             self.lan_due, self.lan_saved, self.lan_note = False, None, ""
         self.results_page.bar.title.setText("LAN" if kind == "lan" else "Wi-Fi")
         self.results_page.blink_btn.setVisible(kind == "lan")
+        self.results_page.ping_btn.setVisible(kind == "lan")
         self.results_page.blink_btn.setEnabled(False)
         self.plan, self.results, self.buf, self.done_s = [], {}, "", None
         self.results_page.set_rows([], {})
@@ -1759,6 +2040,38 @@ class App(QMainWindow):
                 "duration_s": self.done_s,
                 "results": [self.results.get(i) for i in range(len(self.plan))]}
         self.results_page.state.setText("Zapisano: " + self._write_json(self.kind, data))
+
+    # ================================================================ długi ping
+    def open_ping(self):
+        """Nowy pomiar; wraca się tam, skąd był uruchomiony."""
+        if self._running() or self.blink_proc or self.dark_pending or self.shutdown_left is not None:
+            self.show_overlay("Poczekaj na koniec testu", 2000)
+            return
+        if not self.link_up:
+            self.show_overlay("Brak kabla\npodłącz kabel, żeby mierzyć", 3000)
+            return
+        cur = self.stack.currentWidget()
+        if cur is not self.ping_page:
+            self.ping_back = cur
+        self.ping_page.start()
+        self.stack.setCurrentWidget(self.ping_page)
+        self.ping_page.setFocus()
+
+    def leave_ping(self):
+        if self.ping_back is self.results_page:
+            self.go_results()
+        else:
+            self.go_home()
+
+    def open_outages(self, rows, st):
+        """Lista przerw; pomiar w tle trwa dalej."""
+        more = [f"(starszych, niepokazanych: {st.outages_n - len(rows)})"] if st.outages_n > len(rows) else []
+        self.detail.show_result("L3", "Przerwy", {"status": st.level(), "details": {"outages": "\n".join(rows + more)}},
+                                back=lambda: self.stack.setCurrentWidget(self.ping_page),
+                                hint="↑↓ przewijanie   ← / Esc: wykres",
+                                header=f"od {time.strftime('%H:%M', time.localtime(st.start))} · {fmt_long(st.n)} pomiaru · "
+                                       f"przerwy razem {fmt_long(st.outage_s)}")
+        self.stack.setCurrentWidget(self.detail)
 
     # ================================================================ gniazda
     def can_save_socket(self):
@@ -2145,6 +2458,19 @@ class App(QMainWindow):
             else:
                 return False
             return True
+        if cur is self.ping_page:
+            pp = self.ping_page
+            if k in (Qt.Key.Key_Escape, Qt.Key.Key_Backspace, Qt.Key.Key_Left):
+                pp.back()
+            elif k in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+                pp.show_outages()
+            elif k == Qt.Key.Key_Z:
+                pp.zoom()
+            elif k == Qt.Key.Key_R:
+                pp.toggle()
+            else:
+                return False
+            return True
         if cur is self.wifi_menu:
             if k in (Qt.Key.Key_1, Qt.Key.Key_2):
                 self.wifi_menu.tiles[0 if k == Qt.Key.Key_1 else 1].click()
@@ -2190,6 +2516,8 @@ class App(QMainWindow):
                 self.save_socket()
             elif k == Qt.Key.Key_G:
                 self.open_sockets()
+            elif k == Qt.Key.Key_P:
+                self.open_ping()
             elif k == Qt.Key.Key_R:
                 if self._running():
                     pass
@@ -2217,6 +2545,8 @@ class App(QMainWindow):
                 self.save_report()
             elif k == Qt.Key.Key_M and self.kind == "lan":
                 self.start_blink()
+            elif k == Qt.Key.Key_P and self.kind == "lan":
+                self.open_ping()
             else:
                 return False
             return True

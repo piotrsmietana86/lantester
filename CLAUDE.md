@@ -37,6 +37,7 @@ Właściciel: Piotr (inżynier, elektronik-hobbysta; **nie programuje** – rozm
 | `radio_autotest.py` | silnik Wi-Fi/BT (root): `--wifi-scan`, `--wifi-stream`, `--bt-scan`. Importuje `lan_autotest` (L2–L4 na `wlan0`). |
 | `lan_gui.py` | aplikacja PySide6, pełny ekran 640×480 (`--window` w oknie). Kafelki 4×3, szczegóły, listy skanów, pasek CPU/RAM/temp/BAT, autotest po wpięciu kabla, ostrzeżenie i bezpieczne wyłączenie przy pustej baterii, dziennik zdarzeń `~/.local/state/lantester/events.log`. |
 | `pomiary.py` | zapis wyników pod nazwą gniazda (`~/.local/share/lantester/gniazda/RRRR-MM-DD/`), lista, wysyłka do **prywatnego** repo: `pomiary/RRRR-MM-DD/` + README.md z tabelą dnia (bez roota) |
+| `dlugi_ping.py` | długi ping bramy i 1.1.1.1 co 1 s (bez roota, JSON Lines) + statystyki i lista przerw (`Stats`); wykres rysuje `PingPage` w `lan_gui.py`, wynik po zakończeniu w `~/raporty/ping_*.json`, przerwy też w `events.log` |
 | `battery_log.py` | cron co 5 min → `~/.local/state/lantester/battery.csv` |
 | `install.sh` | pakiety, kopiuje pliki do `/opt/lantester` (root:root 644), **sudoers tylko na dokładne polecenia** (`lan_autotest.py --stream/--blink`, `radio_autotest.py --wifi-scan/--wifi-stream/--bt-scan`, `systemctl poweroff`), EEE off, Wi-Fi powersave off, arp_ignore/announce, trwały journal, cron baterii, baza OUI (IEEE + Wireshark). Idempotentny. |
 | `update.sh` | `git pull` + `install.sh` + automatyczny raport |
@@ -118,13 +119,16 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
 - **Nazwa z LLDP to tylko to, co switch pamięta** (np. z dawnej adopcji w UniFi, do resetu fabrycznego); egzemplarz
   identyfikuje MAC – jest na kafelku. Ramki LLDP z USW-Flex-Mini mają tag VLAN 1 na zwykłym porcie – test VLAN pomija
   ramki link-local (01:80:c2:00:00:0x) i CDP.
+- **Pełna bateria = ok. 92% na mierniku**: ładowarka kończy przy 4,18 V, potem napięcie opada do 4,13 V (noc 2026-12-13/14).
+- **Długi ping**: przerwa = ≥ 2 s z rzędu bez odpowiedzi. Przyczyna: brak linku / brama / internet. Cel, który od początku milczy
+  (sieć bez internetu, brama bez pingu), nie jest przerwą. Pamięć stała (kolumny wykresu łączone po dwie), najwyżej 24 h.
+- **GUI da się obejrzeć na laptopie** bez testera: `QT_QPA_PLATFORM=offscreen` + PySide6 (koło z PyPI) i `w.grab().save()`.
 - „drop rx” to zwykle nieobsługiwane protokoły, nie błędy łącza.
 - Raspberry Pi nie ma zegara RTC – czas startu pochodzi z ostatniego zapisu (fake-hwclock).
 
-## Otwarte tematy (stan na 2026-12-12)
-- **Pierwsza paczka funkcji** (zaproponowana, czeka na decyzję Piotra): szczegóły DHCP (czas, opcje,
-  druga oferta), zewnętrzny IP/operator, traceroute, nazwa gniazda przy teście.
-  Potem: test w wybranym VLAN-ie, przepustowość (iperf3/HTTP), długi ping z wykresem, PCAP, IPv6.
+## Otwarte tematy (stan na 2026-12-14)
+- **Następne funkcje** (do uzgodnienia): test w wybranym VLAN-ie, przepustowość (iperf3/HTTP), PCAP, IPv6.
+  Zrobione: szczegóły DHCP, zewnętrzny IP/operator, traceroute, nazwy gniazd, długi ping z wykresem.
 - **TDR**: narzędzie uLAN-Cable-Tester (github gali-master) przez MDIO; `ULAN_PHY_ADDR=1`,
   kalibracja 97,4 jedn./m. Piotr robi kabel 10 m → pomiary: koniec wolny, koniec w switchu,
   powtórka; potem kafelek „Kabel (TDR)” uruchamiany, gdy nie ma linku.
