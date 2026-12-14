@@ -5,6 +5,8 @@ set -u
 CFG="$HOME/.config/lantester/raporty_repo"
 [ -f "$CFG" ] || { echo "Najpierw: bash ~/lantester/report_setup.sh"; exit 1; }
 REPO=$(cat "$CFG")
+/usr/bin/python3 "$(dirname "$(readlink -f "$0")")/sejf.py" >/dev/null && SEJF=0 || SEJF=$?
+[ "$SEJF" = 1 ] && { echo "Dane są zaszyfrowane – najpierw podaj PIN w aplikacji (klawisz B na ekranie głównym)."; exit 1; }
 DIR="$HOME/lantester-raporty"
 SRC="$(dirname "$(readlink -f "$0")")"
 NOTE="${1:-}"

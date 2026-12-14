@@ -39,6 +39,7 @@ Właściciel: Piotr (inżynier, elektronik-hobbysta; **nie programuje** – rozm
 | `pomiary.py` | zapis wyników pod nazwą gniazda (`~/.local/share/lantester/gniazda/RRRR-MM-DD/`), lista, wysyłka do **prywatnego** repo: `pomiary/RRRR-MM-DD/` + README.md z tabelą dnia (bez roota) |
 | `raport_pdf.py` | raport PDF dla klienta z gniazd jednego dnia (Gniazda → P): `QTextDocument` + `QPdfWriter`, bez MAC, listy urządzeń i zewnętrznego IP; plik obok gniazd (`gniazda/RRRR-MM-DD/raport_*.pdf`), K = pendrive, W = prywatne repo; klient i wykonawca pamiętane w `~/.config/lantester/raport.json`. Uwagi do gniazda (klawisz U, pole `note`) – np. wynik z Fluke |
 | `cele.py` | własne cele testu (klawisz C): ping / port / strona WWW, lista w `~/.config/lantester/cele.json` (najwyżej 12, każdy można wyłączyć); bez roota, aplikacja uruchamia je po zakończeniu silnika (po skanie ARP), wynik = trzynasta pozycja wyników „Własne cele”, na ekranie pasek pod 12 kafelkami (`BarTile`; trzynasty kafelek ucinał teksty); bez włączonych celów nic się nie zmienia |
+| `sejf.py` | szyfrowanie danych PIN-em (gocryptfs, bez roota): `~/.local/share/lantester/sejf.enc` → `…/sejf`; `~/raporty`, `~/nagrania`, gniazda, kopia repo raportów, klucz do niego, klient i własne cele to dowiązania do sejfu – bez PIN-u prowadzą donikąd, więc zapis się nie udaje zamiast iść jawnie. Klawisz B: ustaw/zmień/podaj PIN. Nowe dane klienta = dopisać do `DIRS`/`FILES`; pliki zapisywać przez `os.path.realpath`; `events.log` i `battery.csv` są jawne – bez nazw klientów i sieci |
 | `dlugi_ping.py` | długi ping bramy i 1.1.1.1 co 1 s (bez roota, JSON Lines) + statystyki i lista przerw (`Stats`); wykres rysuje `PingPage` w `lan_gui.py`, wynik po zakończeniu w `~/raporty/ping_*.json`, przerwy też w `events.log` |
 | `predkosc.py` | pomiar prędkości na żądanie (klawisz T, bez roota, JSON Lines): `--internet` (Cloudflare, 4 połączenia TLS, 2 s rozpędu + 6 s pomiaru, ping pod obciążeniem), `--lan` (iperf3 do urządzenia znalezionego po porcie 5201); ekran `SpeedPage`, wyniki `~/raporty/predkosc_*.json` |
 | `nagrywanie.py` | nagrywanie ruchu z kabla (klawisz N) do `~/nagrania/*.pcap` + podsumowanie `.json`, lista, kopia na pendrive (`udisksctl`); bez roota, sam `tcpdump` przez sudo; ekrany `RecordPage`, `RecordingsPage` |
@@ -150,6 +151,9 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
   nasłuch w aplikacji = dopisać regułę), wyłączone rpcbind/NFS, avahi nie ogłasza nazwy – **`lan-tester.local` już nie działa**, w `~/.ssh/config`
   laptopa jest adres IP (może się zmienić: wtedy odczytać z kafelka „Adres IP”). Zmiany w SSH i zaporze wgrywać zdalnie tylko z samoczynnym cofnięciem
   (`systemd-run --on-active=300 …`). Nazw sieci, adresów i MAC-ów nie wpisywać do tego repo – jest publiczne.
+- **PIN** (decyzja Piotra 2026-12-14): pytanie po każdym włączeniu, Esc = testy bez zapisu. Najkrótszy 4 znaki, aplikacja pokazuje, ile wytrzyma
+  (4 cyfry po wyjęciu karty = minuty, bo jedna próba to ok. 2 s na Pi, a na mocnym PC ułamek). Zapomnianego nie da się odzyskać. `report.sh`
+  działa tylko przy otwartym sejfie; zdalnie PIN-u nie podawać ani nie zapisywać. Zapis w sejfie ok. 20 MB/s (zwykły ok. 30).
 - „drop rx” to zwykle nieobsługiwane protokoły, nie błędy łącza.
 - Raspberry Pi nie ma zegara RTC – czas startu pochodzi z ostatniego zapisu (fake-hwclock).
 

@@ -3,6 +3,9 @@
 Rzeczy, których nie da się zrobić zdalnie. Dopisywać na bieżąco, zrobione skreślać z datą.
 
 ## Szybkie (kilka minut)
+- [ ] **Ustawić PIN**: ekran główny → B. Najlepiej 8 znaków lub więcej, litery i cyfry; zapisać w domu w bezpiecznym miejscu (nie da się go odzyskać).
+  Potem dać znać: Claude wymieni klucz do repozytorium raportów (stary leżał na karcie jawnie) i wyczyści wolne miejsce na karcie.
+- [ ] **Po ustawieniu PIN-u**: wyłączyć i włączyć tester, podać PIN, sprawdzić, czy są zapisane gniazda.
 - [ ] **Pendrive**: nagranie (N → L → K) i raport PDF (G → P → K) na prawdziwy pendrive.
 - [ ] **Wysyłka raportu PDF** na GitHub (G → W) – dotąd tylko próba na laptopie.
 - [ ] **Dotyk na zgaszonym ekranie**: tester na baterii, 3 min bez dotykania, potem palec – ekran ma się zapalić.

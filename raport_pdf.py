@@ -39,9 +39,10 @@ def load_conf():
 
 def save_conf(d):
     os.makedirs(os.path.dirname(CONF), exist_ok=True)
-    with open(CONF + ".tmp", "w") as f:
+    path = os.path.realpath(CONF)                  # dowiązanie do sejfu ma zostać dowiązaniem
+    with open(path + ".tmp", "w") as f:
         json.dump(d, f, ensure_ascii=False, indent=1)
-    os.replace(CONF + ".tmp", CONF)
+    os.replace(path + ".tmp", path)
 
 
 def day_text(day):

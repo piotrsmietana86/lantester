@@ -44,6 +44,7 @@ import dlugi_ping
 import nagrywanie
 import pomiary
 import raport_pdf
+import sejf
 from pomiary import fmt_long
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -610,7 +611,8 @@ class HomePage(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
-        lay.addWidget(TopBar("Tester sieci"))
+        self.bar = TopBar("Tester sieci")
+        lay.addWidget(self.bar)
         grid = QHBoxLayout()
         grid.setContentsMargins(16, 18, 16, 18)
         grid.setSpacing(14)
@@ -637,7 +639,7 @@ class HomePage(QWidget):
             self.tiles.append(b)
         lay.addLayout(grid, 1)
         foot, (_, _, _, _, self.save_btn, _) = button_footer(
-            "R: LAN", ("Cele (C)", app.open_targets), ("Ping (P)", app.open_ping), ("Prędkość (T)", app.open_speed),
+            "R: LAN\nB: PIN", ("Cele (C)", app.open_targets), ("Ping (P)", app.open_ping), ("Prędkość (T)", app.open_speed),
             ("Nagraj (N)", app.open_record), ("Zapisz (S)", app.save_socket), ("Gniazda (G)", app.open_sockets))
         self.save_btn.setEnabled(False)
         lay.addWidget(foot)
@@ -1268,7 +1270,7 @@ class FormPage(QWidget):
         self.info.setStyleSheet(f"color:{MUTED}; font-size:13px;")
         box.addWidget(self.info)
         self.rows = []
-        for _ in range(2):
+        for _ in range(3):
             lab, ed = QLabel(""), QLineEdit()
             ed.setStyleSheet(f"QLineEdit {{ font:17px '{MONO}'; padding:7px; background:{PANEL2}; color:{TEXT};"
                              f" border:1px solid #2d3743; border-radius:6px; }} QLineEdit:focus {{ border-color:{ACCENT}; }}")
@@ -1279,9 +1281,14 @@ class FormPage(QWidget):
         lay.addLayout(box, 1)
         foot, (self.ok_btn,) = button_footer("Enter: dalej  Esc: rezygnuj", ("", self.submit))
         lay.addWidget(foot)
-        self.on_ok = self.on_cancel = None
+        self.on_ok = self.on_cancel = self.on_type = None
+        self.secret = False
+        for _, ed in self.rows:
+            ed.textEdited.connect(lambda _t: self.on_type and self.on_type())
 
-    def ask(self, title, info, fields, ok, on_ok, on_cancel):
+    def ask(self, title, info, fields, ok, on_ok, on_cancel, secret=False, on_type=None):
+        """secret: pola z PIN-em (kropki, tekst bez poprawiania spacji); on_type: po każdym znaku."""
+        self.secret, self.on_type = secret, on_type
         self.bar.title.setText(title)
         self.info.setText(info)
         self.ok_btn.setText(ok)
@@ -1292,6 +1299,7 @@ class FormPage(QWidget):
             ed.setVisible(show)
             if show:
                 lab.setText(fields[i][0])
+                ed.setEchoMode(QLineEdit.EchoMode.Password if secret else QLineEdit.EchoMode.Normal)
                 ed.setMaxLength(fields[i][2])
                 ed.setText(fields[i][1])
         self.n = len(fields)
@@ -1301,13 +1309,14 @@ class FormPage(QWidget):
         self.rows[0][1].end(False)
 
     def enter(self):
-        if self.n > 1 and not self.rows[1][1].hasFocus():
-            self.rows[1][1].setFocus()
+        i = next((i for i, (_, ed) in enumerate(self.rows) if ed.hasFocus()), 0)
+        if i + 1 < self.n:
+            self.rows[i + 1][1].setFocus()
         else:
             self.submit()
 
     def submit(self):
-        self.on_ok(*(" ".join(ed.text().split()) for _, ed in self.rows[:self.n]))
+        self.on_ok(*(ed.text() if self.secret else " ".join(ed.text().split()) for _, ed in self.rows[:self.n]))
 
     def cancel(self):
         self.on_cancel()
@@ -2187,7 +2196,10 @@ class App(QMainWindow):
         self.sd_timer = QTimer(self)
         self.sd_timer.timeout.connect(self.shutdown_tick)
 
+        self.pin_busy = False
         self.go_home()
+        if sejf.locked():
+            self.ask_pin()
 
     # --- MikroTik: ogłasza się własnym protokołem MNDP, którego lldpd nie zna; tylko słuchamy
     def listen_mndp(self):
@@ -2292,6 +2304,8 @@ class App(QMainWindow):
     def update_home(self):
         self.home.lan.set_view(*self.lan_view())
         self.home.save_btn.setEnabled(self.can_save_socket())
+        locked = sejf.locked()
+        self.home.bar.title.setText("Tester sieci · bez zapisu" if locked else "Tester sieci")
 
     def open_lan(self):
         """Kafelek LAN: trwający test albo ostatni wynik; gdy nie ma żadnego – nowy test."""
@@ -2849,6 +2863,8 @@ class App(QMainWindow):
         if self.kind == "lan":
             self.save_socket()
             return
+        if not self.need_pin(self.save_report):
+            return
         data = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "kind": self.kind,
                 "duration_s": self.done_s,
                 "results": [self.results.get(i) for i in range(len(self.plan))]}
@@ -2871,7 +2887,7 @@ class App(QMainWindow):
         self.speed_page.setFocus()
 
     def open_record(self):
-        if not self._can_measure():
+        if not self._can_measure() or not self.need_pin(self.open_record):
             return
         self.ping_back = self.stack.currentWidget()
         self.back_to_record()
@@ -2943,6 +2959,8 @@ class App(QMainWindow):
         if not self.can_save_socket():
             self.show_overlay("Nie ma jeszcze wyniku do zapisania", 2000)
             return
+        if not self.need_pin(self.save_socket):
+            return
         sv = self.name_for = self.lan_saved
         self.name_back = self.stack.currentWidget()
         s = pomiary.summarize(list(sv["results"].values()))
@@ -2994,6 +3012,8 @@ class App(QMainWindow):
             self.go_home()
 
     def open_sockets(self):
+        if not self.need_pin(self.open_sockets):
+            return
         self.sockets_page.show_records(pomiary.load())
         self.stack.setCurrentWidget(self.sockets_page)
         if self.sockets_page.rows:
@@ -3021,8 +3041,101 @@ class App(QMainWindow):
     def back_to_sockets(self):
         self.stack.setCurrentWidget(self.sockets_page)
 
+    # --- sejf (PIN)
+    def need_pin(self, then):
+        """True = można czytać i zapisywać. Inaczej pyta o PIN, wraca na ten sam ekran i wykonuje „then”."""
+        if not sejf.locked():
+            return True
+        self.ask_pin(then)
+        return False
+
+    def ask_pin(self, then=None):
+        back = self.stack.currentWidget()
+
+        def leave(go=None):
+            if back is self.home:
+                self.go_home()
+            else:
+                self.stack.setCurrentWidget(back)
+                back.setFocus()
+            if go:
+                go()
+
+        def ok(pin):
+            def done(res):
+                if self.form_page.on_ok is ok and self.stack.currentWidget() is self.form_page:
+                    leave(then)
+                else:
+                    self.update_home()
+            self.pin_work("Otwieram…", lambda: sejf.unlock(pin), done)
+        self.form_page.ask("Podaj PIN", "PIN otwiera zapisane gniazda, nagrania i raporty.<br>"
+                           "Bez PIN-u (<b>Esc</b>) testy działają, ale wyniku nie da się zapisać.",
+                           [("PIN:", "", 64)], "Otwórz", ok, leave, secret=True)
+        self.stack.setCurrentWidget(self.form_page)
+        self.form_page.focus()
+
+    def pin_work(self, text, fn, ok):
+        """Praca sejfu w tle (kilka sekund); po błędzie zostaje ten sam ekran z pustym pierwszym polem."""
+        if self.pin_busy:
+            return
+        self.pin_busy = True
+        self.show_overlay(text, 0)
+
+        def done(res):
+            self.pin_busy = False
+            self.overlay.hide()
+            if isinstance(res, Exception):
+                log_event("sejf: zły PIN" if isinstance(res, sejf.WrongPin) else f"sejf: {type(res).__name__}")
+                self.show_overlay(str(res) or "Błąd", 2500 if isinstance(res, sejf.WrongPin) else 6000, danger=True)
+                if self.stack.currentWidget() is self.form_page and self.form_page.secret:
+                    self.form_page.rows[0][1].clear()
+                    self.form_page.focus()
+                return
+            ok(res)
+        self.run_bg(fn, done)
+
+    def open_pin(self):
+        """Klawisz B: ustawienie PIN-u, zmiana albo odblokowanie."""
+        if sejf.locked():
+            self.ask_pin()
+            return
+        if self._running() or self.record_page.running() or self.ping_page.running():
+            self.show_overlay("Poczekaj na koniec testu", 2000)
+            return
+        fp, change = self.form_page, sejf.configured()
+        base = ("Chroni dane klientów, gdy ktoś znajdzie tester albo wyjmie kartę. Najlepiej 8 znaków lub więcej, litery i cyfry. "
+                "<b>Zapomnianego PIN-u nie da się odzyskać.</b>")
+        new = 1 if change else 0
+
+        def typed():
+            s, text = sejf.strength(fp.rows[new][1].text())
+            color = TILE_EDGE["BŁĄD" if s < 86400 else "UWAGA" if s < 365 * 86400 else "OK"]
+            fp.info.setText(base + (f"<br>Złamanie na komputerze: <b><span style='color:{color}'>{text}</span></b>" if text else "<br>"))
+
+        def ok(*pins):
+            if len(pins[new]) < sejf.MIN_LEN:
+                self.show_overlay(f"PIN musi mieć co najmniej {sejf.MIN_LEN} znaki", 2500)
+                return
+            if pins[new] != pins[new + 1]:
+                self.show_overlay("PIN-y się różnią – wpisz jeszcze raz", 2500)
+                return
+
+            def done(_):
+                log_event("sejf: " + ("zmieniony PIN" if change else "utworzony"))
+                self.go_home()
+                self.show_overlay("PIN zmieniony" if change else "Gotowe – dane są zaszyfrowane\nPIN będzie potrzebny po każdym włączeniu", 5000)
+            self.pin_work("Zmieniam PIN…" if change else "Szyfruję dane…\nnie wyłączaj testera",
+                          (lambda: sejf.change(pins[0], pins[1])) if change else (lambda: sejf.create(pins[0])), done)
+        fp.ask("Zmiana PIN-u" if change else "Ustaw PIN", base + "<br>",
+               [("Dotychczasowy PIN:", "", 64)] * change + [("Nowy PIN:", "", 64), ("Powtórz nowy PIN:", "", 64)],
+               "Zapisz", ok, self.go_home, secret=True, on_type=typed)
+        self.stack.setCurrentWidget(fp)
+        fp.focus()
+
     # --- własne cele testu
     def open_targets(self):
+        if not self.need_pin(self.open_targets):
+            return
         tp, cur = self.targets_page, self.stack.currentWidget()
         tp.back_cb = self.go_results if cur is self.results_page else self.go_home
         tp.res = {}
@@ -3068,7 +3181,7 @@ class App(QMainWindow):
                 self.show_overlay(f"Nie udało się utworzyć raportu\n{e.strerror}", 5000, danger=True)
                 return
             self.pdf_rec = {"path": path, "file": os.path.basename(path), "size": os.path.getsize(path)}
-            log_event(f"raport PDF: {self.pdf_rec['file']}, gniazda {socks}, strony {pages}")
+            log_event(f"raport PDF: gniazda {socks}, strony {pages}")      # dziennik jest jawny: bez nazwy klienta
             self.back_to_list(i)
             self.show_overlay(f"Raport gotowy · gniazda: {socks} · strony: {pages}\nK: na pendrive   W: wyślij na GitHub", 8000)
         self.form_page.ask("Raport PDF", f"Gniazda z dnia <b>{raport_pdf.day_text(day)}</b>: {n}. Inny dzień: wybierz gniazdo z tego dnia.",
@@ -3296,7 +3409,7 @@ class App(QMainWindow):
     def wifi_do_connect(self, n, pw):
         self.wifi_connecting = True
         self.show_overlay(f"Łączę z „{n['ssid']}”…\nna czas testu tester rozłączy bieżące Wi-Fi", 0)
-        log_event(f"Wi-Fi: łączę z {n['ssid']} ({n['bssid']})")
+        log_event("Wi-Fi: łączę z wybraną siecią")
         self.run_bg(lambda: nm_connect(n, pw), self.wifi_connected)
 
     def wifi_connected(self, res):
@@ -3426,7 +3539,7 @@ class App(QMainWindow):
 
     def save_list(self):
         data = self.list_page.data
-        if data:
+        if data and self.need_pin(self.save_list):
             path = self._write_json("wifi_skan" if self.list_kind == "wifi" else "bt_skan", data)
             self.list_page.summary.setText(self.list_page.summary.text() + f"<br>Zapisano: {path}")
 
@@ -3470,6 +3583,8 @@ class App(QMainWindow):
                 return True
             return False                          # resztę klawiszy dostaje pole nazwy
         if cur is self.form_page:
+            if self.pin_busy:
+                return True
             if k == Qt.Key.Key_Escape:
                 cur.cancel()
                 return True
@@ -3618,6 +3733,8 @@ class App(QMainWindow):
                 self.open_record()
             elif k == Qt.Key.Key_C:
                 self.open_targets()
+            elif k == Qt.Key.Key_B:
+                self.open_pin()
             elif k == Qt.Key.Key_R:
                 if self._running():
                     pass

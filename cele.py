@@ -41,11 +41,12 @@ def load():
 
 def save(items):
     os.makedirs(os.path.dirname(CONF), exist_ok=True)
-    with open(CONF + ".tmp", "w") as f:
+    path = os.path.realpath(CONF)              # dowiązanie do sejfu ma zostać dowiązaniem
+    with open(path + ".tmp", "w") as f:
         json.dump(items, f, ensure_ascii=False, indent=1)
         f.flush()
         os.fsync(f.fileno())
-    os.replace(CONF + ".tmp", CONF)
+    os.replace(path + ".tmp", path)
 
 
 def parse(addr):
