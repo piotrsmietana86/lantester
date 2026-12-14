@@ -136,7 +136,15 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
   kalibracja 97,4 jedn./m. Piotr robi kabel 10 m → pomiary: koniec wolny, koniec w switchu,
   powtórka; potem kafelek „Kabel (TDR)” uruchamiany, gdy nie ma linku.
 - **Wi-Fi**: test porównawczy z siecią `zdenki` (WPA3, nie wirtualny AP) vs `zdenki-smarthome`.
-- **Bateria**: oszczędzanie energii (przyciemnianie ekranu, radia tylko w trybach Wi-Fi/BT); do decyzji `POWER_OFF_ON_HALT=1`
-  w EEPROM (mniejszy pobór po zamknięciu systemu).
+- **Bateria**: oszczędzanie energii (przyciemnianie ekranu, radia tylko w trybach Wi-Fi/BT).
+- **Całkowite odcięcie zasilania przy zamykaniu systemu** (do zrobienia, wymaga lutowania): transoptor PC817 równolegle do przycisku,
+  dioda przez 330 Ω z GPIO17 (pin 11) do masy (pin 9); skrypt w `/usr/lib/systemd/system-shutdown/` tylko dla `poweroff` robi dwa kliknięcia
+  (`pinctrl`) po odmontowaniu dysków. `dtoverlay=gpio-poweroff` trzyma drugi impuls bez puszczenia – skrypt jest pewniejszy.
+  Wolne są wszystkie piny poza GPIO2/3/4 (I2C, przerwanie dotyku); ekran idzie przez HDMI. Modułu zasilania nie widać na I2C.
+  Najpierw: Piotr mierzy napięcie na stykach przycisku (gdzie plus) i robi zdjęcie; sprawdzić 2× klik z ładowarką.
+- **EEPROM** (2026-12-14): `WAKE_ON_GPIO=0`, `POWER_OFF_ON_HALT=1` – po zamknięciu systemu Pi wyłącza swój układ zasilania; start tylko po
+  odcięciu i podaniu zasilania przyciskiem. Kopia: `~/eeprom-przed-2026-12-14.txt` na testerze. Do sprawdzenia przy urządzeniu: włączenie
+  po zamknięciu, zachowanie ekranu, czy moduł sam się wyłączy przy małym poborze, ile baterii ubywa przez kilka godzin.
+  Zmieniać z podaniem obrazu tej samej wersji, bo samo `--apply PLIK` przy okazji aktualizuje bootloader.
 - System tylko do odczytu (overlay) na koniec – wtedy journal i logi do RAM, raporty w osobnym miejscu.
 - Nakładka PoE – odłożona.
