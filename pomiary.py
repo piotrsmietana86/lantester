@@ -41,8 +41,42 @@ def summarize(results):
             "port": sw.get("port_label") or "", "ip": det("Adres IP").get("ip") or ""}
 
 
-def save(name, when, duration_s, results, clock_ok=True):
+def num(v):
+    return f"{v:.0f}" if v >= 100 else f"{v:.1f}".replace(".", ",")
+
+
+def fmt_long(s):
+    """Czas trwania: „45 s”, „12 min 05 s”, „2 h 10 min”."""
+    s = int(s)
+    if s < 60:
+        return f"{s} s"
+    return f"{s // 60} min {s % 60:02d} s" if s < 3600 else f"{s // 3600} h {s % 3600 // 60:02d} min"
+
+
+def speed_text(rec, mode):
+    """„456 ↓ / 74 ↑ Mb/s” dla mode = internet albo lan; pusty, gdy nie mierzono."""
+    res = ((rec.get("extra") or {}).get("predkosc_" + mode) or {}).get("results") or {}
+    parts = [f"{num(res[k]['mbps'])} {a}" for k, a in (("down", "↓"), ("up", "↑")) if k in res]
+    return " / ".join(parts) + " Mb/s" if parts else ""
+
+
+def ping_text(rec):
+    """„10 min 00 s, 2 przerwy (14 s)”; pusty, gdy nie mierzono."""
+    p = (rec.get("extra") or {}).get("ping")
+    if not p:
+        return ""
+    n, lost = len(p["outages"]), [p[k]["lost"] for k in ("gateway", "internet") if p[k]["lost"] < p[k]["sent"]]
+    if n:
+        what = f"{n} {'przerwa' if n == 1 else 'przerwy' if n % 10 in (2, 3, 4) and n % 100 not in (12, 13, 14) else 'przerw'}"
+        what += f" ({fmt_long(sum(o['seconds'] for o in p['outages']))})"
+    else:
+        what = "nic nie odpowiada" if not lost else "pojedyncze straty" if any(lost) else "bez strat"
+    return f"{fmt_long(p['duration_s'])}, {what}"
+
+
+def save(name, when, duration_s, results, clock_ok=True, extra=None):
     """Zapisuje pomiar (when = „RRRR-MM-DD GG:MM:SS”, chwila końca testu).
+    extra: pomiary na żądanie z tego samego gniazda – ping, predkosc_internet, predkosc_lan.
 
     Ten sam test zapisany drugi raz pod inną nazwą = zmiana nazwy, nie drugi wpis.
     """
@@ -51,7 +85,7 @@ def save(name, when, duration_s, results, clock_ok=True):
     folder = os.path.join(BASE, day)
     os.makedirs(folder, exist_ok=True)
     rec = {"name": name, "time": when, "clock_ok": clock_ok, "duration_s": duration_s,
-           **summarize(results), "results": results}
+           **summarize(results), "results": results, "extra": extra or {}}
     path = os.path.join(folder, f"{ident}_{slug(name)}.json")
     tmp = path + ".tmp"
     with open(tmp, "w") as f:
@@ -129,9 +163,12 @@ def day_table(day, recs):
     """README.md dnia – GitHub pokazuje go od razu po wejściu do folderu."""
     def c(x):
         return str(x or "–").replace("|", "\\|").replace("\n", " ")
+    more = [(head, fn) for head, fn in (("Internet", lambda r: speed_text(r, "internet")),
+                                        ("Sieć lokalna", lambda r: speed_text(r, "lan")), ("Długi ping", ping_text))
+            if any(fn(r) for r in recs)]                   # kolumny tylko wtedy, gdy ktoś to mierzył
     L = [f"# Pomiary gniazd · {day}", "",
-         "| Godzina | Gniazdo | Switch | Port | Prędkość | Adres IP | Wynik | Uwagi |",
-         "|---|---|---|---|---|---|---|---|"]
+         "| Godzina | Gniazdo | Switch | Port | Link | Adres IP | Wynik | " + "".join(h + " | " for h, _ in more) + "Uwagi |",
+         "|---" * (8 + len(more)) + "|"]
     for r in sorted(recs, key=lambda r: r["time"]):
         icon = {"OK": "✅", "UWAGA": "⚠️", "BŁĄD": "❌"}[r["status"]]
         notes = ["błąd: " + x for x in r["fail"]] + ["uwaga: " + x for x in r["warn"]]
@@ -139,7 +176,14 @@ def day_table(day, recs):
             notes.append("zegar testera nie był ustawiony")
         L.append(f"| {r['time'][11:16]} | **{c(r['name'])}** | {c(r['switch'] or r['switch_mac'])} | {c(r['port'])} | "
                  f"{r['speed'] + ' Mb/s' if r['speed'] else '–'} | {c(r['ip'])} | {icon} {r['ok']}/{r['total']} OK | "
-                 f"{c(', '.join(notes))} |")
+                 + "".join(c(fn(r)) + " | " for _, fn in more) + f"{c(', '.join(notes))} |")
+    for r in sorted(recs, key=lambda r: r["time"]):
+        outs = ((r.get("extra") or {}).get("ping") or {}).get("outages") or []
+        if outs:
+            L += ["", f"### Przerwy: {c(r['name'])}", ""] + [
+                f"- {o['start'][11:]}: {fmt_long(o['seconds'])}, {o['cause']}" for o in outs[:50]]
+            if len(outs) > 50:
+                L.append(f"- … i {len(outs) - 50} kolejnych")
     return "\n".join(L) + "\n"
 
 

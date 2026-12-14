@@ -39,6 +39,7 @@ from PySide6.QtWidgets import (
 
 import dlugi_ping
 import pomiary
+from pomiary import fmt_long
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 IFNAME = "eth0"
@@ -989,6 +990,8 @@ class SocketsPage(ListPage):
         n, wait = sum(r["time"].startswith(today) for r in recs), sum(not r["sent"] for r in recs)
         items = []
         for r in recs:
+            more = [n for k, n in (("predkosc_internet", "internet"), ("predkosc_lan", "iperf3"), ("ping", "ping"))
+                    if k in (r.get("extra") or {})]
             bad = [f"{len(x)} {w}" for x, w in ((r["fail"], "bł."), (r["warn"], "uw.")) if x]
             items.append({
                 "title": r["name"], "color": TILE_EDGE[r["status"]], "payload": r,
@@ -996,6 +999,7 @@ class SocketsPage(ListPage):
                 "sub": " · ".join(x for x in (
                     r["time"][11:16] if r["time"].startswith(today) else r["time"][8:10] + "." + r["time"][5:7]
                     + " " + r["time"][11:16], r["switch"], r["port"], r["ip"],
+                    "+ " + ", ".join(more) if more else "",
                     "wysłane" if r["sent"] else "niewysłane") if x)})
         self.set_items(f"Dziś: <b>{n}</b> · razem: {len(recs)} · " +
                        (f"do wysłania: <b>{wait}</b>" if wait else "wszystko wysłane"),
@@ -1040,14 +1044,6 @@ class NamePage(QWidget):
         self.edit.setText(name)
         self.edit.selectAll()                     # pisanie od razu zastępuje podpowiedź
         self.edit.setFocus()
-
-
-def fmt_long(s):
-    """Czas trwania: „45 s”, „12 min 05 s”, „2 h 10 min”."""
-    s = int(s)
-    if s < 60:
-        return f"{s} s"
-    return f"{s // 60} min {s % 60:02d} s" if s < 3600 else f"{s // 3600} h {s % 3600 // 60:02d} min"
 
 
 class PingChart(QWidget):
@@ -1160,9 +1156,9 @@ class PingPage(QWidget):
         self.list.setAlignment(Qt.AlignmentFlag.AlignTop)
         self.list.setFixedHeight(86)
         lay.addWidget(self.list)
-        foot, (self.list_btn, self.zoom_btn, self.run_btn) = button_footer(
-            "Esc: koniec / wstecz", ("Przerwy (Enter)", self.show_outages), ("Ostatnie 5 min (Z)", self.zoom),
-            ("Zakończ (R)", self.toggle))
+        foot, (self.list_btn, self.zoom_btn, self.save_btn, self.run_btn) = button_footer(
+            "Esc: koniec", ("Przerwy (Enter)", self.show_outages), ("Ost. 5 min (Z)", self.zoom),
+            ("Zapisz (S)", app.save_socket), ("Zakończ (R)", self.toggle))
         lay.addWidget(foot)
 
     def running(self):
@@ -1174,7 +1170,7 @@ class PingPage(QWidget):
         self.stats, self.buf, self.reported = dlugi_ping.Stats(), b"", None
         for ch, tr in ((self.gw, self.stats.gw), (self.net, self.stats.net)):
             ch.track, ch.whole, ch.target = tr, True, ""
-        self.zoom_btn.setText("Ostatnie 5 min (Z)")
+        self.zoom_btn.setText("Ost. 5 min (Z)")
         self.error = ""
         p = self.proc = QProcess(self)
         p.readyReadStandardOutput.connect(self.on_output)
@@ -1214,6 +1210,7 @@ class PingPage(QWidget):
                 self.app._write_json("ping", rep)
             except OSError:
                 self.error = "nie udało się zapisać wyniku"
+            self.app.attach("ping", rep)
             log_event(f"długi ping: koniec, {fmt_long(st.n)}, przerw {st.outages_n}, "
                       f"zgubione: brama {st.gw.lost}, internet {st.net.lost}")
         self.refresh()
@@ -1280,6 +1277,7 @@ class PingPage(QWidget):
             rows = ["Tu pojawią się przerwy: od 2 sekund bez odpowiedzi."] if not cur else []
         self.list.setText("\n".join(rows))
         self.list_btn.setEnabled(bool(last))
+        self.save_btn.setEnabled(not self.proc and self.app.can_save_socket())
         self.run_btn.setText("Zakończ (R)" if self.proc else "Od nowa (R)")
         self.gw.update()
         self.net.update()
@@ -1292,7 +1290,7 @@ class PingPage(QWidget):
     def zoom(self):
         whole = not self.gw.whole
         self.gw.whole = self.net.whole = whole
-        self.zoom_btn.setText("Ostatnie 5 min (Z)" if whole else "Cały pomiar (Z)")
+        self.zoom_btn.setText("Ost. 5 min (Z)" if whole else "Całość (Z)")
         self.refresh()
 
     def toggle(self):
@@ -1392,7 +1390,7 @@ class SpeedPage(QWidget):
         self.text.setFixedHeight(96)
         lay.addWidget(self.text)
         foot, self.btns = button_footer("Esc: koniec / wstecz", ("Internet (1)", lambda: self.start("internet")),
-                                        ("Sieć lokalna (2)", lambda: self.start("lan")))
+                                        ("Sieć lokalna (2)", lambda: self.start("lan")), ("Zapisz (S)", app.save_socket))
         lay.addWidget(foot)
         self.refresh()
 
@@ -1439,10 +1437,11 @@ class SpeedPage(QWidget):
             names = self.NAMES[self.mode]
             log_event(f"prędkość ({self.mode}): " + ", ".join(
                 f"{names[k].lower()} {fmt_mbps(r['mbps'])} Mb/s" for k, r in self.res.items()))
+            rep = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "mode": self.mode, **self.info,
+                   "error": self.error or None, "results": self.res, "chart": self.chart.data}
+            self.app.attach("predkosc_" + self.mode, rep)
             try:
-                self.app._write_json("predkosc", {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "mode": self.mode,
-                                                  **self.info, "error": self.error or None, "results": self.res,
-                                                  "chart": self.chart.data})
+                self.app._write_json("predkosc", rep)
             except OSError:
                 self.error = "nie udało się zapisać wyniku"
         self.refresh()
@@ -1534,8 +1533,9 @@ class SpeedPage(QWidget):
                               "    tester sam go znajdzie. Sprawdza kabel, gniazdo i switche.")
         else:
             self.text.setText("")
-        for b in self.btns:
+        for b in self.btns[:2]:
             b.setEnabled(not self.proc)
+        self.btns[2].setEnabled(not self.proc and bool(self.res) and self.app.can_save_socket())
         self.chart.update()
 
     def back(self):
@@ -1687,6 +1687,7 @@ class App(QMainWindow):
         b = SysStats.battery()
         log_event("start aplikacji" + (f" · miernik baterii {b['soc']:.0f}% {b['v']:.2f} V" if b else ""))
         self.lan_saved = None             # ostatni pełny wynik LAN: plan, results, done_s
+        self.extra = {}                   # ping i prędkość z tego samego gniazda (od wpięcia kabla)
         self.lan_note = ""                # co pokazać na głównym, gdy nie ma wyniku (np. „przerwany”)
         # kabel wpięty już przy starcie aplikacji też ma być przetestowany
         self.lan_due = AUTO_TEST and self.link_up
@@ -2019,6 +2020,8 @@ class App(QMainWindow):
             log_event("link w górę")
             self.wait_ip_until = time.monotonic() + 15
             self.lan_due, self.lan_note = AUTO_TEST, ""
+            if not self.ping_page.running():       # w czasie długiego pingu to ten sam, przerywający kabel
+                self.extra = {}                    # nowe gniazdo; zapisane wyniki trzymają swój słownik
             if AUTO_TEST and not quiet:
                 self.show_overlay("Link wykryty\nczekam na adres IP, potem autotest…", 3000)
         elif up and self._carrier_changes() != self.base_cc:
@@ -2248,7 +2251,8 @@ class App(QMainWindow):
             return
         if self.kind == "lan":
             self.lan_saved = {"plan": self.plan, "results": self.results, "done_s": self.done_s,
-                              "time": time.strftime("%Y-%m-%d %H:%M:%S"), "clock_ok": os.path.exists(CLOCK_OK)}
+                              "time": time.strftime("%Y-%m-%d %H:%M:%S"), "clock_ok": os.path.exists(CLOCK_OK),
+                              "extra": self.extra}
         self.update_state()
 
     def update_state(self):
@@ -2364,14 +2368,33 @@ class App(QMainWindow):
             self.name_page.note.setText("Wpisz nazwę, np. „salon 1”.")
             return
         try:
-            pomiary.save(name, sv["time"], sv["done_s"], [sv["results"][i] for i in sorted(sv["results"])],
-                         sv["clock_ok"])
+            self.write_socket(sv, name)
             self.show_overlay(f"Zapisano: {name}", 2000)
         except OSError as e:
             self.show_overlay(f"Nie udało się zapisać\n{e.strerror}", 4000)
         self.name_cancel()
 
+    @staticmethod
+    def write_socket(sv, name):
+        pomiary.save(name, sv["time"], sv["done_s"], [sv["results"][i] for i in sorted(sv["results"])],
+                     sv["clock_ok"], sv["extra"])
+        sv["name"] = name                          # kolejne pomiary z tego gniazda dopiszą się same
+
+    def attach(self, kind, rep):
+        """Dokłada ping albo prędkość do wyniku gniazda; zapisane już gniazdo uzupełnia na dysku."""
+        self.extra[kind] = rep
+        sv = self.lan_saved
+        if sv and sv.get("name") and sv["extra"] is self.extra:
+            try:
+                self.write_socket(sv, sv["name"])
+                self.show_overlay(f"Dopisano do: {sv['name']}", 2000)
+            except OSError as e:
+                self.show_overlay(f"Nie udało się dopisać\n{e.strerror}", 4000)
+
     def name_cancel(self):
+        if self.name_back in (self.ping_page, self.speed_page):
+            self.stack.setCurrentWidget(self.name_back)
+            return
         if self.name_back is self.results_page:
             self.go_results()
         else:
@@ -2385,6 +2408,13 @@ class App(QMainWindow):
 
     def open_socket(self, r):
         det = {x["name"]: f"{x['status']} · {x['summary']}" for x in r["results"] if x}
+        for label, text in (("Prędkość internetu", pomiary.speed_text(r, "internet")),
+                            ("Prędkość w sieci", pomiary.speed_text(r, "lan")), ("Długi ping", pomiary.ping_text(r))):
+            if text:
+                det[label] = text
+        outs = ((r.get("extra") or {}).get("ping") or {}).get("outages")
+        if outs:
+            det["outages"] = "\n".join(f"{o['start'][11:]}  {fmt_long(o['seconds']):<12}{o['cause']}" for o in outs[::-1])
         self.detail.show_result("L0", r["name"], {"status": r["status"], "details": det},
                                 back=self.back_to_sockets, hint="↑↓ przewijanie   ← / Esc: lista gniazd",
                                 header=" · ".join(x for x in (r["time"][:16], r["switch"], r["port"]) if x))
@@ -2727,6 +2757,8 @@ class App(QMainWindow):
                 self.speed_page.back()
             elif k in (Qt.Key.Key_1, Qt.Key.Key_2):
                 self.speed_page.start("internet" if k == Qt.Key.Key_1 else "lan")
+            elif k == Qt.Key.Key_S and self.speed_page.btns[2].isEnabled():
+                self.save_socket()
             else:
                 return False
             return True
@@ -2740,6 +2772,8 @@ class App(QMainWindow):
                 pp.zoom()
             elif k == Qt.Key.Key_R:
                 pp.toggle()
+            elif k == Qt.Key.Key_S and pp.save_btn.isEnabled():
+                self.save_socket()
             else:
                 return False
             return True
