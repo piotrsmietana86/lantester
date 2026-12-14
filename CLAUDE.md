@@ -128,7 +128,7 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
   (sieć bez internetu, brama bez pingu), nie jest przerwą. Pamięć stała (kolumny wykresu łączone po dwie), najwyżej 24 h.
 - **Prędkość**: TLS 1.2 z ChaCha20, bo Pi 4 nie ma sprzętowego AES; przy 494 Mb/s procesor zajęty w ok. 10%. Liczone bajty danych
   (pełny 1 Gb/s = ok. 940 Mb/s). Cloudflare po kilku pomiarach odmawia pobierania na godzinę (429, wysyłanie działa dalej) – wtedy
-  pobieranie samo przechodzi na Hetznera lub OVH. Pełnego 1 Gb/s jeszcze nie sprawdzono – potrzebny komputer z iperf3 na kablu.
+  pobieranie samo przechodzi na Hetznera lub OVH (najwyżej 2 połączenia naraz, wymagany User-Agent, więcej = 429). Pełnego 1 Gb/s jeszcze nie sprawdzono – potrzebny komputer z iperf3 na kablu.
 - **GUI da się obejrzeć na laptopie** bez testera: `QT_QPA_PLATFORM=offscreen` + PySide6 (koło z PyPI) i `w.grab().save()`.
 - „drop rx” to zwykle nieobsługiwane protokoły, nie błędy łącza.
 - Raspberry Pi nie ma zegara RTC – czas startu pochodzi z ostatniego zapisu (fake-hwclock).

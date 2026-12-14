@@ -22,11 +22,12 @@ import time
 import dlugi_ping
 
 HOST = "speed.cloudflare.com"           # najbliższy, ale po ok. 1,5 GB odmawia pobierania na godzinę (429)
-DOWN = ((HOST, "/__down?bytes={size}"), ("fsn1-speed.hetzner.com", "/1GB.bin"), ("proof.ovh.net", "/files/1Gb.dat"))
-CONNS = 4                      # tyle połączeń naraz – jedno nie zawsze wypełnia szybkie łącze
+# (serwer, ścieżka, ile połączeń naraz, MB na jedno żądanie); zapasowe dopuszczają najwyżej 2 połączenia i mało żądań
+DOWN = ((HOST, "/__down?bytes={size}", 4, 50), ("fsn1-speed.hetzner.com", "/1GB.bin", 2, 1000),
+        ("proof.ovh.net", "/files/1Gb.dat", 2, 1000))
+UP = (HOST, "/__up", 4, 50)
 WARMUP_S, MEASURE_S = 2, 6     # rozpęd (nie liczony) i właściwy pomiar
 STEP_S = 0.5                   # co tyle punkt na wykresie
-CHUNK_MB = 50                  # wielkość jednego pobrania; połączenie prosi o kolejne, aż minie czas
 IPERF_PORT, IPERF_S = 5201, 6
 
 
@@ -50,7 +51,7 @@ def connect(ifname, host):
     ctx = ssl.create_default_context()
     # procesor Pi 4 nie ma sprzętowego AES; ChaCha20 jest na nim kilka razy szybszy
     ctx.maximum_version = ssl.TLSVersion.TLSv1_2
-    ctx.set_ciphers("ECDHE+CHACHA20:ECDHE+AESGCM")
+    ctx.set_ciphers("ECDHE+CHACHA20")
     try:
         s.connect(addr)
         return ctx.wrap_socket(s, server_hostname=host)
@@ -75,9 +76,9 @@ def read_head(s):
 class Flow(threading.Thread):
     """Jedno połączenie, które pobiera albo wysyła, aż dostanie „stop”."""
 
-    def __init__(self, ifname, up, host, path):
+    def __init__(self, ifname, up, host, path, mb):
         super().__init__(daemon=True)
-        self.up, self.host, self.path = up, host, path
+        self.up, self.host, self.path, self.size = up, host, path, mb * 1000000
         self.bytes, self.stop, self.error, self.refused = 0, False, None, False
         self.sock = connect(ifname, host)
 
@@ -98,8 +99,8 @@ class Flow(threading.Thread):
             raise Refused(f"Serwer pomiaru odpowiedział błędem {code}.")
 
     def download(self):
-        size = CHUNK_MB * 1000000
-        self.sock.sendall(f"GET {self.path.format(size=size)} HTTP/1.1\r\nHost: {self.host}\r\n"
+        size = self.size
+        self.sock.sendall(f"GET {self.path.format(size=size)} HTTP/1.1\r\nHost: {self.host}\r\nUser-Agent: lantester\r\n"
                           f"Range: bytes=0-{size - 1}\r\n\r\n".encode())
         code, left, rest = read_head(self.sock)
         self.check(code)
@@ -114,7 +115,7 @@ class Flow(threading.Thread):
             self.bytes += n
 
     def upload(self):
-        size, block = CHUNK_MB * 1000000, os.urandom(65536)
+        size, block = self.size, os.urandom(65536)
         self.sock.sendall(f"POST {self.path} HTTP/1.1\r\nHost: {self.host}\r\nContent-Type: application/octet-stream\r\n"
                           f"Content-Length: {size}\r\n\r\n".encode())
         while size > 0 and not self.stop:
@@ -152,11 +153,11 @@ class Latency(threading.Thread):
         return round(v[len(v) // 2], 1) if v else None
 
 
-def transfer(ifname, up, emit, lat, host, path):
-    name = "up" if up else "down"
+def transfer(ifname, up, emit, lat, server):
+    name, (host, path, conns, mb) = "up" if up else "down", server
     emit({"type": "step", "id": name})
-    with cf.ThreadPoolExecutor(CONNS) as ex:
-        flows = list(ex.map(lambda _: Flow(ifname, up, host, path), range(CONNS)))
+    with cf.ThreadPoolExecutor(conns) as ex:
+        flows = list(ex.map(lambda _: Flow(ifname, up, host, path, mb), range(conns)))
     for f in flows:
         f.start()
     t0 = last = time.monotonic()
@@ -175,7 +176,7 @@ def transfer(ifname, up, emit, lat, host, path):
             if no:                            # odmowa choćby jednemu połączeniu zaniża wynik
                 raise Refused(no.error)
             if all(f.error for f in flows):
-                raise Fail("Połączenie zerwane w czasie pomiaru.")
+                raise Refused("Połączenie zerwane w czasie pomiaru.")      # następny serwer może działać
     finally:
         for f in flows:
             f.stop = True
@@ -195,15 +196,15 @@ def internet(ifname, emit):
     time.sleep(2.2)
     emit({"type": "idle", "ping_ms": lat.median()})
     try:
-        for i, (host, path) in enumerate(DOWN):
+        for i, server in enumerate(DOWN):
             try:
-                transfer(ifname, False, emit, lat, host, path)
+                transfer(ifname, False, emit, lat, server)
                 break
             except Refused:
                 if i == len(DOWN) - 1 or lat.median() is None:      # bez pingu nie ma internetu, zapas nie pomoże
                     raise
         time.sleep(1)
-        transfer(ifname, True, emit, lat, HOST, "/__up")
+        transfer(ifname, True, emit, lat, UP)
     finally:
         lat.stop = True
 
