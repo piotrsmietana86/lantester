@@ -39,6 +39,7 @@ Właściciel: Piotr (inżynier, elektronik-hobbysta; **nie programuje** – rozm
 | `pomiary.py` | zapis wyników pod nazwą gniazda (`~/.local/share/lantester/gniazda/RRRR-MM-DD/`), lista, wysyłka do **prywatnego** repo: `pomiary/RRRR-MM-DD/` + README.md z tabelą dnia (bez roota) |
 | `dlugi_ping.py` | długi ping bramy i 1.1.1.1 co 1 s (bez roota, JSON Lines) + statystyki i lista przerw (`Stats`); wykres rysuje `PingPage` w `lan_gui.py`, wynik po zakończeniu w `~/raporty/ping_*.json`, przerwy też w `events.log` |
 | `predkosc.py` | pomiar prędkości na żądanie (klawisz T, bez roota, JSON Lines): `--internet` (Cloudflare, 4 połączenia TLS, 2 s rozpędu + 6 s pomiaru, ping pod obciążeniem), `--lan` (iperf3 do urządzenia znalezionego po porcie 5201); ekran `SpeedPage`, wyniki `~/raporty/predkosc_*.json` |
+| `nagrywanie.py` | nagrywanie ruchu z kabla (klawisz N) do `~/nagrania/*.pcap` + podsumowanie `.json`, lista, kopia na pendrive (`udisksctl`); bez roota, sam `tcpdump` przez sudo; ekrany `RecordPage`, `RecordingsPage` |
 | `battery_log.py` | cron co 5 min → `~/.local/state/lantester/battery.csv` |
 | `install.sh` | pakiety, kopiuje pliki do `/opt/lantester` (root:root 644), **sudoers tylko na dokładne polecenia** (`lan_autotest.py --stream/--blink`, `radio_autotest.py --wifi-scan/--wifi-stream/--bt-scan`, `systemctl poweroff`), EEE off, Wi-Fi powersave off, arp_ignore/announce, trwały journal, cron baterii, baza OUI (IEEE + Wireshark). Idempotentny. |
 | `update.sh` | `git pull` + `install.sh` + automatyczny raport |
@@ -137,13 +138,17 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
 - **Wi-Fi jest na stałe wyłączone** (decyzja Piotra 2026-12-14): aplikacja włącza radio (`nmcli radio wifi on`, sudoers) po wejściu w tryb Wi-Fi i
   wyłącza 10 s po wyjściu (`check_radio`). **SSH tylko po kablu**; gdy testy zrywają link, uruchamiać je w tle. Ctrl+Q w aplikacji włącza Wi-Fi.
   Bez kabla z internetem zegar się nie ustawi (brak RTC), a wyniki gniazd czekają na wysyłkę.
+- **Nagrywanie** (`nagrywanie.py`): `tcpdump -Z piotr` oddaje roota zaraz po otwarciu karty, dlatego da się go zatrzymać bez sudo; polecenie w
+  `tcpdump_cmd` musi być identyczne z regułą sudoers. Koniec przy 1 GB, 24 h albo < 3 GB wolnego. Wydajność (iperf3 w `ip netns` na testerze,
+  8 s): do 300 Mb/s bez strat, 400 Mb/s ok. 11% zgubionych. Zwykły port switcha pokazuje tylko ruch testera i rozgłoszenia.
+  **Nagrania zawierają cudzy ruch – nie wysyłać na GitHub** (żaden skrypt tego nie robi).
 - **GUI da się obejrzeć na laptopie** bez testera: `QT_QPA_PLATFORM=offscreen` + PySide6 (koło z PyPI) i `w.grab().save()`.
 - „drop rx” to zwykle nieobsługiwane protokoły, nie błędy łącza.
 - Raspberry Pi nie ma zegara RTC – czas startu pochodzi z ostatniego zapisu (fake-hwclock).
 
 ## Otwarte tematy (stan na 2026-12-14)
-- **Następne funkcje** (do uzgodnienia): test w wybranym VLAN-ie, PCAP, IPv6 także w teście Wi-Fi.
-  Zrobione: szczegóły DHCP, zewnętrzny IP/operator, traceroute, nazwy gniazd, długi ping z wykresem, prędkość (internet, iperf3), IPv6.
+- **Następne funkcje** (do uzgodnienia): test w wybranym VLAN-ie, IPv6 także w teście Wi-Fi.
+  Zrobione: szczegóły DHCP, zewnętrzny IP/operator, traceroute, nazwy gniazd, długi ping z wykresem, prędkość (internet, iperf3), IPv6, nagrywanie ruchu (PCAP).
 - **TDR**: narzędzie uLAN-Cable-Tester (github gali-master) przez MDIO; `ULAN_PHY_ADDR=1`,
   kalibracja 97,4 jedn./m. Piotr robi kabel 10 m → pomiary: koniec wolny, koniec w switchu,
   powtórka; potem kafelek „Kabel (TDR)” uruchamiany, gdy nie ma linku.

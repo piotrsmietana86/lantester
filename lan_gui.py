@@ -10,6 +10,7 @@ Sterowanie:
                    S – zapisz wynik pod nazwą gniazda, G – lista gniazd i wysyłka na GitHub,
                    P – długi ping bramy i internetu z wykresem (też na wynikach LAN),
                    T – prędkość: internet albo iperf3 w sieci lokalnej (też na wynikach LAN)
+                   N – nagrywanie ruchu do pliku dla Wiresharka (też na wynikach LAN)
                    (po wpięciu kabla test LAN rusza sam, wynik jest na kafelku LAN)
   lista wyników    ↑ ↓ wybór, → lub Enter – szczegóły, R – powtórz, S – zapisz raport
   wszędzie         ← lub Esc – wstecz, Ctrl+Q – zamknij
@@ -39,6 +40,7 @@ from PySide6.QtWidgets import (
 )
 
 import dlugi_ping
+import nagrywanie
 import pomiary
 from pomiary import fmt_long
 
@@ -81,6 +83,7 @@ ENGINE = os.path.join(HERE, "lan_autotest.py")
 RADIO = os.path.join(HERE, "radio_autotest.py")
 PINGER = os.path.join(HERE, "dlugi_ping.py")       # bez roota
 SPEED = os.path.join(HERE, "predkosc.py")          # bez roota
+RECORDER = os.path.join(HERE, "nagrywanie.py")     # bez roota (sam tcpdump przez sudo)
 WIFI_IF = "wlan0"
 TMP_CON = "lantester-tmp"
 ENGINE_CMD = {"lan": [ENGINE, "--stream"], "wifi": [RADIO, "--wifi-stream"]}
@@ -147,6 +150,8 @@ LABELS = {  # polskie nazwy pól w szczegółach
     "eee_local": "EEE na testerze", "eee_partner": "EEE oferowane przez switch",
     "v6_routers": "Routery IPv6", "v6_prefix": "Pula adresów", "v6_dns": "DNS z ogłoszenia", "v6_mtu": "MTU",
     "v6_addr": "Adres testera", "v6_tcp": "Strona po IPv6", "v6_big": "Duże pakiety",
+    "rec_file": "Plik", "rec_len": "Czas", "rec_kinds": "Rodzaje ruchu", "rec_devs": "Kto nadaje", "rec_lost": "Zgubione pakiety",
+    "rec_bcast": "Rozgłoszenia", "rec_own": "Ruch testera",
     # Wi-Fi
     "signal_dbm": "Sygnał [dBm]", "signal_avg_dbm": "Sygnał średni [dBm]", "quality": "Ocena",
     "tx_rate": "Nadawanie", "rx_rate": "Odbiór", "tx_retries": "Powtórzenia (tx)",
@@ -180,6 +185,42 @@ def num(v, dec=1):
 
 def fmt_dur(s):
     return "< 0,1 s" if not s or s < 0.1 else num(s) + " s"
+
+
+def fmt_size(b):
+    return f"{b / 1e9:.2f} GB".replace(".", ",") if b >= 1e9 else num(b / 1e6) + " MB" if b >= 1e5 else f"{b / 1e3:.0f} kB"
+
+
+def fmt_count(n):
+    return f"{n:,}".replace(",", " ")
+
+
+def fmt_clock(s):
+    s = int(s)
+    return f"{s // 3600}:{s // 60 % 60:02}:{s % 60:02}" if s >= 3600 else f"{s // 60}:{s % 60:02}"
+
+
+def record_status(r):
+    return "UWAGA" if r.get("storm") or r.get("lost") or "packets" not in r else "OK"
+
+
+def record_comment(r):
+    """Co wynika z nagrania – prostymi słowami."""
+    L = []
+    if r["storm"]:
+        L.append(f"Bardzo dużo rozgłoszeń: do {r['broadcast_peak']} na sekundę. Podejrzana pętla w sieci albo uszkodzone urządzenie.")
+    if r["lost"]:
+        L.append(f"Karta nie nadążyła i zgubiła {fmt_count(r['lost'])} pakietów – nagranie ma luki.")
+    if not r["packets"]:
+        L.append("Nic nie było słychać – kabel był odłączony albo port milczy.")
+    elif r["mirror"]:
+        L.append("Widać też rozmowy innych urządzeń: port dostaje kopię cudzego ruchu (mirror) albo switch go rozsyła.")
+    else:
+        L.append("Widać ruch testera i rozgłoszenia – tak działa zwykły port switcha. Rozmowy innych urządzeń "
+                 "widać tylko na porcie z kopią ruchu (mirror).")
+    if r["analysed_pct"] < 100:
+        L.append(f"Podsumowanie obejmuje {r['analysed_pct']}% pliku; plik jest cały.")
+    return " ".join(L)
 
 
 def fmt_dhcp(s):
@@ -593,9 +634,9 @@ class HomePage(QWidget):
             grid.addWidget(b, 1)
             self.tiles.append(b)
         lay.addLayout(grid, 1)
-        foot, (_, _, self.save_btn, _) = button_footer(
+        foot, (_, _, _, self.save_btn, _) = button_footer(
             "1–3: otwórz  R: LAN", ("Ping (P)", app.open_ping), ("Prędkość (T)", app.open_speed),
-            ("Zapisz (S)", app.save_socket), ("Gniazda (G)", app.open_sockets))
+            ("Nagraj (N)", app.open_record), ("Zapisz (S)", app.save_socket), ("Gniazda (G)", app.open_sockets))
         self.save_btn.setEnabled(False)
         lay.addWidget(foot)
 
@@ -812,7 +853,7 @@ class DetailPage(QWidget):
             vl.setWordWrap(True)
             vl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             vl.setStyleSheet(f"font:13px '{MONO}';")
-            if k in ("hosts", "dhcp_servers", "trace", "outages"):                       # długa lista: pod spodem, na całą szerokość
+            if k in ("hosts", "dhcp_servers", "trace", "outages", "rec_kinds", "rec_devs"):                       # długa lista: pod spodem, na całą szerokość
                 g.addWidget(kl, row, 0, 1, 2)
                 row += 1
                 vl.setStyleSheet(f"font:12px '{MONO}';")
@@ -1553,6 +1594,209 @@ class SpeedPage(QWidget):
             self.app.leave_ping()
 
 
+class RecordPage(QWidget):
+    """Nagrywanie ruchu z kabla do pliku dla Wiresharka. Trwa także przy zgaszonym ekranie i bez kabla."""
+
+    def __init__(self, app):
+        super().__init__()
+        self.app, self.proc, self.buf = app, None, b""
+        self.stat, self.res, self.error, self.closing = {}, None, "", False
+        self.setObjectName("page")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        self.bar = TopBar("Nagrywanie", on_back=self.back)
+        lay.addWidget(self.bar)
+        self.state = QLabel("")
+        self.state.setFixedHeight(30)
+        lay.addWidget(self.state)
+        row = QHBoxLayout()
+        row.setContentsMargins(10, 10, 10, 4)
+        row.setSpacing(8)
+        self.cards = []
+        for name in ("czas", "pakiety", "plik", "Mb/s teraz"):
+            fr = QFrame()
+            fr.setStyleSheet(f"QFrame {{ background:{PANEL}; border-radius:10px; }}")
+            cl = QVBoxLayout(fr)
+            cl.setContentsMargins(6, 8, 6, 8)
+            cl.setSpacing(2)
+            val, lab = QLabel("–"), QLabel(name)
+            val.setStyleSheet("font-size:21px; font-weight:700;")
+            lab.setStyleSheet(f"color:{MUTED}; font-size:12px;")
+            for x in (val, lab):
+                x.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                cl.addWidget(x)
+            self.cards.append(val)
+            row.addWidget(fr, 1)
+        lay.addLayout(row)
+        cols = QHBoxLayout()
+        cols.setContentsMargins(14, 6, 14, 0)
+        cols.setSpacing(16)
+        self.kinds, self.devs = QLabel(""), QLabel("")
+        for x, w in ((self.kinds, 5), (self.devs, 6)):
+            x.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+            x.setTextFormat(Qt.TextFormat.PlainText)
+            x.setStyleSheet(f"font:12px '{MONO}';")
+            cols.addWidget(x, w)
+        lay.addLayout(cols, 1)
+        self.text = QLabel("")
+        self.text.setWordWrap(True)
+        self.text.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self.text.setStyleSheet("font-size:13px; padding:4px 12px;")
+        self.text.setFixedHeight(96)
+        lay.addWidget(self.text)
+        foot, self.btns = button_footer("Esc: koniec / wstecz", ("Nagrywaj (R)", self.toggle), ("Nagrania (L)", app.open_recordings))
+        lay.addWidget(foot)
+        self.refresh()
+
+    def running(self):
+        return self.proc is not None
+
+    def toggle(self):
+        if self.proc:
+            self.stop()
+            return
+        self.buf, self.stat, self.res, self.error, self.closing = b"", {}, None, "", False
+        p = self.proc = QProcess(self)
+        p.readyReadStandardOutput.connect(self.on_output)
+        p.finished.connect(self.on_finished)
+        p.errorOccurred.connect(lambda e: self.on_finished() if e == QProcess.ProcessError.FailedToStart else None)
+        p.start("/usr/bin/python3", [RECORDER, "-i", IFNAME])
+        self.refresh()
+
+    def stop(self, wait=False):
+        """Silnik domyka plik i kończy podsumowanie (zwykle poniżej sekundy, najdłużej ok. 20 s)."""
+        if not self.proc:
+            return
+        self.closing = True
+        self.proc.terminate()
+        if wait:
+            self.proc.waitForFinished(8000)
+        else:
+            self.refresh()
+
+    def on_finished(self, *_):
+        if not self.proc:
+            return
+        self.on_output()
+        err = bytes(self.proc.readAllStandardError()).decode(errors="replace").strip()
+        self.proc.deleteLater()
+        self.proc = None
+        if self.res:
+            log_event(f"nagranie {self.res['file']}: {fmt_size(self.res['size'])}, {self.res['packets']} pakietów, {self.res['why']}")
+        elif not self.error:
+            self.error = err[-150:] or "Nagrywanie nie ruszyło"
+        self.refresh()
+
+    def on_output(self):
+        if not self.proc:
+            return
+        self.buf += bytes(self.proc.readAllStandardOutput())
+        *lines, self.buf = self.buf.split(b"\n")
+        for ln in lines:
+            try:
+                m = json.loads(ln)
+            except json.JSONDecodeError:
+                continue
+            t = m.pop("type")
+            if t == "stat":
+                self.stat = m
+            elif t == "closing":
+                self.closing = True
+            elif t == "result":
+                self.res = m
+            elif t == "error":
+                self.error = m["text"]
+        self.refresh()
+
+    def refresh(self):
+        s, r = self.stat, self.res
+        src = r or s
+        for lab, v in zip(self.cards, (fmt_clock(r["seconds"] if r else s.get("t", 0)), fmt_count(src.get("packets", 0)),
+                                       fmt_size(src.get("size", 0)), "–" if r or not s else num(s["mbps"], 1))):
+            lab.setText(v)
+        n = max(1, src.get("packets", 0))
+        rows = [f"{k[:21]:<22}{c * 100 / n:>3.0f}%" for k, c, *_ in src.get("kinds", [])[:7]]
+        self.kinds.setText("\n".join(["Rodzaje ruchu (pakiety)", ""] + rows) if rows else "")
+        devs = [(d["ip"], d["mac"], d["vendor"], d["packets"]) for d in r["devices"]] if r else \
+               [(ip, mac, v, c) for mac, ip, c, v in s.get("devices", [])]
+        rows = [f"{(ip or mac)[:17]:<18}{c * 100 / n:>3.0f}% {v[:11]}" for ip, mac, v, c in devs[:7]]
+        self.devs.setText("\n".join([f"Kto nadaje ({src['ndev']})", ""] + rows) if rows else "")
+        if self.error:
+            text, bg = "Nagrywanie się nie udało", "#5c1e1b"
+        elif self.proc:
+            text, bg = ("Zamykam plik…", PANEL2) if self.closing else ("● Nagrywam" + ("" if self.app.link_up else " – czekam na kabel"), "#5c1e1b")
+        elif r:
+            text, bg = "Nagrane" + ("" if r["why"] == "zatrzymane" else f" – {r['why']}"), TILE_BG[record_status(r)]
+        else:
+            text, bg = "Gotowe do nagrywania", PANEL2
+        self.state.setText(text)
+        self.state.setStyleSheet(f"background:{bg}; font-size:15px; font-weight:600; padding-left:10px;")
+        self.text.setText(self.error or (record_comment(r) if r else "Esc albo R kończy nagrywanie. Ekran może zgasnąć, nagrywanie trwa dalej.\n"
+                          "Największy plik: 1 GB." if self.proc else
+                          "Zapisuje cały ruch z kabla do pliku, który otwiera Wireshark.\n"
+                          "Możesz zacząć przed wpięciem kabla – złapie wtedy także przydział adresu.\n"
+                          "Plik zostaje na testerze; na pendrive przegrasz go z listy nagrań (L)."))
+        self.btns[0].setText("Zatrzymaj (R)" if self.proc else "Nagrywaj (R)")
+        self.btns[0].setEnabled(not self.closing or not self.proc)
+        self.btns[1].setEnabled(not self.proc)
+
+    def back(self):
+        if self.proc:
+            self.stop()
+        else:
+            self.app.leave_ping()
+
+
+class RecordingsPage(ListPage):
+    """Nagrania na testerze: szczegóły, kopia na pendrive, usuwanie."""
+
+    def __init__(self, app):
+        super().__init__(app, "Nagrania")
+        self.foot.hide()
+        self.back_cb = app.back_to_record
+        foot, self.btns = button_footer("Enter: szczegóły  Esc: wstecz", ("Na pendrive (K)", self.copy), ("Usuń (U)", self.remove))
+        self.layout().addWidget(foot)
+        self.busy, self.ask = False, (None, 0.0)
+
+    def reload(self):
+        recs = nagrywanie.load()
+        self.set_items(f"Razem: <b>{len(recs)}</b> · {fmt_size(sum(r['size'] for r in recs))} · zawierają ruch z sieci, nie są wysyłane na GitHub",
+                       [{"title": r["time"], "right": fmt_size(r["size"]), "payload": r, "color": TILE_EDGE[record_status(r)],
+                         "sub": " · ".join([fmt_long(r["seconds"]), fmt_count(r["packets"]) + " pakietów",
+                                            ", ".join(k for k, *_ in r["kinds"][:3])]) if "packets" in r else r["why"]} for r in recs],
+                       self.app.open_recording, "")
+        for b in self.btns:
+            b.setEnabled(bool(recs) and not self.busy)
+
+    def copy(self):
+        if self.busy or not self.rows:
+            return
+        rec, self.busy = self.payloads[self.current()], True
+        self.app.show_overlay("Kopiuję na pendrive…\nnie wyjmuj go", 0)
+
+        def done(res):
+            self.busy = False
+            code, text = (1, f"Błąd: {res}") if isinstance(res, Exception) else res
+            log_event("pendrive: " + text.replace("\n", " · "))
+            self.app.show_overlay(text, 4000 if code == 0 else 6000, danger=bool(code))
+        self.app.run_bg(lambda: nagrywanie.copy_to_usb(rec), done)
+
+    def remove(self):
+        if self.busy or not self.rows:
+            return
+        rec, now = self.payloads[self.current()], time.monotonic()
+        if self.ask[0] != rec["file"] or now - self.ask[1] > 5:
+            self.ask = rec["file"], now
+            self.app.show_overlay(f"Usunąć nagranie {rec['time']}?\nnaciśnij U jeszcze raz", 5000, danger=True)
+            return
+        self.ask = None, 0.0
+        self.app.overlay.hide()
+        nagrywanie.delete(rec)
+        log_event("usunięto " + rec["file"])
+        self.reload()
+
+
 class PasswordPage(QWidget):
     def __init__(self, app):
         super().__init__()
@@ -1644,10 +1888,12 @@ class App(QMainWindow):
         self.pw_page = PasswordPage(self)
         self.name_page, self.sockets_page = NamePage(self), SocketsPage(self)
         self.ping_page, self.speed_page, self.ping_back = PingPage(self), SpeedPage(self), None
+        self.record_page, self.recordings_page = RecordPage(self), RecordingsPage(self)
         self.name_for = self.name_back = None      # zapisywany wynik i strona, na którą wrócić
         self.sending = False
         for p in (self.home, self.results_page, self.detail, self.msg, self.wifi_menu,
-                  self.list_page, self.pw_page, self.name_page, self.sockets_page, self.ping_page, self.speed_page):
+                  self.list_page, self.pw_page, self.name_page, self.sockets_page, self.ping_page, self.speed_page,
+                  self.record_page, self.recordings_page):
             self.stack.addWidget(p)
         self.kind = "lan"
         self.bg = Bg()
@@ -1949,6 +2195,7 @@ class App(QMainWindow):
         self.screen_on()
         self.ping_page.stop()
         self.speed_page.stop()
+        self.record_page.stop(wait=True)
         self.set_radio(True)                       # bez aplikacji (Ctrl+Q) Wi-Fi działa normalnie
         if self.blink_proc:                        # silnik sam włączy łącze po zamknięciu wejścia
             self.blink_proc.write(b"stop\n")
@@ -2073,7 +2320,7 @@ class App(QMainWindow):
         if self.blink_proc or self.probing:
             return
         up, at_home = self._carrier(), self.stack.currentWidget() is self.home
-        quiet = at_home or self.ping_page.running() or self.speed_page.running()            # długi ping sam pokazuje wypięty kabel
+        quiet = at_home or self.record_page.running() or self.ping_page.running() or self.speed_page.running()            # długi ping sam pokazuje wypięty kabel
         if up != self.link_up:                     # ktoś jest przy testerze
             self.screen_on()
             self.active_at = time.monotonic()
@@ -2377,6 +2624,40 @@ class App(QMainWindow):
         self.speed_page.refresh()
         self.stack.setCurrentWidget(self.speed_page)
         self.speed_page.setFocus()
+
+    def open_record(self):
+        if not self._can_measure():
+            return
+        self.ping_back = self.stack.currentWidget()
+        self.back_to_record()
+
+    def back_to_record(self):
+        self.record_page.refresh()
+        self.stack.setCurrentWidget(self.record_page)
+        self.record_page.setFocus()
+
+    def open_recordings(self):
+        self.recordings_page.reload()
+        self.back_to_recordings()
+
+    def back_to_recordings(self):
+        self.stack.setCurrentWidget(self.recordings_page)
+        if self.recordings_page.rows:
+            self.recordings_page.rows[0].setFocus()
+
+    def open_recording(self, r):
+        det = {"rec_file": f"~/nagrania/{r['file']} · {fmt_size(r['size'])}"}
+        if "packets" in r:
+            n = max(1, r["packets"])
+            det.update({
+                "note": record_comment(r),
+                "rec_len": f"{fmt_long(r['seconds'])} · {r['why']}", "rec_own": f"{r['own'] * 100 / n:.0f}% pakietów",
+                "rec_bcast": f"{fmt_count(r['broadcast'])} · najwięcej {r['broadcast_peak']} na sekundę", "rec_lost": fmt_count(r["lost"]),
+                "rec_kinds": "\n".join(f"{k:<24}{fmt_count(c):>10}  {fmt_size(b):>9}" for k, c, b in r["kinds"]),
+                "rec_devs": "\n".join(f"{d['ip']:<16}{d['mac']:<19}{fmt_count(d['packets']):>9}  {d['vendor']}" for d in r["devices"])})
+        self.detail.show_result("L2", "Nagranie", {"status": record_status(r), "details": det}, back=self.back_to_recordings,
+                                hint="↑↓ przewijanie   ← / Esc: lista nagrań", header=r["time"])
+        self.stack.setCurrentWidget(self.detail)
 
     def open_ping(self):
         """Nowy pomiar; wraca się tam, skąd był uruchomiony."""
@@ -2883,6 +3164,32 @@ class App(QMainWindow):
             else:
                 return False
             return True
+        if cur is self.record_page:
+            rp = self.record_page
+            if k in (Qt.Key.Key_Escape, Qt.Key.Key_Backspace, Qt.Key.Key_Left):
+                rp.back()
+            elif k in (Qt.Key.Key_R, Qt.Key.Key_Return, Qt.Key.Key_Enter) and rp.btns[0].isEnabled():
+                rp.toggle()
+            elif k == Qt.Key.Key_L and rp.btns[1].isEnabled():
+                self.open_recordings()
+            else:
+                return False
+            return True
+        if cur is self.recordings_page:
+            lp = self.recordings_page
+            if k in (Qt.Key.Key_Down, Qt.Key.Key_Up):
+                lp.move(1 if k == Qt.Key.Key_Down else -1)
+            elif k in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space, Qt.Key.Key_Right):
+                lp.open_current()
+            elif k in (Qt.Key.Key_Escape, Qt.Key.Key_Backspace, Qt.Key.Key_Left):
+                self.back_to_record()
+            elif k == Qt.Key.Key_K:
+                lp.copy()
+            elif k == Qt.Key.Key_U:
+                lp.remove()
+            else:
+                return False
+            return True
         if cur is self.ping_page:
             pp = self.ping_page
             if k in (Qt.Key.Key_Escape, Qt.Key.Key_Backspace, Qt.Key.Key_Left):
@@ -2947,6 +3254,8 @@ class App(QMainWindow):
                 self.open_ping()
             elif k == Qt.Key.Key_T:
                 self.open_speed()
+            elif k == Qt.Key.Key_N:
+                self.open_record()
             elif k == Qt.Key.Key_R:
                 if self._running():
                     pass
@@ -2978,6 +3287,8 @@ class App(QMainWindow):
                 self.open_ping()
             elif k == Qt.Key.Key_T and self.kind == "lan":
                 self.open_speed()
+            elif k == Qt.Key.Key_N and self.kind == "lan":
+                self.open_record()
             else:
                 return False
             return True
