@@ -34,6 +34,7 @@ OK, WARN, FAIL, SKIP = "OK", "UWAGA", "BŁĄD", "POMINIĘTO"
 
 # ---------------------------------------------------------------- ustawienia
 INTERNET_PING = "1.1.1.1"
+INTERNET_PING6 = "2606:4700:4700::1111"      # ten sam serwer po IPv6
 DNS_TEST_NAME = "www.google.com"
 TCP_TARGETS = [("1.1.1.1", 443), ("www.google.com", 443), ("www.google.com", 80)]
 LLDP_WAIT_S = 35          # switche wysyłają LLDP zwykle co 30 s
@@ -99,13 +100,13 @@ def _skip_name(data, pos):
         pos += n + 1
 
 
-def dns_query(server, name, ifname, timeout=2.0):
-    """Minimalne zapytanie DNS typu A przez UDP, przypięte do interfejsu.
+def dns_query(server, name, ifname, timeout=2.0, qtype=1):
+    """Minimalne zapytanie DNS typu A (28 = AAAA) przez UDP, przypięte do interfejsu.
     Zwraca (czas_ms, [adresy]) albo rzuca wyjątek."""
     qid = random.randint(0, 0xFFFF)
     header = struct.pack("!HHHHHH", qid, 0x0100, 1, 0, 0, 0)
     qname = b"".join(bytes([len(p)]) + p.encode() for p in name.split(".")) + b"\0"
-    packet = header + qname + struct.pack("!HH", 1, 1)
+    packet = header + qname + struct.pack("!HH", qtype, 1)
     s = bound_socket(ifname)
     s.settimeout(timeout)
     try:
@@ -131,6 +132,8 @@ def dns_query(server, name, ifname, timeout=2.0):
         pos += 10
         if rtype == 1 and rdlen == 4:
             addrs.append(socket.inet_ntoa(data[pos:pos + 4]))
+        elif rtype == 28 and rdlen == 16:
+            addrs.append(socket.inet_ntop(socket.AF_INET6, data[pos:pos + 16]))
         pos += rdlen
     return ms, addrs
 
@@ -1246,6 +1249,175 @@ def t_tcp(ctx):
     return Result("L4", "Porty TCP", st, f"{okc}/{n} połączeń otwartych", det)
 
 
+def t_dns_tcp(ctx):
+    """DNS i porty na jednym kafelku (oddzielne testy zostają dla Wi-Fi)."""
+    with cf.ThreadPoolExecutor(2) as ex:
+        d, t = ex.map(lambda f: f(ctx), (t_dns, t_tcp))
+    st = max(d.status, t.status, key=(OK, WARN, FAIL).index)
+    return Result("L4", "DNS i porty", st, f"DNS: {d.summary} · porty: {t.summary}",
+                  {**d.details, **t.details, "_tcp": list(t.details)})
+
+
+# ---------------------------------------------------------------- IPv6
+RA_LISTEN_S = 4
+
+
+def parse_ra(data, src):
+    """Ogłoszenie routera IPv6 (Router Advertisement) → słownik."""
+    r = {"ip": src, "lifetime": struct.unpack("!H", data[6:8])[0], "managed": bool(data[5] & 0x80),
+         "prefixes": [], "dns": [], "mtu": None, "mac": None, "slaac": False}
+    p = data[16:]
+    while len(p) >= 8 and p[1]:
+        t, o, p = p[0], p[:p[1] * 8], p[p[1] * 8:]
+        if t == 1:
+            r["mac"] = o[2:8].hex(":")
+        elif t == 3 and len(o) >= 32:
+            r["prefixes"].append(f"{socket.inet_ntop(socket.AF_INET6, o[16:32])}/{o[2]}")
+            r["slaac"] |= bool(o[3] & 0x40)
+        elif t == 5:
+            r["mtu"] = struct.unpack("!I", o[4:8])[0]
+        elif t == 25:
+            r["dns"] += [socket.inet_ntop(socket.AF_INET6, o[i:i + 16]) for i in range(8, len(o) - 15, 16)]
+    return r
+
+
+def find_routers6(ifname):
+    """Pyta, czy w sieci są routery IPv6 (zwykłe zapytanie każdego komputera), i zbiera ogłoszenia."""
+    found = {}
+    with socket.socket(socket.AF_INET6, socket.SOCK_RAW, socket.IPPROTO_ICMPV6) as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, ifname.encode())
+        s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_MULTICAST_HOPS, 255)
+        s.setsockopt(socket.IPPROTO_ICMPV6, 1, struct.pack("8I", *(~(1 << 6) & 0xFFFFFFFF if i == 4 else 0xFFFFFFFF
+                                                                   for i in range(8))))      # tylko typ 134
+        t0, sent = time.monotonic(), 0
+        while (left := RA_LISTEN_S - (time.monotonic() - t0)) > 0:
+            if sent < 3 and time.monotonic() - t0 >= sent:
+                sent += 1
+                try:
+                    s.sendto(struct.pack("!BBHI", 133, 0, 0, 0), ("ff02::2", 0, 0, socket.if_nametoindex(ifname)))
+                except OSError:
+                    pass                               # adres lokalny jeszcze nie gotowy
+            s.settimeout(min(left, 0.3))
+            try:
+                data, addr = s.recvfrom(2048)
+            except OSError:
+                continue
+            if len(data) >= 16 and data[0] == 134:
+                src = addr[0].split("%")[0]
+                found[src] = parse_ra(data, src)
+    return list(found.values())
+
+
+def addresses6(ifname):
+    """Gotowe adresy publiczne IPv6 (bez lokalnych fe80 i prywatnych fc/fd)."""
+    out = run(["ip", "-6", "-o", "addr", "show", "dev", ifname, "scope", "global"])[1]
+    return [a for a in re.findall(r"inet6 (\S+)/\d+ (?!.*(?:tentative|dadfailed|deprecated))", out)
+            if not a.startswith(("fc", "fd"))]
+
+
+def big_packets6(ifname):
+    """Czy przechodzą pełne pakiety 1500 B: (opis, czy źle). IPv6 nie dzieli ich po drodze, więc gubienie psuje strony."""
+    out = run(["ping", "-6", "-n", "-I", ifname, "-M", "do", "-s", "1452", "-c", "4", "-i", "0.2", "-W", "1",
+               INTERNET_PING6], timeout=5)[1]
+    if "ttl=" in out:
+        return "przechodzą (1500 B)", False
+    m = re.search(r"mtu[ =:]+(\d+)", out, re.I)
+    if m:
+        return f"do {m.group(1)} B – router to zgłasza, jest dobrze", False
+    return "giną bez zgłoszenia – część stron może się nie otwierać", True
+
+
+def tcp6(ctx):
+    """Połączenie po IPv6 z adresem z DNS – tak jak przeglądarka."""
+    if not ctx.dns:
+        return {"error": "brak DNS"}
+    try:
+        _, addrs = dns_query(ctx.dns[0], DNS_TEST_NAME, ctx.ifname, qtype=28)
+        if not addrs:
+            return {"error": "DNS nie podaje adresu IPv6"}
+        with socket.socket(socket.AF_INET6, socket.SOCK_STREAM) as s:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, ctx.ifname.encode())
+            s.settimeout(3)
+            t0 = time.monotonic()
+            s.connect((addrs[0], 443))
+            return {"ip": addrs[0], "ms": round((time.monotonic() - t0) * 1000, 1)}
+    except (OSError, ValueError, struct.error, IndexError) as e:
+        return {"error": str(e)}
+
+
+def t_ipv6(ctx):
+    """Brak IPv6 jest w porządku. Źle, gdy sieć je ogłasza, a ono nie działa – programy próbują wtedy najpierw IPv6."""
+    def res(st, summary, short, **det):
+        return Result("L3", "IPv6", st, summary, {**det, "_short": short})
+    if sysfs(f"/proc/sys/net/ipv6/conf/{ctx.ifname}/disable_ipv6", "0") == "1":
+        return res(SKIP, "IPv6 wyłączone na testerze", "wyłączone\nna testerze")
+    routers = find_routers6(ctx.ifname)
+    active = [r for r in routers if r["lifetime"]]
+    det = {}
+    if routers:
+        det["v6_routers"] = "\n".join(
+            f"{r['ip']} · {oui_vendor(r['mac']) if r['mac'] else 'MAC nieznany'}" + ("" if r["lifetime"] else " · nie prowadzi do internetu")
+            for r in routers)
+        det["v6_prefix"] = sorted({p for r in routers for p in r["prefixes"]})
+        det["v6_dns"] = sorted({x for r in routers for x in r["dns"]})
+        det["v6_mtu"] = next((r["mtu"] for r in routers if r["mtu"]), None)
+    if active:                                         # adres powstaje chwilę po ogłoszeniu
+        end = time.monotonic() + 3
+        while not addresses6(ctx.ifname) and time.monotonic() < end:
+            time.sleep(0.3)
+    addrs = addresses6(ctx.ifname)
+    if not active and not addrs:
+        if routers:
+            return res(OK, "tylko w sieci lokalnej, internet po IPv4", "tylko lokalnie\ninternet: IPv4", **det)
+        return res(OK, "sieć bez IPv6 (tylko IPv4)", "sieć bez IPv6\ntylko IPv4\n(to nie błąd)",
+                   note="Żaden router nie ogłasza IPv6. To nie błąd: wszystko działa po IPv4.")
+    det["v6_addr"] = addrs
+    if not addrs:
+        dhcp6 = any(r["managed"] for r in active) and not any(r["slaac"] for r in active)
+        return res(WARN, "router ogłasza IPv6, ale tester nie dostał adresu", "jest router,\nbrak adresu", **det,
+                   note="Router każe wziąć adres z DHCPv6, ale nikt go nie przydzielił." if dhcp6 else
+                        "Router ogłasza IPv6, ale nie podał publicznej puli adresów (np. operator jej nie przydzielił).")
+    with cf.ThreadPoolExecutor(3) as ex:
+        p, big, tcp = (ex.submit(ping, INTERNET_PING6, ctx.ifname, 10), ex.submit(big_packets6, ctx.ifname),
+                       ex.submit(tcp6, ctx))
+        p, (big_txt, big_bad), tcp = p.result(), big.result(), tcp.result()
+    works = "avg_ms" in p
+    det.update(p, target=INTERNET_PING6, v6_tcp=tcp)
+    if works:
+        det["v6_big"] = big_txt
+    notes, short = [], []
+    if not works and "ms" not in tcp:
+        notes.append("Sieć ogłasza IPv6, ale internet po nim nie działa. Strony mogą otwierać się z opóźnieniem, "
+                     "bo programy najpierw próbują IPv6.")
+        st, summary, short = WARN, "ogłoszone, ale internet po IPv6 nie działa", ["ogłoszone, ale", "nie działa!", "strony mogą", "się zacinać"]
+    else:
+        st = OK
+        ms = fmt_ms(p["avg_ms"]) if works else fmt_ms(tcp["ms"])
+        summary, short = f"działa · {ms}", [f"działa · {ms}"]
+        if works and p["loss_pct"]:
+            st = WARN
+            summary += f" · {p['loss_pct']:.0f}% strat"
+            short.append(f"straty {p['loss_pct']:.0f}%")
+        if "ms" not in tcp:
+            st = WARN
+            notes.append("Ping po IPv6 działa, ale połączenie ze stroną nie.")
+            short.append("strona: ✗")
+        if works and big_bad:
+            st = WARN
+            notes.append("Duże pakiety IPv6 giną po drodze: część stron może się nie otwierać do końca.")
+            short.append("duże pakiety ✗")
+    if len(active) > 1:
+        st = WARN
+        summary += f" · {len(active)} routery"
+        short.append(f"{len(active)} routery!")
+        notes.append("IPv6 ogłasza więcej niż jeden router – jeśli to nie jest zamierzone, któryś jest podłączony przypadkiem.")
+    if len(short) < 4:
+        short.append("router " + (oui_vendor(active[0]["mac"]) if active and active[0]["mac"] else "nieznany"))
+    if notes:
+        det["note"] = " ".join(notes)
+    return res(st, summary, "\n".join(short), **det)
+
+
 # ---------------------------------------------------------------- przebieg
 def _n(v, dec=1):
     return f"{v:.{dec}f}".replace(".", ",")
@@ -1417,6 +1589,17 @@ def shorten(r):
                     L.append(f"{k} {_pl(k, 'skok', 'skoki', 'skoków')}" + ("" if not d.get("nat") else " · CGNAT" if "CGNAT" in d["nat"] else " · 2× NAT?"))
             elif d.get("target"):
                 L.append(d["target"])
+        elif n == "IPv6":
+            return d.get("_short") or r.summary
+        elif n == "DNS i porty":
+            tcp = {k: d[k] for k in d["_tcp"]}
+            srv = {k: v for k, v in d.items() if isinstance(v, dict) and k not in tcp}
+            ok = [v["ms"] for v in srv.values() if "ms" in v]
+            L = [f"DNS {len(ok)}/{len(srv)}" + (f" · {sum(ok) / len(ok):.0f} ms" if ok else " ✗") if srv else "DNS: brak",
+                 f"porty {sum('ms' in v for v in tcp.values())}/{len(tcp)}"]
+            for k, v in tcp.items():
+                host, _, port = k.rpartition(":")
+                L.append(f"{_short_host(host)}:{port} " + (f"{v['ms']:.0f} ms" if "ms" in v else "✗"))
         elif n == "DNS":
             srv = {k: v for k, v in d.items() if isinstance(v, dict)}
             ok = [v["ms"] for v in srv.values() if "ms" in v]
@@ -1440,8 +1623,8 @@ def shorten(r):
 
 PLAN = [("L1", "Link"), ("L1", "Autonegocjacja"), ("L1", "Błędy karty"),
         ("L2", "Switch (LLDP)"), ("L2", "VLAN"), ("L2", "Serwery DHCP"),
-        ("L2", "Sąsiedzi (ARP)"), ("L3", "Adres IP"), ("L3", "Brama"), ("L3", "DNS"),
-        ("L3", "Internet"), ("L4", "Porty TCP")]
+        ("L2", "Sąsiedzi (ARP)"), ("L3", "Adres IP"), ("L3", "Brama"), ("L3", "Internet"),
+        ("L3", "IPv6"), ("L4", "DNS i porty")]
 
 
 def autotest(ifname, lldp_wait, on_result=None, on_event=None):
@@ -1478,13 +1661,13 @@ def autotest(ifname, lldp_wait, on_result=None, on_event=None):
 
     jobs = [(t_autoneg, ctx), (t_counters, ctx), (t_lldp, ctx, lldp_wait), (t_vlan, ctx),
             (t_dhcp_servers, ctx), (t_arp, ctx), (t_address, ctx), (t_gateway, ctx),
-            (t_dns, ctx), (t_internet, ctx), (t_tcp, ctx)]
+            (t_internet, ctx), (t_ipv6, ctx), (t_dns_tcp, ctx)]
     # Testy „głośne” (skan ARP całej podsieci, sonda DHCP) zalewają sieć ramkami
     # rozgłoszeniowymi i potrafią zgubić kilka pingów albo zawyżyć czasy. Dlatego
     # najpierw idą pomiary opóźnień, a skany dopiero po nich. Testy pasywne
     # (LLDP/STP, VLAN) słuchają przez cały czas.
     NOISY = {t_dhcp_servers, t_arp}
-    LATENCY = {t_gateway, t_dns, t_internet, t_tcp}
+    LATENCY = {t_gateway, t_internet, t_ipv6, t_dns_tcp}
     slots = [None] * len(jobs)
     with cf.ThreadPoolExecutor(max_workers=len(jobs)) as ex:
         def submit(i):

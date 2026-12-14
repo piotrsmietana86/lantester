@@ -33,7 +33,7 @@ Właściciel: Piotr (inżynier, elektronik-hobbysta; **nie programuje** – rozm
 ## Pliki
 | plik | rola |
 |---|---|
-| `lan_autotest.py` | silnik LAN (root). `--stream` = JSON Lines: `plan` → `result` (z `idx`) → `done`. 12 testów: Link, Autonegocjacja, Błędy karty, Switch (LLDP+STP), VLAN, Serwery DHCP, Sąsiedzi (ARP), Adres IP, Brama, DNS, Internet, Porty TCP. `shorten()` = tekst na kafelek (≤5 linii po ~18 znaków). |
+| `lan_autotest.py` | silnik LAN (root). `--stream` = JSON Lines: `plan` → `result` (z `idx`) → `done`. 12 testów: Link, Autonegocjacja, Błędy karty, Switch (LLDP+STP), VLAN, Serwery DHCP, Sąsiedzi (ARP), Adres IP, Brama, Internet, IPv6, DNS i porty (DNS + TCP razem, żeby zostało 12 kafelków). `shorten()` = tekst na kafelek (≤5 linii po ~18 znaków). |
 | `radio_autotest.py` | silnik Wi-Fi/BT (root): `--wifi-scan`, `--wifi-stream`, `--bt-scan`. Importuje `lan_autotest` (L2–L4 na `wlan0`). |
 | `lan_gui.py` | aplikacja PySide6, pełny ekran 640×480 (`--window` w oknie). Kafelki 4×3, szczegóły, listy skanów, pasek CPU/RAM/temp/BAT, autotest po wpięciu kabla, ostrzeżenie i bezpieczne wyłączenie przy pustej baterii, dziennik zdarzeń `~/.local/state/lantester/events.log`. |
 | `pomiary.py` | zapis wyników pod nazwą gniazda (`~/.local/share/lantester/gniazda/RRRR-MM-DD/`), lista, wysyłka do **prywatnego** repo: `pomiary/RRRR-MM-DD/` + README.md z tabelą dnia (bez roota) |
@@ -131,13 +131,16 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
   pobieranie samo przechodzi na Hetznera lub OVH (najwyżej 2 połączenia naraz, wymagany User-Agent, więcej = 429). Pełnego 1 Gb/s jeszcze nie sprawdzono – potrzebny komputer z iperf3 na kablu.
 - **Ping i prędkość należą do gniazda**: `App.extra` od wpięcia kabla (nowe wpięcie = nowy słownik, chyba że trwa długi ping); trafiają do
   pliku gniazda jako `extra` i do tabeli dnia. Gniazdo zapisane wcześniej dopisuje się samo (`attach`).
+- **IPv6** (`t_ipv6`): wysyła zapytanie o router (RS) i 4 s zbiera ogłoszenia (RA). Brak IPv6 = OK; UWAGA, gdy ogłoszone, a nie działa, brak
+  adresu, 2 routery albo giną duże pakiety. Sieć Piotra nie ma IPv6 (2026-12-14) – sprawdzane w `ip netns` na testerze; nigdy nie ogłaszać
+  RA w prawdziwej sieci.
 - **GUI da się obejrzeć na laptopie** bez testera: `QT_QPA_PLATFORM=offscreen` + PySide6 (koło z PyPI) i `w.grab().save()`.
 - „drop rx” to zwykle nieobsługiwane protokoły, nie błędy łącza.
 - Raspberry Pi nie ma zegara RTC – czas startu pochodzi z ostatniego zapisu (fake-hwclock).
 
 ## Otwarte tematy (stan na 2026-12-14)
-- **Następne funkcje** (do uzgodnienia): test w wybranym VLAN-ie, PCAP, IPv6.
-  Zrobione: szczegóły DHCP, zewnętrzny IP/operator, traceroute, nazwy gniazd, długi ping z wykresem, prędkość (internet, iperf3).
+- **Następne funkcje** (do uzgodnienia): test w wybranym VLAN-ie, PCAP, IPv6 także w teście Wi-Fi.
+  Zrobione: szczegóły DHCP, zewnętrzny IP/operator, traceroute, nazwy gniazd, długi ping z wykresem, prędkość (internet, iperf3), IPv6.
 - **TDR**: narzędzie uLAN-Cable-Tester (github gali-master) przez MDIO; `ULAN_PHY_ADDR=1`,
   kalibracja 97,4 jedn./m. Piotr robi kabel 10 m → pomiary: koniec wolny, koniec w switchu,
   powtórka; potem kafelek „Kabel (TDR)” uruchamiany, gdy nie ma linku.
