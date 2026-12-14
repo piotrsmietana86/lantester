@@ -7,7 +7,7 @@ Rzeczy, których nie da się zrobić zdalnie. Dopisywać na bieżąco, zrobione 
 - [x] ~~**Nowy klucz do repozytorium raportów**~~ – 2026-12-14: nowy powstał już w sejfie, stary usunięty z GitHuba i z karty, wolne miejsce zgłoszone karcie (`fstrim`).
 - [ ] **Po ustawieniu PIN-u**: wyłączyć i włączyć tester, podać PIN, sprawdzić, czy są zapisane gniazda.
 - [ ] **Pendrive**: nagranie (N → L → K) i raport PDF (G → P → K) na prawdziwy pendrive.
-- [ ] **Wysyłka raportu PDF** na GitHub (G → W) – dotąd tylko próba na laptopie.
+- [x] ~~**Wysyłka gniazda i raportu PDF** na GitHub~~ – działa, 2026-12-14.
 - [ ] **Dotyk na zgaszonym ekranie**: tester na baterii, 3 min bez dotykania, potem palec – ekran ma się zapalić.
 - [ ] **Sąsiedzi**: LAN → kafelek Sąsiedzi → dotknąć urządzenia (ping), D = dodaj do wybranych. Dodać rejestrator i drukarkę, powtórzyć test (R).
   Sprawdzić też palcem: przewijanie listy nie może włączać pingu. Rejestrator także z portem: W → `adres:554`.
