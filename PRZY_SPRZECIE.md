@@ -9,7 +9,8 @@ Rzeczy, których nie da się zrobić zdalnie. Dopisywać na bieżąco, zrobione 
 - [ ] **Pendrive**: nagranie (N → L → K) i raport PDF (G → P → K) na prawdziwy pendrive.
 - [ ] **Wysyłka raportu PDF** na GitHub (G → W) – dotąd tylko próba na laptopie.
 - [ ] **Dotyk na zgaszonym ekranie**: tester na baterii, 3 min bez dotykania, potem palec – ekran ma się zapalić.
-- [ ] **Własne cele** (C): dodać prawdziwy rejestrator (`adres:554`) i drukarkę, sprawdzić klawiszem R.
+- [ ] **Sąsiedzi**: LAN → kafelek Sąsiedzi → dotknąć urządzenia (ping), D = dodaj do wybranych. Dodać rejestrator i drukarkę, powtórzyć test (R).
+  Sprawdzić też palcem: przewijanie listy nie może włączać pingu. Rejestrator także z portem: W → `adres:554`.
 - [ ] **Wi-Fi z wyborem sieci**: skan, połączenie z hasłem, test; po wyjściu Wi-Fi ma się wyłączyć.
 
 ## Dłuższe

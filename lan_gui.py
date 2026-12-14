@@ -84,6 +84,7 @@ def log_event(msg):
         pass
 ENGINE = os.path.join(HERE, "lan_autotest.py")
 RADIO = os.path.join(HERE, "radio_autotest.py")
+ARP_IDX = 6                                         # „Sąsiedzi (ARP)” w planie testu LAN
 PINGER = os.path.join(HERE, "dlugi_ping.py")       # bez roota
 SPEED = os.path.join(HERE, "predkosc.py")          # bez roota
 RECORDER = os.path.join(HERE, "nagrywanie.py")     # bez roota (sam tcpdump przez sudo)
@@ -638,8 +639,8 @@ class HomePage(QWidget):
             grid.addWidget(b, 1)
             self.tiles.append(b)
         lay.addLayout(grid, 1)
-        foot, (_, _, _, _, self.save_btn, _) = button_footer(
-            "R: LAN\nB: PIN", ("Cele (C)", app.open_targets), ("Ping (P)", app.open_ping), ("Prędkość (T)", app.open_speed),
+        foot, (_, _, _, self.save_btn, _) = button_footer(
+            "R: LAN\nB: PIN", ("Ping (P)", app.open_ping), ("Prędkość (T)", app.open_speed),
             ("Nagraj (N)", app.open_record), ("Zapisz (S)", app.save_socket), ("Gniazda (G)", app.open_sockets))
         self.save_btn.setEnabled(False)
         lay.addWidget(foot)
@@ -703,28 +704,6 @@ class Tile(QPushButton):
         self.value.setStyleSheet(f"color:{'#ffffff' if status != '…' else MUTED}; font:12px '{MONO}';")
 
 
-class BarTile(QPushButton):
-    """Własne cele: pasek pod kafelkami (trzynasty kafelek ściskałby pozostałe)."""
-
-    def __init__(self, name):
-        super().__init__()
-        self.title = name
-        self.setFixedHeight(30)
-        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-
-    def set_state(self, status, short):
-        bg, edge = TILE_BG.get(status, "#1b2430"), TILE_EDGE.get(status, "#2d3743")
-        self.setStyleSheet(
-            f"QPushButton {{ background:{bg}; border:1px solid {edge}; border-radius:8px; text-align:left;"
-            f" padding:0 10px; color:{'#ffffff' if status != '…' else MUTED}; font-size:13px; font-weight:700; }}"
-            "QPushButton:focus { border:3px solid #ffffff; padding:0 8px; }")
-        f = QFont("DejaVu Sans")
-        f.setPixelSize(13)
-        f.setBold(True)
-        self.setText(QFontMetrics(f).elidedText(f"{self.title}: " + " · ".join(str(short).split("\n")),
-                                                Qt.TextElideMode.ElideRight, 590).replace("&", "&&"))
-
-
 class ResultsPage(QWidget):
     """Wyniki jako siatka kafelków: 4 kolumny, rzędy wg liczby testów
     (12 testów = 4 × 3, do 16 = 4 × 4)."""
@@ -782,19 +761,12 @@ class ResultsPage(QWidget):
             self.grid.removeWidget(t)
             t.deleteLater()
         self.tiles, self._plan = [], list(plan)
-        bar = any(name == cele.NAME for _, name in plan)
-        self.grid.setContentsMargins(8, 6 if bar else 8, 8, 6 if bar else 8)
         for i, (layer, name) in enumerate(plan):
-            t = BarTile(name) if name == cele.NAME else Tile(layer, name)
+            t = Tile(layer, name)
             t.clicked.connect(lambda _=False, i=i: self.app.open_detail(i))
-            if name == cele.NAME:
-                self.grid.addWidget(t, i // self.COLS, 0, 1, self.COLS)
-            else:
-                if bar:
-                    t.layout().setContentsMargins(10, 3, 10, 3)
-                self.grid.addWidget(t, i // self.COLS, i % self.COLS)
+            self.grid.addWidget(t, i // self.COLS, i % self.COLS)
             self.tiles.append(t)
-        rows = (len(plan) - bar + self.COLS - 1) // self.COLS
+        rows = (len(plan) + self.COLS - 1) // self.COLS
         for r in range(max(rows, self.grid.rowCount())):
             self.grid.setRowStretch(r, int(r < rows))
         for c in range(self.COLS):
@@ -824,8 +796,6 @@ class ResultsPage(QWidget):
         if dx < 0 and c == 0:
             return False
         j = i + dx + dy * self.COLS
-        if dy > 0 and j >= len(self.tiles) and isinstance(self.tiles[-1], BarTile):
-            j = len(self.tiles) - 1                # pasek pod całą siatką
         if 0 <= j < len(self.tiles) and (dy or j // self.COLS == r):
             self.tiles[j].setFocus()
         return True
@@ -976,8 +946,43 @@ class Row(QPushButton):
         g.setColumnStretch(0, 1)
 
 
+class LiteRow(QPushButton):
+    """Wygląda jak Row, ale rysuje się sam: w dużej sieci bywa kilkaset wierszy, a etykiety ze stylami tworzą się wtedy sekundami."""
+
+    def __init__(self, title, right, sub, color):
+        super().__init__()
+        self.texts, self.color = (title, right, sub), QColor(color)
+        self.setFixedHeight(52)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+
+    def paintEvent(self, _):
+        q, w, h = QPainter(self), self.width(), self.height()
+        q.setRenderHint(QPainter.RenderHint.Antialiasing)
+        q.setBrush(QColor(PANEL2))
+        q.setPen(QPen(QColor("#ffffff"), 2) if self.hasFocus() else QPen(QColor(LINE), 1))
+        q.drawRoundedRect(1, 1, w - 2, h - 2, 6, 6)
+        q.fillRect(1, 4, 5, h - 8, self.color)
+        title, right, sub = self.texts
+        f = QFont(MONO)
+        f.setPixelSize(13)
+        f.setBold(True)
+        rw = QFontMetrics(f).horizontalAdvance(right)
+        q.setFont(f)
+        q.setPen(QColor(TEXT))
+        mid = Qt.AlignmentFlag.AlignVCenter
+        q.drawText(w - 12 - rw, 5, rw + 2, 22, mid, right)
+        for text, y, px, bold, color, room in ((title, 5, 14, True, TEXT, w - 36 - rw), (sub, 28, 11, False, MUTED, w - 26)):
+            f = QFont("DejaVu Sans")
+            f.setPixelSize(px)
+            f.setBold(bold)
+            q.setFont(f)
+            q.setPen(QColor(color))
+            q.drawText(14, y, room, 20, mid, QFontMetrics(f).elidedText(text, Qt.TextElideMode.ElideRight, room))
+
+
 class ListPage(QWidget):
     """Przewijana lista wierszy (wyniki skanu Wi-Fi / Bluetooth)."""
+    ROW = Row
 
     def __init__(self, app, title):
         super().__init__()
@@ -1015,7 +1020,7 @@ class ListPage(QWidget):
         v.setSpacing(5)
         self.rows, self.payloads = [], []
         for it in items:
-            r = Row(it["title"], it["right"], it["sub"], it["color"])
+            r = self.ROW(it["title"], it["right"], it["sub"], it["color"])
             r.clicked.connect(lambda _=False, p=it["payload"]: self.open_item(p))
             v.addWidget(r)
             self.rows.append(r)
@@ -1097,29 +1102,29 @@ class SocketsPage(ListPage):
 
 
 class TargetsPage(ListPage):
-    """Własne cele testu: lista, włączanie, dodawanie i sprawdzenie od ręki."""
+    """Wybrane urządzenia i strony: lista, włączanie, dodawanie i sprawdzenie od ręki."""
 
     def __init__(self, app):
-        super().__init__(app, "Własne cele")
+        super().__init__(app, "Wybrane urządzenia")
         self.foot.hide()
         foot, (self.add_btn, self.del_btn, self.on_btn, self.test_btn) = button_footer(
             "Enter: zmień", ("Dodaj (D)", lambda: self.edit(None)), ("Usuń (U)", self.remove),
             ("Wł./wył. (spacja)", self.toggle), ("Sprawdź (R)", self.check))
         self.layout().addWidget(foot)
-        self.res, self.busy, self.del_at = {}, False, (None, 0.0)
+        self.res, self.busy, self.del_at, self.net = {}, False, (None, 0.0), None
 
     def reload(self, i=0):
         items, on = cele.load(), 0
         for n, t in enumerate(items):
             on += t["on"]
-            r = self.res.get((t["name"], t["addr"]))
+            r, mine = self.res.get(t["name"]), cele.here(t, self.net)
             t["_i"] = n
-            t["_row"] = {"title": t["name"], "payload": t, "sub": t["addr"] + (f" · {r['text']}" if r and t["on"] else ""),
-                         "right": "wyłączony" if not t["on"] else r["status"] if r else "włączony",
-                         "color": TILE_EDGE["POMINIĘTO"] if not t["on"] else TILE_EDGE[r["status"]] if r else ACCENT}
+            t["_row"] = {"title": t["name"], "payload": t, "sub": (r["addr"] + f" · {r['text']}") if r and t["on"] else t["addr"],
+                         "right": "wyłączone" if not t["on"] else "inna sieć" if not mine else r["status"] if r else "włączone",
+                         "color": "#8b98a5" if not t["on"] or not mine else TILE_EDGE[r["status"]] if r else ACCENT}
         self.set_items(f"Włączone: <b>{on}</b> z {len(items)} · sprawdzane przy każdym teście LAN" if items else
-                       "Tu wpiszesz urządzenia i strony, które tester ma sprawdzać przy każdym gnieździe, "
-                       "np. rejestrator, drukarkę, stronę klienta. Naciśnij <b>D</b>.",
+                       "Urządzenia i strony sprawdzane przy każdym gnieździe. Najłatwiej dodać je z listy: "
+                       "kafelek „Sąsiedzi” → <b>D</b>. Adres wpiszesz tu, też klawiszem <b>D</b>.",
                        [t["_row"] for t in items], lambda t: self.edit(t["_i"]), "")
         if not items:
             empty = QWidget()
@@ -1142,7 +1147,7 @@ class TargetsPage(ListPage):
     def edit(self, i):
         items, app = cele.load(), self.app
         if i is None and len(items) >= cele.MAX:
-            app.show_overlay(f"Najwyżej {cele.MAX} celów", 2500)
+            app.show_overlay(f"Najwyżej {cele.MAX} wybranych", 2500)
             return
         old = items[i] if i is not None else {"name": "", "addr": "", "on": True}
 
@@ -1159,12 +1164,17 @@ class TargetsPage(ListPage):
             except ValueError as e:
                 app.show_overlay(str(e), 2500)
                 return
-            new = {"name": name, "addr": addr, "on": old["on"]}
+            new = {**old, "name": name, "addr": addr}
+            if addr != old["addr"]:
+                new["net"] = (old.get("net") or self.net) if cele.is_local(addr) else None
+                if not old.get("mac") or cele.parse(addr)["host"] != cele.parse(old["addr"])["host"]:
+                    new["mac"] = ""                # inne urządzenie niż to dodane z listy
+                    new["net"] = self.net if cele.is_local(addr) else None
             pos = len(items) if i is None else i
             items[pos:pos + 1] = [new]
             app.stack.setCurrentWidget(self)
             self.store(items, pos)
-        app.form_page.ask("Nowy cel" if i is None else "Zmień cel",
+        app.form_page.ask("Dodaj do wybranych" if i is None else "Zmień",
                           "<b>192.168.1.50</b> – ping · <b>192.168.1.50:554</b> – czy port jest otwarty<br>"
                           "<b>https://firma.pl</b> – czy strona działa",
                           [("Adres:", old["addr"], 120), ("Nazwa (np. rejestrator):", old["name"], 30)],
@@ -1206,10 +1216,196 @@ class TargetsPage(ListPage):
             if isinstance(res, Exception):
                 self.app.show_overlay(f"Błąd: {res}", 4000)
             else:
-                self.res = {(r["name"], r["addr"]): r for r in res["targets"]}
+                self.res = {r["name"]: r for r in res["targets"]}
             if self.app.stack.currentWidget() is self:
                 self.reload(self.current())
-        self.app.run_bg(lambda: cele.check(on), done)
+        hosts = self.app.lan_hosts()
+        self.app.run_bg(lambda: cele.check(on, hosts=hosts), done)
+
+
+class NeighborsPage(ListPage):
+    """Urządzenia w sieci: Enter/dotknięcie = ping, D = do wybranych, na końcu wpisanie adresu z ręki."""
+    ROW = LiteRow
+
+    def __init__(self, app):
+        super().__init__(app, "Sąsiedzi")
+        self.back_cb = app.go_results
+        self.foot.hide()
+        foot, (self.add_btn, _, _) = button_footer(
+            "Enter: ping", ("Dodaj / usuń (D)", self.pick), ("Wpisz adres (W)", self.type_addr), ("Wybrane (C)", app.open_targets))
+        self.layout().addWidget(foot)
+        self.net, self.del_at, self.keep = None, (None, 0.0), None
+
+    def entries(self):
+        """Wiersze: wybrane, pozostałe ze skanu, wpisane z ręki, „Wpisz adres”."""
+        arp = self.app.results.get(ARP_IDX) or {}
+        hosts = [dict(h) for h in (arp.get("details") or {}).get("hosts") or []]
+        gw = ((self.app.results.get(ARP_IDX + 1) or {}).get("details") or {}).get("gateway")
+        res, out, used = {r["name"]: r for r in arp.get("targets") or []}, [], set()
+        for t in cele.load():
+            if not cele.here(t, self.net):
+                continue
+            r, host = res.get(t["name"]), cele.parse(t["addr"])["host"]
+            addr = r["addr"] if r else t["addr"]
+            now = cele.parse(addr)["host"]
+            h = next((h for h in hosts if h["ip"] == now and t["mac"] in ("", h["mac"])), None)
+            if h and cele.parse(t["addr"])["kind"] == "ping":
+                used.add((h["ip"], h["mac"]))
+            st = r["status"] if r and t["on"] else None
+            out.append({"key": "t" + t["name"], "addr": addr, "name": t["name"], "target": t["name"],
+                        "right": addr if len(addr) <= 22 else now[:22],
+                        "sub": " · ".join(x for x in ("★ wybrane" if t["on"] else "★ wybrane, wyłączone", r["text"] if st else "",
+                                                      h["mac"] if h else t["mac"], h["vendor"] if h else "") if x),
+                        "color": TILE_EDGE[st] if st else ACCENT})
+        for h in hosts:
+            if (h["ip"], h["mac"]) in used:
+                continue
+            v = h.get("vendor") or ""
+            own, clash = "ten tester" in v, "KONFLIKT" in v
+            out.append({"key": h["ip"] + h["mac"], "addr": h["ip"], "name": v or "producent nieznany", "mac": h["mac"], "own": own,
+                        "right": h["ip"], "sub": h["mac"] + (" · router (brama)" if h["ip"] == gw else ""),
+                        "color": TILE_EDGE["BŁĄD"] if clash else TILE_EDGE["POMINIĘTO"] if own else "#8b98a5"})
+        for m in self.app.manual:
+            out.append({"key": "m" + m["addr"], "addr": m["addr"], "name": m["addr"], "right": m.get("status", ""),
+                        "sub": " · ".join(x for x in ("wpisane ręcznie", m.get("text")) if x),
+                        "color": TILE_EDGE[m["status"]] if m.get("status") else "#8b98a5", "manual": m})
+        out.append({"key": "+", "name": "Wpisz adres…", "right": "", "sub": "gdy urządzenia nie ma na liście: adres IP, nazwa, port albo strona",
+                    "color": LINE, "type": True})
+        return out
+
+    def reload(self, keep=None):
+        arp = self.app.results.get(ARP_IDX) or {}
+        items = [{"title": x["name"], "right": x["right"], "sub": x["sub"], "color": x["color"], "payload": x} for x in self.entries()]
+        self.set_items(html.escape(arp.get("summary") or "brak wyniku") + (" · trwa sprawdzanie wybranych…" if self.app.targets_busy else ""),
+                       items, self.open_row, "")
+        i = next((i for i, p in enumerate(self.payloads) if p["key"] == keep), 0)
+        self.rows[i].setFocus()
+        if i:
+            QTimer.singleShot(0, lambda r=self.rows[i]: r in self.rows and self.scroll.ensureWidgetVisible(r, 0, 60))
+
+    def key(self):
+        return self.payloads[self.current()]["key"] if self.rows else None
+
+    def back_here(self, keep=None):
+        self.app.stack.setCurrentWidget(self)
+        self.reload(keep or self.keep)
+
+    def open_item(self, x):
+        self.open_row(x)
+
+    def move(self, dy):
+        i, n = self.current() + dy, len(self.rows)
+        if i < 0 or i >= n:                        # z pierwszego w górę = od razu na koniec
+            self.rows[i % n].setFocus()
+            self.scroll.ensureWidgetVisible(self.rows[i % n], 0, 20)
+        else:
+            super().move(dy)
+
+    def open_row(self, x):
+        self.keep = x["key"]
+        if x.get("type"):
+            self.type_addr()
+        elif x.get("own"):
+            self.app.show_overlay("To ten tester", 1500)
+        elif cele.parse(x["addr"])["kind"] == "ping":
+            self.app.open_ping({"addr": x["addr"], "name": x["name"]})
+        else:
+            self.check(x)
+
+    def check(self, x):
+        """Port albo strona: jedno sprawdzenie zamiast pingu."""
+        if not self.app._can_measure():
+            return
+        self.app.show_overlay("Sprawdzam…", 0)
+
+        def done(r):
+            self.app.overlay.hide()
+            if isinstance(r, Exception):
+                r = {"status": "BŁĄD", "text": str(r)}
+            if x.get("manual"):
+                x["manual"].update(status=r["status"], text=r["text"])
+            if self.app.stack.currentWidget() is self:
+                self.app.show_overlay(f"{x['name']}\n{r['text']}", 4000, danger=r["status"] == "BŁĄD")
+                self.reload(self.key())
+        self.app.run_bg(lambda: cele.check_one(cele.lan.Ctx(IFNAME), {"name": x["name"], "addr": x["addr"]}), done)
+
+    def type_addr(self):
+        app = self.app
+
+        def done(addr):
+            try:
+                kind = cele.parse(addr)["kind"]
+            except ValueError as e:
+                app.show_overlay(str(e), 2500)
+                return
+            m = next((m for m in app.manual if m["addr"] == addr), None)
+            if not m:
+                m = {"addr": addr}
+                app.manual.append(m)
+            self.back_here("m" + addr)
+            x = self.payloads[self.current()]
+            self.keep = x["key"]
+            if kind == "ping":
+                app.open_ping({"addr": addr, "name": addr})
+            else:
+                self.check(x)
+        app.form_page.ask("Wpisz adres", "<b>192.168.1.50</b> – ping · <b>192.168.1.50:554</b> – czy port jest otwarty<br>"
+                          "<b>https://firma.pl</b> – czy strona działa", [("Adres:", "", 120)], "Sprawdź", done,
+                          lambda: self.back_here("+"))
+        app.stack.setCurrentWidget(app.form_page)
+        app.form_page.focus()
+
+    def pick(self):
+        """D: dodaje wiersz do wybranych albo (dwa razy D) usuwa."""
+        app = self.app
+        if not self.rows or not app.need_pin(self.pick):
+            return
+        x, items = self.payloads[self.current()], cele.load()
+        self.keep = x["key"]
+        if x.get("type"):
+            self.type_addr()
+            return
+        if x.get("own"):
+            app.show_overlay("To ten tester", 1500)
+            return
+        if x.get("target"):
+            if self.del_at[0] != x["target"] or time.monotonic() - self.del_at[1] > 4:
+                self.del_at = (x["target"], time.monotonic())
+                app.show_overlay(f"Usunąć „{x['target']}” z wybranych?\nD jeszcze raz: usuń", 3500)
+                return
+            app.overlay.hide()
+            self.store([t for t in items if t["name"] != x["target"]], None)
+            return
+        if len(items) >= cele.MAX:
+            app.show_overlay(f"Najwyżej {cele.MAX} wybranych\nusuń któreś w „Wybrane” (C)", 3000)
+            return
+        maker = re.sub(r"^(KONFLIKT IP · )", "", x["name"]) if x.get("mac") and x["name"] != "producent nieznany" else ""
+        taken = {t["name"].lower() for t in items}
+        words = [v for v in maker.split() if v.lower() not in ("hangzhou", "shenzhen", "zhejiang", "guangdong", "beijing", "shanghai")] or ["?"]
+        name = f"{words[0].strip(',.')} .{x['addr'].rsplit('.', 1)[1]}" if maker else x["addr"][:30]
+
+        def done(name):
+            name = name.lstrip("_")
+            if not name or name.lower() in taken:
+                app.show_overlay("Taka nazwa już jest na liście" if name else "Wpisz nazwę", 2500)
+                return
+            if x.get("manual"):
+                app.manual.remove(x["manual"])
+            self.store(items + [{"name": name, "addr": x["addr"], "on": True, "mac": x.get("mac", ""),
+                                 "net": self.net if cele.is_local(x["addr"]) else None}], "t" + name)
+            app.show_overlay(f"Dodano: {name}\nsprawdzane przy każdym teście w tej sieci"
+                             if cele.is_local(x["addr"]) else f"Dodano: {name}\nsprawdzane przy każdym teście", 2500)
+        app.form_page.ask("Dodaj do wybranych", f"<b>{html.escape(x['addr'])}</b> {x.get('mac', '')}<br>{html.escape(maker)}",
+                          [("Nazwa (np. rejestrator):", name, 30)], "Dodaj", done, self.back_here)
+        app.stack.setCurrentWidget(app.form_page)
+        app.form_page.focus()
+
+    def store(self, items, keep):
+        try:
+            cele.save(items)
+        except OSError as e:
+            self.app.show_overlay(f"Nie udało się zapisać\n{e.strerror}", 4000)
+        self.back_here(keep or "")
 
 
 class NamePage(QWidget):
@@ -1410,6 +1606,7 @@ class PingPage(QWidget):
     def __init__(self, app):
         super().__init__()
         self.app, self.proc, self.buf, self.stats = app, None, b"", None
+        self.dev = None                           # {"addr", "name"}: ping jednego urządzenia z listy sąsiadów
         self.reported = None                      # trwająca przerwa, o której początku już jest wpis w dzienniku
         self.setObjectName("page")
         lay = QVBoxLayout(self)
@@ -1440,10 +1637,15 @@ class PingPage(QWidget):
     def running(self):
         return self.proc is not None
 
-    def start(self):
+    def start(self, dev=None):
         if self.proc:
             return
-        self.stats, self.buf, self.reported = dlugi_ping.Stats(), b"", None
+        self.dev = dev
+        self.stats, self.buf, self.reported = dlugi_ping.Stats(bool(dev)), b"", None
+        self.bar.title.setText("Ping · " + dev["name"][:24] if dev else "Długi ping")
+        self.gw.name = "Ping" if dev else "Brama"
+        self.net.setVisible(not dev)
+        self.save_btn.setVisible(not dev)
         for ch, tr in ((self.gw, self.stats.gw), (self.net, self.stats.net)):
             ch.track, ch.whole, ch.target = tr, True, ""
         self.zoom_btn.setText("Ost. 5 min (Z)")
@@ -1452,9 +1654,12 @@ class PingPage(QWidget):
         p.readyReadStandardOutput.connect(self.on_output)
         p.finished.connect(self.on_finished)
         p.errorOccurred.connect(lambda e: self.on_finished() if e == QProcess.ProcessError.FailedToStart else None)
-        p.start("/usr/bin/python3", [PINGER, "-i", IFNAME])
-        log_event("długi ping: start")
+        p.start("/usr/bin/python3", [PINGER, "-i", IFNAME] + (["-t", dev["addr"]] if dev else []))
+        self.log("start")
         self.refresh()
+
+    def log(self, text):
+        log_event(("ping urządzenia: " if self.dev else "długi ping: ") + text)      # dziennik jest jawny: bez adresu
 
     def stop(self):
         """Kończy pomiar i zapisuje wynik. Wywoływane też przed wyłączeniem systemu."""
@@ -1478,6 +1683,9 @@ class PingPage(QWidget):
         st = self.stats
         if not st.n:
             self.error = self.error or err[-150:] or "pomiar nie ruszył"
+        elif self.dev:                            # szybkie sprawdzenie – nie należy do wyniku gniazda
+            st.close()
+            self.log(f"koniec, {fmt_long(st.n)}, przerw {st.outages_n}, zgubione {st.gw.lost}")
         else:
             rep = st.report()
             st.close()                            # przerwa trwająca do końca pomiaru też się liczy
@@ -1511,9 +1719,9 @@ class PingPage(QWidget):
                 cur = self.stats.ongoing()
                 if cur and cur is not self.reported:              # od razu, bo prąd może się skończyć
                     self.reported = cur
-                    log_event(f"długi ping: {dlugi_ping.CAUSES[cur['cause']]}")
+                    self.log(dlugi_ping.CAUSES[cur["cause"]])
                 if done:
-                    log_event(f"długi ping: wróciło po {done['s']} s")
+                    self.log(f"wróciło po {done['s']} s")
         if self.isVisible():
             self.refresh()
 
@@ -1533,7 +1741,8 @@ class PingPage(QWidget):
             lost = sum(t.lost for t in (st.gw, st.net) if t.ok)
             what = (f"{n} {'przerwa' if n == 1 else 'przerwy' if n % 10 in (2, 3, 4) and n % 100 not in (12, 13, 14) else 'przerw'}"
                     f", razem {fmt_long(st.outage_s)}" if n else
-                    "bez przerw, pojedyncze straty" if lost else "bez przerw i strat" if lvl == "OK" else "nic nie odpowiada")
+                    "bez przerw, pojedyncze straty" if lost else "bez przerw i strat" if lvl == "OK" else
+                    "nie odpowiada na ping" if self.dev else "nic nie odpowiada")
             text, bg = f"{'trwa' if self.proc else 'koniec,'} {fmt_long(st.n)} · {what}", TILE_BG[lvl]
         self.state.setText(text)
         self.state.setStyleSheet(f"background:{bg}; font-size:15px; font-weight:600; padding-left:10px;")
@@ -1551,6 +1760,8 @@ class PingPage(QWidget):
             rows.append(f"… i {n - 3} wcześniejszych (Enter)")
         if not rows:
             rows = ["Tu pojawią się przerwy: od 2 sekund bez odpowiedzi."] if not cur else []
+            if self.dev and st.n >= 3 and not st.gw.ok and not cur:
+                rows = ["Jest wyłączone, ma inny adres albo nie odpowiada na ping.", "Skan sieci pokazuje także takie, które milczą na ping."]
         self.list.setText("\n".join(rows))
         self.list_btn.setEnabled(bool(last))
         self.save_btn.setEnabled(not self.proc and self.app.can_save_socket())
@@ -1573,11 +1784,13 @@ class PingPage(QWidget):
         if self.proc:
             self.stop()
         else:
-            self.app.open_ping()
+            self.app.open_ping(self.dev)
 
     def back(self):
         if self.proc:
             self.stop()
+            if self.dev:                          # z listy wchodzi się tu na chwilę – jedno Esc wystarczy
+                self.app.leave_ping()
         else:
             self.app.leave_ping()
 
@@ -2114,7 +2327,8 @@ class App(QMainWindow):
         self.list_page = ListPage(self, "")
         self.pw_page = PasswordPage(self)
         self.name_page, self.sockets_page = NamePage(self), SocketsPage(self)
-        self.targets_page, self.targets, self.targets_busy = TargetsPage(self), [], False   # targets: cele bieżącego testu
+        self.targets_page, self.targets, self.targets_busy = TargetsPage(self), [], False   # targets: wybrane urządzenia w bieżącym teście
+        self.neighbors_page, self.manual = NeighborsPage(self), []      # manual: adresy wpisane z ręki, do wypięcia kabla
         self.form_page, self.pdf_rec = FormPage(self), None      # pdf_rec: ostatni raport, do skopiowania na pendrive
         self.ping_page, self.speed_page, self.ping_back = PingPage(self), SpeedPage(self), None
         self.record_page, self.recordings_page = RecordPage(self), RecordingsPage(self)
@@ -2122,7 +2336,7 @@ class App(QMainWindow):
         self.sending = False
         for p in (self.home, self.results_page, self.detail, self.msg, self.wifi_menu,
                   self.list_page, self.pw_page, self.name_page, self.sockets_page, self.ping_page, self.speed_page,
-                  self.record_page, self.recordings_page, self.form_page, self.targets_page):
+                  self.record_page, self.recordings_page, self.form_page, self.targets_page, self.neighbors_page):
             self.stack.addWidget(p)
         self.kind = "lan"
         self.bg = Bg()
@@ -2278,7 +2492,11 @@ class App(QMainWindow):
             if sw.get("system_name"):
                 lines += [sw["system_name"], *(res[3].get("short") or "").split("\n")[1:2]]      # nazwa i port
             if parts:
-                lines += [""] + [("✗ " if r["status"] == "BŁĄD" else "! ") + r["name"] for r in (bad + warn)[:7]]
+                names = []
+                for r in bad + warn:               # przy wybranych urządzeniach mówi więcej ich nazwa niż „Sąsiedzi”
+                    tg = [(t["status"], t["name"]) for t in r.get("targets") or [] if t["status"] in ("BŁĄD", "UWAGA")]
+                    names += tg or [(r["status"], r["name"])]
+                lines += [""] + [("✗ " if st == "BŁĄD" else "! ") + n for st, n in names[:7]]
             return status, big, lines
         if self._running() and self.kind == "lan":
             if self.probing:
@@ -2495,7 +2713,7 @@ class App(QMainWindow):
             return False
 
     def _running(self):
-        """Trwa test: silnik albo, zaraz po nim, własne cele."""
+        """Trwa test: silnik albo, zaraz po nim, wybrane urządzenia."""
         return self.targets_busy or (self.proc is not None and self.proc.state() != QProcess.ProcessState.NotRunning)
 
     # --- mruganie diodą portu w switchu
@@ -2564,7 +2782,8 @@ class App(QMainWindow):
             log_event("link w górę")
             self.wait_ip_until = time.monotonic() + 15
             self.lan_due, self.lan_note = AUTO_TEST, ""
-            if not self.ping_page.running():       # w czasie długiego pingu to ten sam, przerywający kabel
+            self.manual = []
+            if not self.ping_page.running() or self.ping_page.dev:       # w czasie długiego pingu to ten sam, przerywający kabel
                 self.extra = {}                    # nowe gniazdo; zapisane wyniki trzymają swój słownik
             if AUTO_TEST and not quiet:
                 self.show_overlay("Link wykryty\nczekam na adres IP, potem autotest…", 3000)
@@ -2588,7 +2807,7 @@ class App(QMainWindow):
             self.wait_ip_until = None
         # test rusza sam na ekranie głównym i na wynikach LAN; gdzie indziej czeka na powrót
         cur = self.stack.currentWidget()
-        lan_ctx = at_home or (self.kind == "lan" and (cur is self.results_page or (
+        lan_ctx = at_home or (self.kind == "lan" and (cur in (self.results_page, self.neighbors_page) or (
             cur is self.detail and self.detail.back_cb == self.go_results)))
         busy = (self._running() or self.ping_page.running() or self.speed_page.running() or self.dark_pending or self.bt_live or self.shutdown_left is not None
                 or (self.scan_proc and self.scan_proc.state() != QProcess.ProcessState.NotRunning))
@@ -2687,6 +2906,11 @@ class App(QMainWindow):
         layer, name = self.plan[idx]
         self.last_idx = idx
         self.pending_net = None
+        if self.kind == "lan" and idx == ARP_IDX:
+            self.neighbors_page.net = cele.network(IFNAME) or self.neighbors_page.net
+            self.neighbors_page.keep = None
+            self.neighbors_page.back_here()
+            return
         self.detail.show_result(layer, name, r)
         self.stack.setCurrentWidget(self.detail)
 
@@ -2752,8 +2976,6 @@ class App(QMainWindow):
                 continue
             if msg.get("type") == "plan":
                 self.plan = [(t["layer"], t["name"]) for t in msg["tests"]]
-                if self.targets:
-                    self.plan.append((cele.LAYER, cele.NAME))
             elif msg.get("type") == "result":
                 self.results[msg["idx"]] = msg
                 if self.kind == "lan" and msg["idx"] in (3, 5):
@@ -2778,25 +3000,34 @@ class App(QMainWindow):
             self.screen_on()                       # pomiary czułe na zakłócenia już są
 
     def on_finished(self, code, _status):
-        if not (self.targets and self.results and not self.aborted):
+        link = self.results.get(0, {}).get("status") != "BŁĄD"
+        if not (self.targets and ARP_IDX in self.results and link and not self.aborted):
             self.finish_test(code)
             return
-        # własne cele dopiero teraz: skan ARP i sonda DHCP z silnika gubią pingi
+        # wybrane urządzenia dopiero teraz: skan ARP i sonda DHCP z silnika gubią pingi
         self.targets_busy, engine_s = True, self.done_s or 0
         self.done_s = None
-        targets, link = self.targets, self.results.get(0, {}).get("status") != "BŁĄD"
+        targets, hosts = self.targets, self.lan_hosts()
 
         def done(res):
             self.targets_busy = False
             if isinstance(res, Exception):
-                res = {"layer": cele.LAYER, "name": cele.NAME, "status": "BŁĄD", "summary": f"błąd: {res}",
-                       "short": "błąd", "details": {}, "duration_s": 0}
+                log_event(f"wybrane urządzenia: {type(res).__name__}")
+                res = {"targets": [{"name": t["name"], "addr": t["addr"], "status": "BŁĄD", "text": f"błąd: {res}"} for t in targets],
+                       "duration_s": 0}
             self.done_s = round(engine_s + res["duration_s"], 2)
             if not self.aborted:
-                self.results[len(self.plan) - 1] = res
+                self.results[ARP_IDX] = cele.merge(self.results[ARP_IDX], res)
                 self.results_page.set_rows(self.plan, self.results)
             self.finish_test(code)
-        self.run_bg(lambda: cele.check(targets, link=link), done)
+            if self.stack.currentWidget() is self.neighbors_page:
+                self.neighbors_page.reload(self.neighbors_page.key())
+        self.run_bg(lambda: cele.check(targets, hosts=hosts), done)
+
+    def lan_hosts(self):
+        """Lista ze skanu ARP ostatniego testu LAN."""
+        res = self.results if self.kind == "lan" else (self.lan_saved or {}).get("results") or {}
+        return ((res.get(ARP_IDX) or {}).get("details") or {}).get("hosts")
 
     def finish_test(self, code):
         self.ticker.stop()
@@ -2920,8 +3151,8 @@ class App(QMainWindow):
                                 hint="↑↓ przewijanie   ← / Esc: lista nagrań", header=r["time"])
         self.stack.setCurrentWidget(self.detail)
 
-    def open_ping(self):
-        """Nowy pomiar; wraca się tam, skąd był uruchomiony."""
+    def open_ping(self, dev=None):
+        """Nowy pomiar; wraca się tam, skąd był uruchomiony. dev = jedno urządzenie zamiast bramy i internetu."""
         if not self._can_measure():
             return
         if not self.link_up:
@@ -2930,12 +3161,14 @@ class App(QMainWindow):
         cur = self.stack.currentWidget()
         if cur is not self.ping_page:
             self.ping_back = cur
-        self.ping_page.start()
+        self.ping_page.start(dev)
         self.stack.setCurrentWidget(self.ping_page)
         self.ping_page.setFocus()
 
     def leave_ping(self):
-        if self.ping_back is self.results_page:
+        if self.ping_back is self.neighbors_page:
+            self.neighbors_page.back_here()
+        elif self.ping_back is self.results_page:
             self.go_results()
         else:
             self.go_home()
@@ -3132,13 +3365,15 @@ class App(QMainWindow):
         self.stack.setCurrentWidget(fp)
         fp.focus()
 
-    # --- własne cele testu
+    # --- wybrane urządzenia
     def open_targets(self):
         if not self.need_pin(self.open_targets):
             return
         tp, cur = self.targets_page, self.stack.currentWidget()
-        tp.back_cb = self.go_results if cur is self.results_page else self.go_home
-        tp.res = {}
+        tp.back_cb = (self.neighbors_page.back_here if cur is self.neighbors_page else
+                      self.go_results if cur is self.results_page else self.go_home)
+        tp.res = {r["name"]: r for r in ((self.results.get(ARP_IDX) or {}).get("targets") or [])} if self.kind == "lan" else {}
+        tp.net = cele.network(IFNAME)
         tp.reload()
         self.stack.setCurrentWidget(tp)
         if tp.rows:
@@ -3592,6 +3827,22 @@ class App(QMainWindow):
                 cur.enter()
                 return True
             return False                          # resztę klawiszy dostają pola
+        if cur is self.neighbors_page:
+            if k in (Qt.Key.Key_Down, Qt.Key.Key_Up):
+                cur.move(1 if k == Qt.Key.Key_Down else -1)
+            elif k in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space, Qt.Key.Key_Right, Qt.Key.Key_P):
+                cur.open_current()
+            elif k in (Qt.Key.Key_Escape, Qt.Key.Key_Backspace, Qt.Key.Key_Left):
+                cur.back_cb()
+            elif k == Qt.Key.Key_D:
+                cur.pick()
+            elif k == Qt.Key.Key_W:
+                cur.type_addr()
+            elif k == Qt.Key.Key_C:
+                self.open_targets()
+            else:
+                return False
+            return True
         if cur is self.targets_page:
             if k in (Qt.Key.Key_Down, Qt.Key.Key_Up):
                 cur.move(1 if k == Qt.Key.Key_Down else -1)

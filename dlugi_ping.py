@@ -2,7 +2,7 @@
 """Długi ping: co sekundę brama i internet naraz, do wyłapania przerw typu „czasem rwie”.
 
 Działa bez roota (gniazda ICMP DGRAM). Wypisuje JSON Lines, jedna próbka na sekundę:
-  python3 dlugi_ping.py [-i eth0] [-n LICZBA]
+  python3 dlugi_ping.py [-i eth0] [-n LICZBA] [-t ADRES]      -t: jedno urządzenie zamiast bramy i internetu
 Statystyki i lista przerw (Stats) są tutaj, rysuje je aplikacja.
 """
 import argparse
@@ -25,7 +25,7 @@ MAX_BUCKETS = 560              # tyle kolumn ma najwyżej wykres całości (pote
 MAX_OUTAGES = 500
 SO_TIMESTAMPNS = 35
 CAUSES = {"link": "brak linku (kabel lub port)", "lan": "brak odpowiedzi bramy (sieć lokalna)",
-          "net": "brak internetu (brama działa)"}
+          "net": "brak internetu (brama działa)", "dev": "urządzenie nie odpowiada"}
 
 
 # ---------------------------------------------------------------- statystyki
@@ -96,7 +96,8 @@ class Track:
 class Stats:
     """Zbiera próbki {"t", "gw", "net", "link"}; przerwy = ≥ MIN_OUTAGE sekund z rzędu bez odpowiedzi."""
 
-    def __init__(self):
+    def __init__(self, device=False):
+        self.device = device                                       # ping jednego urządzenia: wynik w „gw”, „net” puste
         self.gw, self.net = Track(), Track()
         self.n = 0
         self.start = self.end = None
@@ -107,6 +108,8 @@ class Stats:
         """Co nie działa w tej sekundzie (None = wszystko w porządku)."""
         if not s["link"]:
             return "link"
+        if self.device:                       # od początku cisza = może po prostu nie odpowiada na ping
+            return "dev" if s["gw"] is None and self.gw.ok else None
         gw, net = s["gw"] is not None, s["net"] is not None
         if net:
             return None                       # internet odpowiada, więc droga przez bramę działa
@@ -126,7 +129,7 @@ class Stats:
             if self.cur is None:
                 self.cur = {"t": s["t"], "s": 0, "cause": why}
             self.cur["s"] += 1
-            order = ("net", "lan", "link")    # jedna przerwa, najpoważniejsza przyczyna
+            order = ("net", "dev", "lan", "link")    # jedna przerwa, najpoważniejsza przyczyna
             self.cur["cause"] = max(self.cur["cause"], why, key=order.index)
         elif self.cur:
             done = self.close()
@@ -227,15 +230,21 @@ def carrier(ifname):
         return False
 
 
-def measure(ifname, count, emit):
+def measure(ifname, count, emit, device=None):
+    if device:
+        try:                                  # nazwa → adres raz, na początku
+            device = socket.getaddrinfo(device, None, socket.AF_INET, socket.SOCK_STREAM)[0][4][0]
+        except OSError:
+            emit({"type": "error", "text": "Nazwa nieznana (DNS)."})
+            return 1
     try:
         pg, pn = Pinger(ifname), Pinger(ifname)
     except PermissionError:
         emit({"type": "error", "text": "System nie pozwala na ping bez uprawnień roota."})
         return 1
-    gw, up = gateway(ifname), carrier(ifname)
-    emit({"type": "start", "interface": ifname, "gateway": gw, "internet": INTERNET})
-    for target, p in ((gw, pg), (INTERNET, pn)):      # rozgrzewka: ARP i nauka MAC w switchu, nie liczona
+    gw, up, inet = device or gateway(ifname), carrier(ifname), None if device else INTERNET
+    emit({"type": "start", "interface": ifname, "gateway": gw, "internet": inet})
+    for target, p in ((gw, pg), (inet, pn)):      # rozgrzewka: ARP i nauka MAC w switchu, nie liczona
         if target:
             p.send(target, 0)
     time.sleep(0.5)
@@ -243,13 +252,13 @@ def measure(ifname, count, emit):
     while seq < count:
         seq += 1
         link = carrier(ifname)
-        if link and (not up or not gw or (missed and missed % 5 == 0)):    # po wpięciu kabla brama może być inna
+        if not device and link and (not up or not gw or (missed and missed % 5 == 0)):    # po wpięciu kabla brama może być inna
             new = gateway(ifname)
             if new and new != gw:
                 gw = new
                 emit({"type": "gateway", "gateway": gw})
         up, t = link, time.time()
-        sent = {pg: pg.send(gw, seq) if gw else None, pn: pn.send(INTERNET, seq)}
+        sent = {pg: pg.send(gw, seq) if gw else None, pn: pn.send(inet, seq) if inet else None}
         rtt = {pg: None, pn: None}
         nxt += INTERVAL
         while True:
@@ -273,13 +282,14 @@ def main():
     ap = argparse.ArgumentParser(description="Długi ping bramy i internetu (JSON Lines)")
     ap.add_argument("-i", "--interface", default="eth0")
     ap.add_argument("-n", "--count", type=int, default=MAX_S, help="ile sekund mierzyć")
+    ap.add_argument("-t", "--target", help="jedno urządzenie zamiast bramy i internetu")
     a = ap.parse_args()
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
 
     def emit(obj):
         print(json.dumps(obj, ensure_ascii=False), flush=True)
     try:
-        sys.exit(measure(a.interface, a.count, emit))
+        sys.exit(measure(a.interface, a.count, emit, a.target))
     except (KeyboardInterrupt, BrokenPipeError):      # aplikacja zamknięta = koniec pomiaru
         os._exit(0)
 

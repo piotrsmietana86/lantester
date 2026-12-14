@@ -1,10 +1,12 @@
-"""Własne cele testu: urządzenia i strony wpisane przez użytkownika, sprawdzane przy każdym gnieździe (bez roota).
+"""Wybrane urządzenia i strony, sprawdzane przy każdym gnieździe (bez roota). Dodaje się je z listy „Sąsiedzi” albo wpisuje.
 
 Adres może mieć postać:
   192.168.1.50  albo  nazwa.pl        ping
   192.168.1.50:554                    czy port jest otwarty
   http://… albo https://…             czy strona odpowiada (i czy certyfikat jest ważny)
 Lista: ~/.config/lantester/cele.json. Cel wyłączony zostaje na liście, ale nie jest sprawdzany.
+  mac   urządzenie dodane z listy sąsiadów: szukane po MAC-u, więc zmiana adresu IP nie przeszkadza
+  net   sieć, w której cel dodano (MAC bramy i podsieć); w innych sieciach cel jest pomijany
 
   python3 cele.py [eth0]              sprawdza włączone cele i wypisuje wynik (JSON)
 """
@@ -23,7 +25,7 @@ import lan_autotest as lan
 
 CONF = os.path.expanduser("~/.config/lantester/cele.json")
 CLOCK_OK = "/run/systemd/timesync/synchronized"
-NAME, LAYER, MAX = "Własne cele", "L3-7", 12
+MAX = 12
 PORTS = {"http": 80, "https": 443, "rtsp": 554, "ftp": 21, "ssh": 22}
 COUNT = 5                              # pingów na cel
 OK, WARN, FAIL, SKIP = "OK", "UWAGA", "BŁĄD", "POMINIĘTO"
@@ -34,7 +36,8 @@ def load():
     try:
         with open(CONF) as f:
             d = json.load(f)
-        return [{"name": str(t["name"]), "addr": str(t["addr"]), "on": bool(t.get("on", True))} for t in d][:MAX]
+        return [{"name": str(t["name"]), "addr": str(t["addr"]), "on": bool(t.get("on", True)),
+                 "mac": str(t.get("mac") or ""), "net": t["net"] if isinstance(t.get("net"), dict) else None} for t in d][:MAX]
     except (OSError, ValueError, KeyError, TypeError):
         return []
 
@@ -88,6 +91,51 @@ def parse(addr):
     query = re.sub(r"[^\x21-\x7e]", lambda c: "".join(f"%{b:02X}" for b in c.group().encode()), u.query)
     return {"kind": kind, "host": host, "port": port or PORTS.get(scheme), "tls": scheme == "https",
             "path": path + ("?" + query if query else "")}
+
+
+# ---------------------------------------------------------------- w której sieci
+def neigh_mac(ifname, ip):
+    m = re.search(r"lladdr (\S+)", lan.run(["ip", "-4", "neigh", "show", ip, "dev", ifname])[1])
+    return m.group(1).lower() if m else ""
+
+
+def network(ifname="eth0"):
+    """Po czym poznać tę sieć: {"gw": MAC bramy, "sub": podsieć}; None bez adresu IP."""
+    m = re.search(r"inet (\S+)", lan.run(["ip", "-4", "-o", "addr", "show", "dev", ifname])[1])
+    if not m:
+        return None
+    r = re.search(r"default via (\S+)", lan.run(["ip", "-4", "route", "show", "default", "dev", ifname])[1])
+    return {"gw": neigh_mac(ifname, r.group(1)) if r else "", "sub": str(ipaddress.ip_interface(m.group(1)).network)}
+
+
+def here(target, net):
+    """Czy cel należy do tej sieci. Ten sam router = ta sama sieć, także w innym VLAN-ie."""
+    t = target.get("net")
+    if not t or not net:
+        return True
+    if t.get("gw") and net.get("gw"):
+        return t["gw"] == net["gw"]
+    return t.get("sub") == net.get("sub")
+
+
+def is_local(addr):
+    """Adres prywatny coś znaczy tylko w swojej sieci; nazwy i adresy publiczne – wszędzie."""
+    try:
+        return ipaddress.ip_address(parse(addr)["host"]).is_private
+    except ValueError:
+        return False
+
+
+def locate(target, host, hosts):
+    """Obecny adres urządzenia znanego po MAC-u, według skanu ARP."""
+    if not target.get("mac") or not hosts:
+        return host
+    ips = [h["ip"] for h in hosts if h["mac"] == target["mac"]]
+    if len(ips) == 1:
+        return ips[0]
+    if not ips and any(h["ip"] == host for h in hosts):
+        raise Bad("nie ma go w sieci, a jego adres ma inne urządzenie")
+    return host                                # kilka adresów = repeater albo router; trzymaj się zapisanego
 
 
 # ---------------------------------------------------------------- sprawdzanie
@@ -152,7 +200,7 @@ def check_ping(ctx, ip):
     p = lan.ping(ip, ctx.ifname, count=COUNT)
     if "avg_ms" not in p:
         if in_arp(ctx, ip):
-            return WARN, "jest w sieci, ale nie odpowiada na ping"
+            return OK, "jest w sieci, nie odpowiada na ping"
         raise Bad("nie odpowiada")
     if p["loss_pct"]:
         return WARN, f"ping {ms_text(p['avg_ms'])}, zgubione {p['loss_pct']:.0f}%"
@@ -225,9 +273,14 @@ def http_once(ctx, t, ip):
     return (WARN, f"{text}, {note}") if note else (OK, text)
 
 
-def check_one(ctx, target):
+def check_one(ctx, target, hosts=None):
+    addr, moved = target["addr"], ""
     try:
-        t = parse(target["addr"])
+        t = parse(addr)
+        ip = locate(target, t["host"], hosts)
+        if ip != t["host"]:
+            addr, moved = addr.replace(t["host"], ip, 1), f", nowy adres (był {t['host']})"
+            t["host"] = ip
         ip = resolve(ctx, t["host"])
         if t["kind"] == "ping":
             st, text = check_ping(ctx, ip)
@@ -237,29 +290,44 @@ def check_one(ctx, target):
             st, text = OK, f"port {t['port']} otwarty, {ms_text(ms)}"
         else:
             st, text = check_http(ctx, t, ip)
+        if target.get("mac") and neigh_mac(ctx.ifname, ip) not in ("", target["mac"]):
+            raise Bad("nie ma go w sieci, a jego adres ma inne urządzenie")
+        text += moved
     except (Bad, ValueError) as e:
         st, text = FAIL, str(e)
     except Exception as e:  # noqa: BLE001 – jeden dziwny cel nie może zepsuć reszty
         st, text = FAIL, f"błąd: {e}"
-    return {"name": target["name"], "addr": target["addr"], "status": st, "text": text}
+    return {"name": target["name"], "addr": addr, "status": st, "text": text}
 
 
-def check(targets, ifname="eth0", link=True):
-    """Wynik w tym samym kształcie co testy silnika; „targets” = lista po jednym na cel."""
-    t0, base = time.monotonic(), {"layer": LAYER, "name": NAME}
-    if not link:
-        return {**base, "status": SKIP, "summary": "brak linku", "short": "brak linku", "details": {}, "targets": [],
-                "duration_s": 0}
+def check(targets, ifname="eth0", hosts=None):
+    """Sprawdza cele należące do tej sieci. hosts = lista ze skanu ARP ({"ip", "mac"})."""
+    t0, net = time.monotonic(), network(ifname)
+    mine = [t for t in targets if here(t, net)]
     ctx = lan.Ctx(ifname)
     with cf.ThreadPoolExecutor(MAX) as ex:
-        res = list(ex.map(lambda t: check_one(ctx, t), targets))
-    bad, warn = [[r["name"] for r in res if r["status"] == s] for s in (FAIL, WARN)]
-    n = len(res) - len(bad)
-    parts = [f"{n}/{len(res)} działa"] + ["nie działa: " + ", ".join(bad)] * bool(bad) + ["uwaga: " + ", ".join(warn)] * bool(warn)
-    return {**base, "status": FAIL if bad else WARN if warn else OK, "summary": " · ".join(parts),
-            "short": "\n".join([parts[0]] + ["✗ " + x for x in bad] + ["! " + x for x in warn]),
-            "details": {r["name"]: f"{r['status']} · {r['text']}\n{r['addr']}" for r in res}, "targets": res,
-            "duration_s": round(time.monotonic() - t0, 2)}
+        res = list(ex.map(lambda t: check_one(ctx, t, hosts), mine))
+    return {"targets": res, "other_net": len(targets) - len(mine), "duration_s": round(time.monotonic() - t0, 2)}
+
+
+def merge(arp, res):
+    """Dopisuje wynik celów do testu „Sąsiedzi” (kafelek, podsumowanie, stan)."""
+    tg = res["targets"]
+    if not tg:
+        return arp
+    bad, warn = [[r["name"] for r in tg if r["status"] == s] for s in (FAIL, WARN)]
+    n = len(tg) - len(bad)
+    order = (SKIP, OK, WARN, FAIL)
+    worst = max([arp["status"]] + [r["status"] for r in tg], key=order.index)
+    parts = [f"wybrane: {n} z {len(tg)} działa"] + ["nie działa: " + ", ".join(bad)] * bool(bad) + ["uwaga: " + ", ".join(warn)] * bool(warn)
+    marks = ["✗ " + x for x in bad] + ["! " + x for x in warn]
+    if len(marks) > 2:
+        marks = marks[:1] + [f"i {len(marks) - 1} inne"]
+    L = (arp.get("short") or arp["summary"]).split("\n")
+    k = 2 if len(L) > 1 and L[1].startswith("konflikt") else 1
+    L = L[:k] + [f"wybrane {n}/{len(tg)}"] + marks + L[k:]
+    return {**arp, "status": worst, "summary": " · ".join([arp["summary"]] + parts), "short": "\n".join(L[:5]),
+            "targets": tg, "duration_s": round((arp.get("duration_s") or 0) + res["duration_s"], 2)}
 
 
 if __name__ == "__main__":
