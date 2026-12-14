@@ -41,9 +41,24 @@ Platinum Tools Net Chaser (starszy; B&H oznacza go jako wycofany). Wybór własn
 9. Odczyt PoE z ogłoszeń LLDP, jeśli switch je wysyła (USW-Flex-Mini Piotra nie wysyła).
 
 ## Wymaga dodatkowej elektroniki
-- **Mapa żył**: osobne gniazdo RJ45 z układem pomiarowym i końcówka na drugi koniec. W rozmowie, jeszcze bez decyzji.
+- **Mapa żył**: osobne gniazdo RJ45 z układem pomiarowym i końcówka na drugi koniec – gotowy projekt WireHound (niżej). Jeszcze bez decyzji.
 - **Sygnał do szukania kabla**: generator na żyłach i sonda; generator mógłby być w tym samym układzie co mapa żył.
 - **Pomiar PoE**: układ udający odbiornik i sztuczne obciążenie.
+
+## Szukanie gotowej nakładki (2026-12-14)
+Gotowej nakładki (HAT) z mapą żył ani z pomiarem PoE nie znaleziono. Najbliższe projekty:
+- **WireHound** (https://github.com/tstavley/wirehound, MIT): ręczny tester na Raspberry Pi 4B. Mapa żył z gotowych modułów na płytce uniwersalnej:
+  2× ADS1115 (I2C 0x48, 0x49), 8× 2,2 kΩ, 8× 4,7 kΩ, 16× BAT85, gniazdo RJ45 **bez transformatora**; końcówka bierna: 8 rezystorów 1%
+  (1 / 1,5 / 2,2 / 3,3 / 4,7 / 6,8 / 10 / 15 kΩ) w gwiazdę. Jest schemat połączeń, modele obudów i kod (`software/netprobe/checks/wiremap.py`).
+  Autor: płytki **niesprawdzone w sprzęcie**, tylko symulacja; nie mierzy długości, nie widzi rozdzielonych par; port tylko do kabli bez napięcia.
+  U nas: adresy I2C nie kolidują (0x36, 0x5d), GPIO 17/27/22/23/24/25/16/19 wolne, ale GPIO17 był planowany na transoptor zasilania – przenieść.
+  4,7 kΩ przy pasywnym 48 V wydziela ok. 0,4 W – dać 10 kΩ / 0,5 W i poprawić obliczenia.
+- **uLAN Cable Tester** (https://github.com/gali-master/uLAN-Cable-Tester, MIT): TDR na wbudowanym gnieździe; autor podaje sprawdzenie na Raspberry Pi 4
+  z prawdziwym kablem. Bez dodatkowego sprzętu. Długość przybliżona, wymaga kalibracji.
+- **Network Goblin ND-2** (https://github.com/MostlyWithinSpec/Network-Goblin-ND-2): przystawka USB z TDR (LAN7801 + 88E1512), autor zapłacił ok. 160 USD za
+  5 płytek, w tym 2 zmontowane. Zbędna, jeśli uLAN zadziała.
+- **PoE**: tylko samodzielne mierniki przelotowe (np. PoE-T100), bez podłączenia do Raspberry. Piotr ma Fluke MicroScanner PoE
+  (klasa PoE, mapa żył, długość, sygnał, 7 końcówek, sonda).
 
 ## Nie da się na tym sprzęcie
 - Ocena kabla do 10 Gb/s, porty 2,5–10 Gb/s, światłowód: port w Raspberry Pi 4 to miedziane 1 Gb/s.
