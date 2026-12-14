@@ -1495,7 +1495,7 @@ class SpeedPage(QWidget):
             if rt:
                 L.append(f"Pakiety wysłane ponownie: {rt}.")
         used = sum(x["bytes"] for x in r.values()) / 1e6
-        srv = self.info.get("server")
+        srv = r.get("down", {}).get("server") or self.info.get("server")
         if srv and r:
             many = f" (są też: {', '.join(self.info['others'][:3])})" if self.info.get("others") else ""
             L.append(f"{'Serwer' if self.mode == 'internet' else 'Drugie urządzenie'}: {srv}{many} · "

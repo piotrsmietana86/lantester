@@ -21,7 +21,8 @@ import time
 
 import dlugi_ping
 
-HOST = "speed.cloudflare.com"
+HOST = "speed.cloudflare.com"           # najbliższy, ale po ok. 1,5 GB odmawia pobierania na godzinę (429)
+DOWN = ((HOST, "/__down?bytes={size}"), ("fsn1-speed.hetzner.com", "/1GB.bin"), ("proof.ovh.net", "/files/1Gb.dat"))
 CONNS = 4                      # tyle połączeń naraz – jedno nie zawsze wypełnia szybkie łącze
 WARMUP_S, MEASURE_S = 2, 6     # rozpęd (nie liczony) i właściwy pomiar
 STEP_S = 0.5                   # co tyle punkt na wykresie
@@ -33,12 +34,16 @@ class Fail(Exception):
     """Błąd z komunikatem dla użytkownika."""
 
 
+class Refused(Fail):
+    """Serwer odmawia albo nie odpowiada – warto spróbować następnego."""
+
+
 # ---------------------------------------------------------------- internet
-def connect(ifname):
+def connect(ifname, host):
     try:
-        addr = socket.getaddrinfo(HOST, 443, socket.AF_INET, socket.SOCK_STREAM)[0][4]
+        addr = socket.getaddrinfo(host, 443, socket.AF_INET, socket.SOCK_STREAM)[0][4]
     except OSError:
-        raise Fail("Nie udało się znaleźć serwera pomiaru (DNS lub brak internetu).") from None
+        raise Refused("Nie udało się znaleźć serwera pomiaru (DNS lub brak internetu).") from None
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     s.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, ifname.encode())
     s.settimeout(5)
@@ -48,10 +53,10 @@ def connect(ifname):
     ctx.set_ciphers("ECDHE+CHACHA20:ECDHE+AESGCM")
     try:
         s.connect(addr)
-        return ctx.wrap_socket(s, server_hostname=HOST)
+        return ctx.wrap_socket(s, server_hostname=host)
     except OSError as e:
         s.close()
-        raise Fail(f"Brak połączenia z serwerem pomiaru ({e.strerror or e}).") from None
+        raise Refused(f"Brak połączenia z serwerem pomiaru ({e.strerror or e}).") from None
 
 
 def read_head(s):
@@ -70,10 +75,11 @@ def read_head(s):
 class Flow(threading.Thread):
     """Jedno połączenie, które pobiera albo wysyła, aż dostanie „stop”."""
 
-    def __init__(self, ifname, up):
+    def __init__(self, ifname, up, host, path):
         super().__init__(daemon=True)
-        self.ifname, self.up, self.bytes, self.stop, self.error = ifname, up, 0, False, None
-        self.sock = connect(ifname)
+        self.up, self.host, self.path = up, host, path
+        self.bytes, self.stop, self.error, self.refused = 0, False, None, False
+        self.sock = connect(ifname, host)
 
     def run(self):
         try:
@@ -81,18 +87,20 @@ class Flow(threading.Thread):
                 (self.upload if self.up else self.download)()
         except (OSError, ValueError, IndexError, Fail) as e:
             if not self.stop:
-                self.error = str(e)
+                self.error, self.refused = str(e), isinstance(e, Refused)
         finally:
             self.sock.close()
 
     def check(self, code):
         if code == 429:
-            raise Fail("Serwer pomiaru chwilowo odmawia (za dużo pomiarów). Spróbuj za kilka minut.")
-        if code != 200:
-            raise Fail(f"Serwer pomiaru odpowiedział błędem {code}.")
+            raise Refused("Serwer pomiaru chwilowo odmawia (za dużo pomiarów). Spróbuj za godzinę.")
+        if code not in (200, 206):
+            raise Refused(f"Serwer pomiaru odpowiedział błędem {code}.")
 
     def download(self):
-        self.sock.sendall(f"GET /__down?bytes={CHUNK_MB * 1000000} HTTP/1.1\r\nHost: {HOST}\r\n\r\n".encode())
+        size = CHUNK_MB * 1000000
+        self.sock.sendall(f"GET {self.path.format(size=size)} HTTP/1.1\r\nHost: {self.host}\r\n"
+                          f"Range: bytes=0-{size - 1}\r\n\r\n".encode())
         code, left, rest = read_head(self.sock)
         self.check(code)
         left -= len(rest)
@@ -107,7 +115,7 @@ class Flow(threading.Thread):
 
     def upload(self):
         size, block = CHUNK_MB * 1000000, os.urandom(65536)
-        self.sock.sendall(f"POST /__up HTTP/1.1\r\nHost: {HOST}\r\nContent-Type: application/octet-stream\r\n"
+        self.sock.sendall(f"POST {self.path} HTTP/1.1\r\nHost: {self.host}\r\nContent-Type: application/octet-stream\r\n"
                           f"Content-Length: {size}\r\n\r\n".encode())
         while size > 0 and not self.stop:
             b = block[:size]
@@ -144,11 +152,11 @@ class Latency(threading.Thread):
         return round(v[len(v) // 2], 1) if v else None
 
 
-def transfer(ifname, up, emit, lat):
+def transfer(ifname, up, emit, lat, host, path):
     name = "up" if up else "down"
     emit({"type": "step", "id": name})
     with cf.ThreadPoolExecutor(CONNS) as ex:
-        flows = list(ex.map(lambda _: Flow(ifname, up), range(CONNS)))
+        flows = list(ex.map(lambda _: Flow(ifname, up, host, path), range(CONNS)))
     for f in flows:
         f.start()
     t0 = last = time.monotonic()
@@ -163,15 +171,18 @@ def transfer(ifname, up, emit, lat):
             prev, last = total, now
             if base_t is None and now - t0 >= WARMUP_S - 0.05:
                 base, base_t, mark = total, now, len(lat.rtt)
+            no = next((f for f in flows if f.refused), None)
+            if no:                            # odmowa choćby jednemu połączeniu zaniża wynik
+                raise Refused(no.error)
             if all(f.error for f in flows):
-                raise Fail(next((f.error for f in flows if "erwer" in f.error), "Połączenie zerwane w czasie pomiaru."))
+                raise Fail("Połączenie zerwane w czasie pomiaru.")
     finally:
         for f in flows:
             f.stop = True
     mbps = (prev - base) * 8 / (last - base_t) / 1e6
     if mbps < 0.01:
         raise Fail("Dane nie płyną: połączenie zestawione, ale nic nie przechodzi.")
-    res = {"type": "result", "id": name, "mbps": round(mbps, 1), "bytes": prev, "ping_ms": lat.median(mark)}
+    res = {"type": "result", "id": name, "mbps": round(mbps, 1), "server": host, "bytes": prev, "ping_ms": lat.median(mark)}
     for f in flows:
         f.join(3)
     emit(res)
@@ -184,9 +195,15 @@ def internet(ifname, emit):
     time.sleep(2.2)
     emit({"type": "idle", "ping_ms": lat.median()})
     try:
-        transfer(ifname, False, emit, lat)
+        for i, (host, path) in enumerate(DOWN):
+            try:
+                transfer(ifname, False, emit, lat, host, path)
+                break
+            except Refused:
+                if i == len(DOWN) - 1 or lat.median() is None:      # bez pingu nie ma internetu, zapas nie pomoże
+                    raise
         time.sleep(1)
-        transfer(ifname, True, emit, lat)
+        transfer(ifname, True, emit, lat, HOST, "/__up")
     finally:
         lat.stop = True
 
