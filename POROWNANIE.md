@@ -1,0 +1,60 @@
+# Porównanie z testerami fabrycznymi (2026-12-14)
+
+Porównane z materiałami producentów: Fluke LinkIQ / LinkIQ Duo, NetAlly LinkRunner AT 4000, Pockethernet 2, TREND NaviTEK NT Pro,
+Platinum Tools Net Chaser (starszy; B&H oznacza go jako wycofany). Wybór własny – wiarygodnego rankingu popularności nie znaleziono.
+
+✓ jest · ◐ częściowo · ✗ nie ma · – brak informacji w przeczytanych materiałach
+
+| Funkcja | LinkIQ | LinkRunner AT 4000 | Pockethernet 2 | NaviTEK NT Pro | Net Chaser | lantester |
+|---|---|---|---|---|---|---|
+| Mapa żył | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ |
+| Długość i miejsce usterki | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ (plan: TDR) |
+| Jakość kabla pod obciążeniem | ✓ do 10 Gb/s | ✓ 1 Gb/s | ✓ | ✓ | ✓ 1 Gb/s | ◐ (liczniki błędów, iperf3) |
+| PoE pod obciążeniem | ✓ 90 W | ✓ 90 W | ✓ | ✓ | ✓ | ✗ |
+| Sygnał do szukania kabla | ✓ | ✓ | ✓ | ✓ | – | ✗ |
+| Mruganie portem | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Nazwa switcha i port (LLDP/CDP) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Wykrywanie VLAN | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Praca w wybranym VLAN | – | ✓ | ✓ | ✓ | – | ✗ |
+| Wykrywanie 2,5–10 Gb/s | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| IPv6 | ✓ | – | ✓ | ✓ | ✗ | ✓ |
+| Ping do własnego adresu | ✓ | ✓ | ✓ | – | ✓ | ✗ |
+| Stały adres IP testera | ✓ | – | ✓ | – | – | ✗ |
+| Lista urządzeń w sieci | – | ✓ | – | ✓ | – | ✓ |
+| Traceroute | – | ✓ | – | ✓ | ✓ | ✓ |
+| iperf3 | – | ✓ | – | – | – | ✓ |
+| Nagrywanie ruchu | – | ✓ 1 Gb/s | – | – | – | ✓ do 300 Mb/s |
+| 802.1X | – | ✓ | – | ✓ | – | ✗ |
+| Światłowód | – | ✓ | – | ✓ | – | ✗ |
+| Analiza Wi-Fi | ✓ (Duo, do 6E) | ◐ z przystawką | – | – | – | ✓ 2,4 i 5 GHz |
+| Raport PDF | ✓ (LinkWare PC) | ◐ przez chmurę | ✓ | ✓ | ✓ | ✗ (tabela na GitHubie) |
+
+## Możemy zrobić programowo (od najbardziej przydatnych)
+1. Raport PDF dla klienta z zapisanych gniazd.
+2. Własne cele testu: adres lub nazwa, ping albo port (rejestrator, drukarka, strona).
+3. TDR przez rejestry PHY (długość, przerwa, zwarcie); sterownik jądra tego nie obsługuje, wynik niepewny – próba na kablu 10 m.
+4. Stały adres IP testera (sieci bez DHCP, np. same kamery).
+5. Nazwy urządzeń i porównanie z poprzednim skanem: co przybyło, co zniknęło.
+6. Długie obciążenie kabla z licznikiem błędów (laptop na drugim końcu).
+7. Duże pakiety (MTU) po IPv4 – dziś tylko po IPv6.
+8. 802.1X i praca w wybranym VLAN – Piotr z VLAN-ów nie korzysta, mały priorytet.
+9. Odczyt PoE z ogłoszeń LLDP, jeśli switch je wysyła (USW-Flex-Mini Piotra nie wysyła).
+
+## Wymaga dodatkowej elektroniki
+- **Mapa żył**: osobne gniazdo RJ45 z układem pomiarowym i końcówka na drugi koniec. W rozmowie, jeszcze bez decyzji.
+- **Sygnał do szukania kabla**: generator na żyłach i sonda; generator mógłby być w tym samym układzie co mapa żył.
+- **Pomiar PoE**: układ udający odbiornik i sztuczne obciążenie.
+
+## Nie da się na tym sprzęcie
+- Ocena kabla do 10 Gb/s, porty 2,5–10 Gb/s, światłowód: port w Raspberry Pi 4 to miedziane 1 Gb/s.
+- Nagrywanie pełnego 1 Gb/s bez strat (zapis na kartę).
+- Wi-Fi 6 GHz: karta obsługuje tylko 2,4 i 5 GHz.
+
+## Źródła
+- https://www.farnell.com/datasheets/3816818.pdf (LinkIQ IE)
+- https://mm.digikey.com/Volume0/opasdata/d220001/medias/docus/6854/LIQ-DUO-IE.pdf (LinkIQ Duo)
+- https://www.netally.com/wp-content/uploads/LinkRunner-AT-4000-Product-Data-Sheet.pdf
+- https://pockethernet.com/
+- https://instrumentchoice.com.au/cdn/shop/files/NaviTEK_NT_brochure_US_rev4_LR.pdf
+- https://assets.rs-online.com/v1699816295/Datasheets/deabcfef67e5f0bbfa3b8929303d0af7.pdf (Net Chaser)
+- https://www.broadcom.com/products/ethernet-connectivity/copper-phy/gigabitphy/bcm54213pe (diagnostyka kabla w układzie PHY)
