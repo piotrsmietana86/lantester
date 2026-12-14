@@ -664,7 +664,7 @@ class HomePage(QWidget):
             self.tiles.append(b)
         lay.addLayout(grid, 1)
         foot, (_, _, _, self.save_btn, _) = button_footer(
-            "R: LAN\nB: PIN", ("Ping (P)", app.open_ping), ("Prędkość (T)", app.open_speed),
+            "R: LAN  B: PIN\nW: wyślij", ("Ping (P)", app.open_ping), ("Prędkość (T)", app.open_speed),
             ("Nagraj (N)", app.open_record), ("Zapisz (S)", app.save_socket), ("Gniazda (G)", app.open_sockets))
         self.save_btn.setEnabled(False)
         lay.addWidget(foot)
@@ -3247,7 +3247,7 @@ class App(QMainWindow):
             return
         try:
             self.write_socket(sv, name)
-            self.show_overlay(f"Zapisano: {name}", 2000)
+            self.show_overlay(f"Zapisano: {name}\nW: wyślij na GitHub", 2500)
         except OSError as e:
             self.show_overlay(f"Nie udało się zapisać\n{e.strerror}", 4000)
         self.name_cancel()
@@ -3481,8 +3481,18 @@ class App(QMainWindow):
             self.show_overlay(text, 4000 if code == 0 else 6000, danger=bool(code))
         self.run_bg(lambda: nagrywanie.copy_to_usb(rec), done)
 
+    def send_from_anywhere(self):
+        """W na ekranie głównym i na wynikach: pokazuje listę gniazd i od razu wysyła."""
+        if self.need_pin(self.send_from_anywhere):
+            self.open_sockets()
+            self.send_sockets()
+
     def send_sockets(self):
-        if self.sending or not self.sockets_page.send_btn.isEnabled():
+        if self.sending:
+            return
+        if not self.sockets_page.send_btn.isEnabled():
+            self.show_overlay("Wszystko jest już wysłane" if self.sockets_page.rows else
+                              "Nie ma jeszcze zapisanych gniazd\nS po teście LAN: zapisz", 3000)
             return
         self.sending = True
         self.sockets_page.send_btn.setEnabled(False)
@@ -4046,6 +4056,8 @@ class App(QMainWindow):
                 self.save_socket()
             elif k == Qt.Key.Key_G:
                 self.open_sockets()
+            elif k == Qt.Key.Key_W:
+                self.send_from_anywhere()
             elif k == Qt.Key.Key_P:
                 self.open_ping()
             elif k == Qt.Key.Key_T:
@@ -4081,6 +4093,10 @@ class App(QMainWindow):
                 self.start_test(self.kind)
             elif k == Qt.Key.Key_S:
                 self.save_report()
+            elif k == Qt.Key.Key_G and self.kind == "lan":
+                self.open_sockets()
+            elif k == Qt.Key.Key_W and self.kind == "lan":
+                self.send_from_anywhere()
             elif k == Qt.Key.Key_M and self.kind == "lan":
                 self.start_blink()
             elif k == Qt.Key.Key_P and self.kind == "lan":
