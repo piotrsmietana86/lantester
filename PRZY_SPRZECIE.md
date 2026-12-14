@@ -4,7 +4,7 @@ Rzeczy, których nie da się zrobić zdalnie. Dopisywać na bieżąco, zrobione 
 
 ## Szybkie (kilka minut)
 - [x] ~~**Ustawić PIN**~~ – ustawiony 2026-12-14 (zapisać go w domu, nie da się odzyskać).
-- [ ] **Po PIN-ie (Claude, za zgodą Piotra)**: wymienić klucz do repozytorium raportów (stary leżał na karcie jawnie) i wyczyścić wolne miejsce na karcie.
+- [x] ~~**Nowy klucz do repozytorium raportów**~~ – 2026-12-14: nowy powstał już w sejfie, stary usunięty z GitHuba i z karty, wolne miejsce zgłoszone karcie (`fstrim`).
 - [ ] **Po ustawieniu PIN-u**: wyłączyć i włączyć tester, podać PIN, sprawdzić, czy są zapisane gniazda.
 - [ ] **Pendrive**: nagranie (N → L → K) i raport PDF (G → P → K) na prawdziwy pendrive.
 - [ ] **Wysyłka raportu PDF** na GitHub (G → W) – dotąd tylko próba na laptopie.
