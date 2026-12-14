@@ -1,0 +1,190 @@
+"""Raport PDF dla klienta z zapisanych gniazd jednego dnia (używa aplikacja; bez roota).
+
+Nie zawiera listy urządzeń, adresów MAC ani zewnętrznego adresu IP – dokument trafia do obcych rąk.
+"""
+import html
+import json
+import os
+import re
+import time
+
+from PySide6.QtCore import QMarginsF, QRectF, QSizeF, Qt
+from PySide6.QtGui import (QAbstractTextDocumentLayout, QColor, QFont, QPageLayout, QPageSize, QPainter, QPalette,
+                           QPdfWriter, QTextDocument)
+
+import pomiary
+
+CONF = os.path.expanduser("~/.config/lantester/raport.json")
+COLOR = {"OK": "#1a7f37", "UWAGA": "#9a6700", "BŁĄD": "#cf222e"}
+WORD = {"OK": "sprawne", "UWAGA": "z uwagami", "BŁĄD": "z błędami"}
+MONTHS = ("stycznia lutego marca kwietnia maja czerwca lipca sierpnia września października listopada grudnia").split()
+DPI = 300
+# Testy w raporcie: nazwa w silniku → nazwa dla klienta. Kolejność jak na ekranie.
+TESTS = {"Link": "Połączenie", "Autonegocjacja": "Uzgadnianie prędkości", "Błędy karty": "Błędy transmisji",
+         "Switch (LLDP)": "Przełącznik i port", "VLAN": "VLAN", "Serwery DHCP": "Serwery DHCP",
+         "Sąsiedzi (ARP)": "Urządzenia w sieci", "Adres IP": "Przydzielony adres", "Brama": "Router (brama)",
+         "Internet": "Internet", "IPv6": "IPv6", "DNS i porty": "Nazwy (DNS) i strony"}
+
+
+def load_conf():
+    try:
+        with open(CONF) as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_conf(d):
+    os.makedirs(os.path.dirname(CONF), exist_ok=True)
+    with open(CONF + ".tmp", "w") as f:
+        json.dump(d, f, ensure_ascii=False, indent=1)
+    os.replace(CONF + ".tmp", CONF)
+
+
+def day_text(day):
+    y, m, d = day.split("-")
+    return f"{int(d)} {MONTHS[int(m) - 1]} {y}"
+
+
+def e(x):
+    return html.escape(str(x if x not in (None, "") else "–"))
+
+
+def public(text):
+    """Skrót testu bez adresów MAC."""
+    return re.sub(r"\b(?:[0-9a-f]{2}:){5}[0-9a-f]{2}\b", "", str(text), flags=re.I).replace(" ·  · ", " · ").strip(" ·")
+
+
+def port_of(r):
+    return " · ".join(x for x in (r.get("switch"), r.get("port")) if x)
+
+
+def head(text, size, top, new_page=False):
+    """Nagłówek; h1–h3 Qt skaluje po swojemu, więc zwykły akapit z podanym rozmiarem."""
+    brk = "page-break-before: always; " if new_page else ""
+    return (f"<p style='{brk}margin-top: {0 if new_page else top}px; margin-bottom: 14px;'>"
+            f"<span style='font-size: {size}pt; font-weight: 600;'>{text}</span></p>")
+
+
+def build_html(recs, day, client, author):
+    recs = sorted(recs, key=lambda r: r["time"])
+    n = {s: sum(r["status"] == s for r in recs) for s in COLOR}
+    H = [head("Raport z pomiarów sieci LAN", 18, 0), "<table cellpadding='3'>"]
+    for k, v in (("Klient / obiekt", client), ("Data pomiarów", day_text(day)), ("Wykonawca", author)):
+        if v:
+            H.append(f"<tr><td><span class='m'>{k}:</span></td><td><b>{e(v)}</b></td></tr>")
+    H.append("</table>" + head("Podsumowanie", 12, 40) + "<p>Sprawdzone gniazda: <b>%d</b>" % len(recs))
+    H += [f" · <span style='color:{COLOR[s]}'><b>{n[s]}</b> {WORD[s]}</span>" for s in COLOR if n[s]]
+    H.append("</p>")
+    if not all(r.get("clock_ok", True) for r in recs):
+        H.append("<p class='m'>Zegar testera nie był ustawiony przy części pomiarów – data i godzina mogą być błędne.</p>")
+    net, lan = any(pomiary.speed_text(r, "internet") for r in recs), any(pomiary.speed_text(r, "lan") for r in recs)
+    heads = ["Gniazdo", "Godz.", "Wynik", "Łącze", "Przełącznik i port"] + ["Internet"] * net + ["Sieć lokalna"] * lan + ["Uwagi"]
+    H.append("<table class='t' width='100%' style='border-collapse: collapse; border-color: #c4ccd4;' cellspacing='0' cellpadding='5' border='1'><thead><tr>" +
+             "".join(f"<th align='left' bgcolor='#e8edf3'>{h}</th>" for h in heads) + "</tr></thead>")
+    for r in recs:
+        row = [f"<b>{e(r['name'])}</b>", r["time"][11:16], f"<span style='color:{COLOR[r['status']]}'><b>{r['status']}</b></span>",
+               e(r["speed"] and r["speed"] + " Mb/s"), e(port_of(r))]
+        row += [e(pomiary.speed_text(r, "internet"))] * net + [e(pomiary.speed_text(r, "lan"))] * lan + [e(r.get("note"))]
+        H.append("<tr>" + "".join(f"<td>{c}</td>" for c in row) + "</tr>")
+    H.append("</table>")
+
+    bad = [(r, x) for r in recs for x in r["results"] if x and x["status"] in ("UWAGA", "BŁĄD")]
+    if bad:
+        H.append(head("Co wymaga uwagi", 12, 50))
+        for r, x in bad:
+            H.append(f"<p><span style='color:{COLOR[x['status']]}'><b>{x['status']}</b></span> · <b>{e(r['name'])}</b> · "
+                     f"{e(TESTS.get(x['name'], x['name']))}: {e(public(x['summary']))}</p>")
+
+    for i, r in enumerate(recs):                       # po trzy gniazda na stronę, żeby tabele się nie dzieliły
+        if i == 0:
+            H.append(head("Wyniki szczegółowe", 12, 0, new_page=True))
+        H.append(head(f"{e(r['name'])} <span style='color:{COLOR[r['status']]}'>· {r['status']}</span>", 10, 45,
+                      new_page=bool(i and i % 3 == 0)))
+        rows = [(TESTS.get(x["name"], x["name"]), x["status"], public(x["summary"])) for x in r["results"] if x]
+        for label, text in (("Prędkość internetu", pomiary.speed_text(r, "internet")),
+                            ("Prędkość w sieci lokalnej", pomiary.speed_text(r, "lan")), ("Długi test ciągłości", pomiary.ping_text(r)),
+                            ("Uwagi", r.get("note"))):
+            if text:
+                rows.append((label, "", text))
+        H.append("<table class='t' width='100%' style='border-collapse: collapse; border-color: #c4ccd4;' cellspacing='0' cellpadding='2' border='1'>")
+        for label, st, text in rows:
+            H.append(f"<tr><td width='28%'>{e(label)}</td><td width='14%'><span style='color:{COLOR.get(st, '#57606a')}'>{st}</span></td>"
+                     f"<td width='58%'>{e(text)}</td></tr>")
+        H.append("</table>")
+        outs = ((r.get("extra") or {}).get("ping") or {}).get("outages") or []
+        if outs:
+            H.append("<p class='m'>Przerwy: " + "; ".join(
+                f"{o['start'][11:]} – {pomiary.fmt_long(o['seconds'])} ({e(o['cause'])})" for o in outs[:20]) +
+                (f"; i {len(outs) - 20} kolejnych" if len(outs) > 20 else "") + "</p>")
+    H.append("<p class='m'><br>Pomiary sprawdzają działanie sieci na gnieździe w chwili testu. "
+             "Raport nie jest certyfikatem okablowania według norm ISO/IEC 11801 ani TIA‑568.</p>")
+    return "".join(H)
+
+
+CSS = """p { margin-top: 3px; margin-bottom: 3px; } .m { color: #57606a; } .t td, .t th { font-size: 8pt; }"""
+
+
+def build(recs, day, client, author, path):
+    """Tworzy PDF A4; zwraca liczbę stron."""
+    tmp = path + ".tmp"
+    w = QPdfWriter(tmp)
+    w.setResolution(DPI)
+    w.setPageLayout(QPageLayout(QPageSize(QPageSize.PageSizeId.A4), QPageLayout.Orientation.Portrait, QMarginsF(15, 14, 15, 12),
+                                QPageLayout.Unit.Millimeter))
+    w.setTitle("Raport z pomiarów sieci LAN" + (f" – {client}" if client else ""))
+    w.setCreator("lantester")
+    page = QRectF(0, 0, w.width(), w.height())
+    foot_h = DPI * 0.3
+    body = QSizeF(page.width(), page.height() - foot_h)
+    doc = QTextDocument()
+    doc.documentLayout().setPaintDevice(w)
+    doc.setDocumentMargin(0)
+    base = QFont("DejaVu Sans")
+    base.setPointSizeF(9)
+    doc.setDefaultFont(base)
+    doc.setDefaultStyleSheet(CSS)
+    doc.setHtml(build_html(recs, day, client, author))
+    doc.setPageSize(body)
+    n = doc.pageCount()
+    p = QPainter(w)
+    if not p.isActive():
+        raise OSError(5, "nie można utworzyć pliku")
+    foot = QFont("DejaVu Sans")
+    foot.setPointSizeF(7.5)
+    for i in range(n):
+        if i:
+            w.newPage()
+        p.save()
+        p.translate(0, -i * body.height())
+        ctx = QAbstractTextDocumentLayout.PaintContext()
+        ctx.clip = QRectF(0, i * body.height(), body.width(), body.height())
+        pal = QPalette()                               # ciemny motyw aplikacji nie może trafić na papier
+        pal.setColor(QPalette.ColorRole.Text, QColor("#1f2328"))
+        ctx.palette = pal
+        p.setClipRect(ctx.clip)
+        doc.documentLayout().draw(p, ctx)
+        p.restore()
+        p.setFont(foot)
+        p.setPen(QColor("#57606a"))
+        r = QRectF(0, page.height() - foot_h * 0.7, page.width(), foot_h * 0.7)
+        p.drawText(r, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignBottom, " · ".join(x for x in (client, day_text(day)) if x))
+        p.drawText(r, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignBottom, f"strona {i + 1} z {n}")
+    p.end()
+    with open(tmp, "rb") as f:
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+    return n
+
+
+def create(day, client, author):
+    """Raport z gniazd danego dnia, zapisany obok nich. Zwraca (ścieżka, liczba gniazd, liczba stron)."""
+    recs = [r for r in pomiary.load(100000) if r["time"].startswith(day)]
+    if not recs:
+        raise OSError(2, "brak gniazd z tego dnia")
+    name = "raport_" + (pomiary.slug(client) if client else time.strftime("%H%M%S")) + f"_{day}.pdf"
+    path = os.path.join(pomiary.BASE, day, name)
+    n = build(recs, day, client, author, path)
+    pomiary.unmark_sent(path)
+    return path, len(recs), n

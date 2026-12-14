@@ -42,6 +42,7 @@ from PySide6.QtWidgets import (
 import dlugi_ping
 import nagrywanie
 import pomiary
+import raport_pdf
 from pomiary import fmt_long
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -1031,7 +1032,8 @@ class SocketsPage(ListPage):
     def __init__(self, app):
         super().__init__(app, "Gniazda")
         self.foot.hide()
-        foot, (self.send_btn,) = button_footer("Enter: szczegóły  Esc: wstecz", ("Wyślij na GitHub (W)", app.send_sockets))
+        foot, (self.note_btn, self.pdf_btn, self.send_btn) = button_footer(
+            "Enter: szczegóły", ("Uwagi (U)", app.ask_note), ("Raport PDF (P)", app.ask_report), ("Wyślij na GitHub (W)", app.send_sockets))
         self.layout().addWidget(foot)
 
     def show_records(self, recs):
@@ -1049,11 +1051,15 @@ class SocketsPage(ListPage):
                     r["time"][11:16] if r["time"].startswith(today) else r["time"][8:10] + "." + r["time"][5:7]
                     + " " + r["time"][11:16], r["switch"], r["port"], r["ip"],
                     "+ " + ", ".join(more) if more else "",
+                    r.get("note"),
                     "wysłane" if r["sent"] else "niewysłane") if x)})
         self.set_items(f"Dziś: <b>{n}</b> · razem: {len(recs)} · " +
                        (f"do wysłania: <b>{wait}</b>" if wait else "wszystko wysłane"),
                        items, self.app.open_socket, "")
-        self.send_btn.setEnabled(bool(wait))
+        pdfs = len(pomiary.unsent_pdfs())
+        self.send_btn.setEnabled(bool(wait or pdfs))
+        for b in (self.note_btn, self.pdf_btn):
+            b.setEnabled(bool(recs))
 
 
 class NamePage(QWidget):
@@ -1093,6 +1099,70 @@ class NamePage(QWidget):
         self.edit.setText(name)
         self.edit.selectAll()                     # pisanie od razu zastępuje podpowiedź
         self.edit.setFocus()
+
+
+class FormPage(QWidget):
+    """Kilka pól do wpisania; Enter przechodzi dalej, na ostatnim polu zatwierdza."""
+
+    def __init__(self, app):
+        super().__init__()
+        self.setObjectName("page")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        self.bar = TopBar("", on_back=self.cancel)
+        lay.addWidget(self.bar)
+        box = QVBoxLayout()
+        box.setContentsMargins(24, 16, 24, 8)
+        box.setSpacing(8)
+        self.info = QLabel("")
+        self.info.setWordWrap(True)
+        self.info.setStyleSheet(f"color:{MUTED}; font-size:13px;")
+        box.addWidget(self.info)
+        self.rows = []
+        for _ in range(2):
+            lab, ed = QLabel(""), QLineEdit()
+            ed.setStyleSheet(f"QLineEdit {{ font:17px '{MONO}'; padding:7px; background:{PANEL2}; color:{TEXT};"
+                             f" border:1px solid #2d3743; border-radius:6px; }} QLineEdit:focus {{ border-color:{ACCENT}; }}")
+            box.addWidget(lab)
+            box.addWidget(ed)
+            self.rows.append((lab, ed))
+        box.addStretch()
+        lay.addLayout(box, 1)
+        foot, (self.ok_btn,) = button_footer("Enter: dalej  Esc: rezygnuj", ("", self.submit))
+        lay.addWidget(foot)
+        self.on_ok = self.on_cancel = None
+
+    def ask(self, title, info, fields, ok, on_ok, on_cancel):
+        self.bar.title.setText(title)
+        self.info.setText(info)
+        self.ok_btn.setText(ok)
+        self.on_ok, self.on_cancel = on_ok, on_cancel
+        for i, (lab, ed) in enumerate(self.rows):
+            show = i < len(fields)
+            lab.setVisible(show)
+            ed.setVisible(show)
+            if show:
+                lab.setText(fields[i][0])
+                ed.setMaxLength(fields[i][2])
+                ed.setText(fields[i][1])
+        self.n = len(fields)
+
+    def focus(self):
+        self.rows[0][1].setFocus()
+        self.rows[0][1].end(False)
+
+    def enter(self):
+        if self.n > 1 and not self.rows[1][1].hasFocus():
+            self.rows[1][1].setFocus()
+        else:
+            self.submit()
+
+    def submit(self):
+        self.on_ok(*(" ".join(ed.text().split()) for _, ed in self.rows[:self.n]))
+
+    def cancel(self):
+        self.on_cancel()
 
 
 class PingChart(QWidget):
@@ -1887,13 +1957,14 @@ class App(QMainWindow):
         self.list_page = ListPage(self, "")
         self.pw_page = PasswordPage(self)
         self.name_page, self.sockets_page = NamePage(self), SocketsPage(self)
+        self.form_page, self.pdf_rec = FormPage(self), None      # pdf_rec: ostatni raport, do skopiowania na pendrive
         self.ping_page, self.speed_page, self.ping_back = PingPage(self), SpeedPage(self), None
         self.record_page, self.recordings_page = RecordPage(self), RecordingsPage(self)
         self.name_for = self.name_back = None      # zapisywany wynik i strona, na którą wrócić
         self.sending = False
         for p in (self.home, self.results_page, self.detail, self.msg, self.wifi_menu,
                   self.list_page, self.pw_page, self.name_page, self.sockets_page, self.ping_page, self.speed_page,
-                  self.record_page, self.recordings_page):
+                  self.record_page, self.recordings_page, self.form_page):
             self.stack.addWidget(p)
         self.kind = "lan"
         self.bg = Bg()
@@ -2760,6 +2831,8 @@ class App(QMainWindow):
                             ("Prędkość w sieci", pomiary.speed_text(r, "lan")), ("Długi ping", pomiary.ping_text(r))):
             if text:
                 det[label] = text
+        if r.get("note"):
+            det = {"Uwagi": r["note"], **det}
         outs = ((r.get("extra") or {}).get("ping") or {}).get("outages")
         if outs:
             det["outages"] = "\n".join(f"{o['start'][11:]}  {fmt_long(o['seconds']):<12}{o['cause']}" for o in outs[::-1])
@@ -2770,6 +2843,74 @@ class App(QMainWindow):
 
     def back_to_sockets(self):
         self.stack.setCurrentWidget(self.sockets_page)
+
+    # --- uwagi i raport PDF
+    def ask_note(self):
+        sp = self.sockets_page
+        if not sp.rows:
+            return
+        r, i = sp.payloads[sp.current()], sp.current()
+
+        def done(text):
+            try:
+                pomiary.set_note(r["path"], text)
+                self.show_overlay("Zapisano uwagi" if text else "Usunięto uwagi", 1500)
+            except (OSError, ValueError) as e:
+                self.show_overlay(f"Nie udało się zapisać\n{e}", 4000)
+            self.back_to_list(i)
+        self.form_page.ask("Uwagi do gniazda", f"<b>{html.escape(r['name'])}</b> · {r['time'][:16]}<br>"
+                           "Np. wynik z Fluke: „mapa żył OK, 23 m”. Trafi do raportu PDF.",
+                           [("Uwagi:", r.get("note") or "", 120)], "Zapisz", done, lambda: self.back_to_list(i))
+        self.stack.setCurrentWidget(self.form_page)
+        self.form_page.focus()
+
+    def ask_report(self):
+        sp = self.sockets_page
+        if not sp.rows:
+            return
+        i, day, conf = sp.current(), sp.payloads[sp.current()]["time"][:10], raport_pdf.load_conf()
+        n = sum(r["time"].startswith(day) for r in sp.payloads)
+
+        def done(client, author):
+            self.show_overlay("Tworzę raport…", 0)
+            QApplication.processEvents()
+            try:
+                raport_pdf.save_conf({**conf, "wykonawca": author, "klient": client})
+                path, socks, pages = raport_pdf.create(day, client, author)
+            except OSError as e:
+                self.show_overlay(f"Nie udało się utworzyć raportu\n{e.strerror}", 5000, danger=True)
+                return
+            self.pdf_rec = {"path": path, "file": os.path.basename(path), "size": os.path.getsize(path)}
+            log_event(f"raport PDF: {self.pdf_rec['file']}, gniazda {socks}, strony {pages}")
+            self.back_to_list(i)
+            self.show_overlay(f"Raport gotowy · gniazda: {socks} · strony: {pages}\nK: na pendrive   W: wyślij na GitHub", 8000)
+        self.form_page.ask("Raport PDF", f"Gniazda z dnia <b>{raport_pdf.day_text(day)}</b>: {n}. Inny dzień: wybierz gniazdo z tego dnia.",
+                           [("Klient / obiekt:", conf.get("klient", ""), 60), ("Wykonawca (tester zapamięta):", conf.get("wykonawca", ""), 60)],
+                           "Utwórz raport", done, lambda: self.back_to_list(i))
+        self.stack.setCurrentWidget(self.form_page)
+        self.form_page.focus()
+
+    def back_to_list(self, i=0):
+        sp = self.sockets_page
+        sp.show_records(pomiary.load())
+        self.back_to_sockets()
+        if sp.rows:
+            sp.rows[min(i, len(sp.rows) - 1)].setFocus()
+
+    def copy_report(self):
+        rec = self.pdf_rec
+        if not rec or self.sending:
+            self.show_overlay("Najpierw utwórz raport (P)", 2500)
+            return
+        self.sending = True
+        self.show_overlay("Kopiuję na pendrive…\nnie wyjmuj go", 0)
+
+        def done(res):
+            self.sending = False
+            code, text = (1, f"Błąd: {res}") if isinstance(res, Exception) else res
+            log_event("pendrive: " + text.replace("\n", " · "))
+            self.show_overlay(text, 4000 if code == 0 else 6000, danger=bool(code))
+        self.run_bg(lambda: nagrywanie.copy_to_usb(rec), done)
 
     def send_sockets(self):
         if self.sending or not self.sockets_page.send_btn.isEnabled():
@@ -3141,6 +3282,14 @@ class App(QMainWindow):
                 self.name_entered()               # tu, nie w polu: pole puściłoby Enter dalej, do kafelka LAN
                 return True
             return False                          # resztę klawiszy dostaje pole nazwy
+        if cur is self.form_page:
+            if k == Qt.Key.Key_Escape:
+                cur.cancel()
+                return True
+            if k in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+                cur.enter()
+                return True
+            return False                          # resztę klawiszy dostają pola
         if cur is self.sockets_page:
             sp = self.sockets_page
             if k in (Qt.Key.Key_Down, Qt.Key.Key_Up):
@@ -3151,6 +3300,12 @@ class App(QMainWindow):
                 self.go_home()
             elif k == Qt.Key.Key_W:
                 self.send_sockets()
+            elif k == Qt.Key.Key_U:
+                self.ask_note()
+            elif k == Qt.Key.Key_P:
+                self.ask_report()
+            elif k == Qt.Key.Key_K:
+                self.copy_report()
             else:
                 return False
             return True

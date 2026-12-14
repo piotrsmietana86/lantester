@@ -87,17 +87,44 @@ def save(name, when, duration_s, results, clock_ok=True, extra=None):
     rec = {"name": name, "time": when, "clock_ok": clock_ok, "duration_s": duration_s,
            **summarize(results), "results": results, "extra": extra or {}}
     path = os.path.join(folder, f"{ident}_{slug(name)}.json")
+    for old in os.listdir(folder):                        # uwagi wpisane wcześniej zostają
+        if old.startswith(ident + "_") and old.endswith(".json"):
+            try:
+                with open(os.path.join(folder, old)) as f:
+                    rec["note"] = json.load(f).get("note") or ""
+            except (OSError, ValueError):
+                pass
+    _write(path, rec)
+    for old in os.listdir(folder):
+        if old.startswith(ident + "_") and os.path.join(folder, old) != path:
+            os.remove(os.path.join(folder, old))
+    unmark_sent(path)
+    return path
+
+
+def _write(path, rec):
     tmp = path + ".tmp"
     with open(tmp, "w") as f:
         json.dump(rec, f, ensure_ascii=False, indent=1)
         f.flush()
         os.fsync(f.fileno())
     os.replace(tmp, path)
-    for old in os.listdir(folder):
-        if old.startswith(ident + "_") and os.path.join(folder, old) != path:
-            os.remove(os.path.join(folder, old))
+
+
+def set_note(path, text):
+    """Uwagi do zapisanego gniazda, np. wynik z innego przyrządu."""
+    with open(path) as f:
+        rec = json.load(f)
+    rec["note"] = text
+    _write(path, rec)
     unmark_sent(path)
-    return path
+
+
+def unsent_pdfs():
+    sent = sent_set()
+    days = [d for d in os.listdir(BASE) if DAY.fullmatch(d)] if os.path.isdir(BASE) else []
+    return [p for d in days for f in os.listdir(os.path.join(BASE, d)) if f.endswith(".pdf")
+            for p in [f"{d}/{f}"] if p not in sent]
 
 
 def load(limit=300):
@@ -171,7 +198,7 @@ def day_table(day, recs):
          "|---" * (8 + len(more)) + "|"]
     for r in sorted(recs, key=lambda r: r["time"]):
         icon = {"OK": "✅", "UWAGA": "⚠️", "BŁĄD": "❌"}[r["status"]]
-        notes = ["błąd: " + x for x in r["fail"]] + ["uwaga: " + x for x in r["warn"]]
+        notes = ([r["note"]] if r.get("note") else []) + ["błąd: " + x for x in r["fail"]] + ["uwaga: " + x for x in r["warn"]]
         if not r.get("clock_ok", True):
             notes.append("zegar testera nie był ustawiony")
         L.append(f"| {r['time'][11:16]} | **{c(r['name'])}** | {c(r['switch'] or r['switch_mac'])} | {c(r['port'])} | "
@@ -198,11 +225,12 @@ def send():
     """Zwraca (kod, komunikat): 0 = wysłane."""
     recs = load(100000)
     todo = [r for r in recs if not r["sent"]]
-    if not todo:
+    pdfs = unsent_pdfs()
+    if not todo and not pdfs:
         return 0, "Wszystko jest już wysłane"
     if not os.path.isdir(os.path.join(REPO_DIR, ".git")):
         return 1, "Brak repozytorium raportów na testerze (report_setup.sh, potem report.sh)"
-    for day in sorted({r["time"][:10] for r in todo}):
+    for day in sorted({r["time"][:10] for r in todo} | {p[:10] for p in pdfs}):
         dst = os.path.join(REPO_DIR, "pomiary", day)
         os.makedirs(dst, exist_ok=True)
         mine = [r for r in recs if r["time"][:10] == day]
@@ -213,12 +241,15 @@ def send():
                 os.remove(os.path.join(dst, old))
         for r in mine:
             shutil.copyfile(r["path"], os.path.join(dst, os.path.basename(r["path"])))
+        for p in pdfs:
+            if p[:10] == day:
+                shutil.copyfile(os.path.join(BASE, p), os.path.join(dst, p[11:]))
         with open(os.path.join(dst, "README.md"), "w") as f:
             f.write(day_table(day, mine))
     _git("add", "-A", "pomiary")
     if _git("diff", "--cached", "--quiet", "--", "pomiary")[0]:
         rc, out = _git("-c", "user.name=lan-tester", "-c", "user.email=lan-tester@localhost", "commit", "-qm",
-                       f"Pomiary gniazd: {len(todo)}", "--", "pomiary")
+                       f"Pomiary gniazd: {len(todo)}, raporty PDF: {len(pdfs)}", "--", "pomiary")
         if rc:
             return 1, "Nie udało się przygotować wysyłki: " + out[-150:]
     # Kabel może być w sieci bez internetu – wtedy druga próba idzie przez Wi-Fi.
@@ -231,8 +262,8 @@ def send():
         except subprocess.TimeoutExpired:
             rc = 1
         if rc == 0:
-            _write_sent({os.path.relpath(r["path"], BASE) for r in recs})
-            return 0, f"Wysłano na GitHub: {len(todo)}"
+            _write_sent(sent_set() | {os.path.relpath(r["path"], BASE) for r in recs} | set(pdfs))
+            return 0, "Wysłano na GitHub\n" + ", ".join(x for x in (f"gniazda: {len(todo)}" if todo else "", f"raporty PDF: {len(pdfs)}" if pdfs else "") if x)
     return 1, "Nie udało się połączyć z GitHubem\nwepnij kabel z internetem – wyniki czekają"
 
 
