@@ -141,6 +141,7 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
 - **Nagrywanie** (`nagrywanie.py`): `tcpdump -Z piotr` oddaje roota zaraz po otwarciu karty, dlatego da się go zatrzymać bez sudo; polecenie w
   `tcpdump_cmd` musi być identyczne z regułą sudoers. Koniec przy 1 GB, 24 h albo < 3 GB wolnego. Wydajność (iperf3 w `ip netns` na testerze,
   8 s): do 300 Mb/s bez strat, 400 Mb/s ok. 11% zgubionych. Zwykły port switcha pokazuje tylko ruch testera i rozgłoszenia.
+  Pendrive otwiera się tylko z aplikacji uruchomionej z autostartu (sesja przy ekranie); uruchomiona przez SSH nie ma zgody polkit.
   **Nagrania zawierają cudzy ruch – nie wysyłać na GitHub** (żaden skrypt tego nie robi).
 - **GUI da się obejrzeć na laptopie** bez testera: `QT_QPA_PLATFORM=offscreen` + PySide6 (koło z PyPI) i `w.grab().save()`.
 - „drop rx” to zwykle nieobsługiwane protokoły, nie błędy łącza.
@@ -153,6 +154,7 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
   kalibracja 97,4 jedn./m. Piotr robi kabel 10 m → pomiary: koniec wolny, koniec w switchu,
   powtórka; potem kafelek „Kabel (TDR)” uruchamiany, gdy nie ma linku.
 - **Wi-Fi**: test porównawczy z siecią `zdenki` (WPA3, nie wirtualny AP) vs `zdenki-smarthome`.
+- **Pendrive**: sprawdzić kopiowanie nagrania na prawdziwy pendrive (dotąd tylko wykrywanie na sucho i zgoda polkit).
 - **IPv6 na żywo**: sprawdzić test w prawdziwej sieci z IPv6 (dotąd tylko symulacja w `ip netns`); Piotr zapisze tam gniazdo.
 - **Bateria**: ekran gaśnie po 3 min bez dotykania, tylko na baterii (`check_idle`, `IDLE_DARK_S`); budzi klawisz, dotyk (czytany wprost z
   `/dev/input`), zmiana linku, każdy komunikat i ładowarka. Długi ping idzie dalej po ciemku. Zmierzone 2026-12-14 skokami napięcia (5× wł./wył., całość ok. 187 mV ≈ 6 W): ekran 39 mV (21%),
