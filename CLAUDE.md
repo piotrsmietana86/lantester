@@ -142,7 +142,9 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
   kalibracja 97,4 jedn./m. Piotr robi kabel 10 m → pomiary: koniec wolny, koniec w switchu,
   powtórka; potem kafelek „Kabel (TDR)” uruchamiany, gdy nie ma linku.
 - **Wi-Fi**: test porównawczy z siecią `zdenki` (WPA3, nie wirtualny AP) vs `zdenki-smarthome`.
-- **Bateria**: oszczędzanie energii. Zmierzone 2026-12-14 skokami napięcia (5× wł./wył., całość ok. 187 mV ≈ 6 W): ekran 39 mV (21%),
+- **Ręczny wyłącznik Wi-Fi** (dłuższa praca o ok. 20 min; do zrobienia). Wi-Fi domyślnie zostaje włączone – przez nie jest zdalny dostęp.
+- **Bateria**: ekran gaśnie po 3 min bez dotykania, tylko na baterii (`check_idle`, `IDLE_DARK_S`); budzi klawisz, dotyk (czytany wprost z
+  `/dev/input`), zmiana linku, każdy komunikat i ładowarka. Długi ping idzie dalej po ciemku. Zmierzone 2026-12-14 skokami napięcia (5× wł./wył., całość ok. 187 mV ≈ 6 W): ekran 39 mV (21%),
   Wi-Fi 15 mV (8%), Bluetooth < 1%, LAN 1000→100 6 mV (3%), LAN bez kabla 16 mV (9%), procesor 100% +194 mV (pobór ×2).
 - **Całkowite odcięcie zasilania przy zamykaniu systemu** (do zrobienia, wymaga lutowania): transoptor PC817 równolegle do przycisku,
   dioda przez 330 Ω z GPIO17 (pin 11) do masy (pin 9); skrypt w `/usr/lib/systemd/system-shutdown/` tylko dla `poweroff` robi dwa kliknięcia

@@ -18,6 +18,7 @@ Testy wykonuje lan_autotest.py jako root (przez regułę sudo z install.sh),
 a ten program działa jako zwykły użytkownik i tylko wyświetla wyniki.
 """
 
+import glob
 import html
 import json
 import os
@@ -53,6 +54,7 @@ BAT_WARN, BAT_CRIT, BAT_CRIT_V = 15, 8, 3.40   # %, %, V (przy 5% zasilanie pada
 BAT_CHARGE_V = 3.60
 BAT_FULL = 92                          # tyle pokazuje miernik przy naprawdę pełnej baterii (ładowarka kończy na 4,18 V)
 SHUTDOWN_COUNTDOWN_S = 30
+IDLE_DARK_S = 180                      # na baterii ekran gaśnie po tylu sekundach bez dotykania (21% poboru)
 DARK_NOTICE_S, DARK_S = 4, 30          # komunikat, potem wygaszony ekran (skan Bluetooth)
 DARK_WIFI_S = 60                       # test Wi-Fi: ekran wraca po pomiarach, najpóźniej po tym czasie
 WIFI_L34 = range(7, 12)                # testy Wi-Fi czułe na zakłócenia: Adres IP … Porty TCP
@@ -1648,7 +1650,8 @@ class App(QMainWindow):
         self.bg.done.connect(lambda cb, res: cb(res))
         self.scan_proc = None
         self.dark = self.dark_pending = False      # ekran wygaszony / zaraz zgaśnie
-        self.woke_at = 0.0
+        self.woke_at, self.active_at = 0.0, time.monotonic()
+        self.dark_v = self.touch_notifier = None   # napięcie w chwili wygaszenia z bezczynności
         self.dark_go = self.dark_cancel = None
         self.notice_timer = QTimer(self)
         self.notice_timer.setSingleShot(True)
@@ -1865,24 +1868,68 @@ class App(QMainWindow):
         else:
             self.dark_go()
 
-    def screen_off(self, seconds):
+    def screen_off(self, seconds=None):
+        """Wygasza ekran na podany czas; bez czasu – do dotyku, klawisza albo zdarzenia."""
         try:
             # bezpiecznik: ekran wróci, nawet gdyby aplikacja w tym czasie padła
+            wait = f"sleep {seconds + 5}" if seconds else f"while kill -0 {os.getpid()}; do sleep 5; done"
             self.dark_guard = subprocess.Popen(
-                ["sh", "-c", f"sleep {seconds + 5}; wlopm --on '*'"], start_new_session=True,
+                ["sh", "-c", f"{wait}; wlopm --on '*'"], start_new_session=True,
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             if subprocess.run(["wlopm", "--off", "*"], capture_output=True, timeout=5).returncode:
                 return
         except (OSError, subprocess.SubprocessError):
             return                                 # bez wygaszania skan też działa, tylko słabiej
         self.dark = True
-        self.dark_timer.start(seconds * 1000)
+        self.listen_touch()
+        if seconds:
+            self.dark_timer.start(seconds * 1000)
+
+    def listen_touch(self):
+        """Przy wygaszonym ekranie system może nie przekazywać dotyku, więc czytamy go wprost z urządzenia."""
+        if self.touch_notifier:
+            return
+        for p in glob.glob("/sys/class/input/event*/device/name"):
+            try:
+                with open(p) as f:
+                    if "Goodix" not in f.read():
+                        continue
+                self.touch_fd = os.open("/dev/input/" + p.split("/")[4], os.O_RDONLY | os.O_NONBLOCK)
+            except OSError:                        # bez uprawnień zostaje klawiatura
+                continue
+            self.touch_notifier = QSocketNotifier(self.touch_fd, QSocketNotifier.Type.Read, self)
+            self.touch_notifier.activated.connect(self.on_touch)
+            return
+
+    def on_touch(self, *_):
+        try:
+            os.read(self.touch_fd, 4096)
+        except OSError:
+            return
+        self.screen_on()
+
+    def check_idle(self, busy):
+        """Na baterii, bez dotykania i bez trwającego testu ekran gaśnie. Długi ping może iść dalej po ciemku."""
+        now, b = time.monotonic(), SysStats._bat
+        if busy or self.blink_proc or self.speed_page.running():
+            self.active_at = now
+        elif not self.dark and now - self.active_at >= IDLE_DARK_S and b and b["rate"] < -10:
+            self.overlay.hide()
+            self.dark_v = b["v"]
+            self.screen_off()
+            self.active_at = now                   # gdyby wygaszenie się nie udało, następna próba dopiero za 3 min
 
     def screen_on(self):
         self.dark_timer.stop()
         if not self.dark:
             return
-        self.dark, self.woke_at = False, time.monotonic()
+        self.dark, self.woke_at, self.dark_v = False, time.monotonic(), None
+        self.active_at = self.woke_at
+        if self.touch_notifier:
+            self.touch_notifier.setEnabled(False)
+            self.touch_notifier.deleteLater()
+            self.touch_notifier = None
+            os.close(self.touch_fd)
         try:
             r = subprocess.run(["wlopm", "--on", "*"], capture_output=True, timeout=5)
             if r.returncode == 0:                  # bezpiecznik już zbędny (przerwałby następny skan)
@@ -1905,6 +1952,7 @@ class App(QMainWindow):
 
     def show_overlay(self, text, ms=4000, danger=False):
         self.screen_on()                           # każdy komunikat musi być widoczny
+        self.active_at = time.monotonic()
         bg, edge = ("#5c1e1b", "#f85149") if danger else (PANEL2, ACCENT)
         self.overlay.setStyleSheet(f"background:{bg}; color:{TEXT}; border:2px solid {edge};"
                                    " border-radius:10px; font-size:17px; font-weight:700; padding:12px;")
@@ -2018,6 +2066,9 @@ class App(QMainWindow):
             return
         up, at_home = self._carrier(), self.stack.currentWidget() is self.home
         quiet = at_home or self.ping_page.running() or self.speed_page.running()            # długi ping sam pokazuje wypięty kabel
+        if up != self.link_up:                     # ktoś jest przy testerze
+            self.screen_on()
+            self.active_at = time.monotonic()
         if up and not self.link_up:
             self._write_baseline("od podłączenia kabla")
             log_event("link w górę")
@@ -2051,6 +2102,7 @@ class App(QMainWindow):
             cur is self.detail and self.detail.back_cb == self.go_results)))
         busy = (self._running() or self.ping_page.running() or self.speed_page.running() or self.dark_pending or self.bt_live or self.shutdown_left is not None
                 or (self.scan_proc and self.scan_proc.state() != QProcess.ProcessState.NotRunning))
+        self.check_idle(busy and not self.ping_page.running())
         if self.lan_due and up and not self.wait_ip_until and lan_ctx and not busy:
             self.start_test("lan", show=not at_home)
         self.update_home()
@@ -2060,6 +2112,8 @@ class App(QMainWindow):
         b = SysStats.battery()
         if not b:
             return
+        if self.dark and self.dark_v and b["v"] > self.dark_v + 0.12:
+            self.screen_on()                       # podłączono ładowarkę
         state = bat_state(b["soc"], b["v"], b.get("rate_avg"))
         if state == "charging":
             self.bat_streak = 0
@@ -2707,6 +2761,7 @@ class App(QMainWindow):
     # --- klawiatura (filtr na całą aplikację: listy i przyciski nie "zjadają" klawiszy)
     def eventFilter(self, obj, e):
         if e.type() in (QEvent.Type.KeyPress, QEvent.Type.MouseButtonPress, QEvent.Type.TouchBegin):
+            self.active_at = time.monotonic()
             if self.dark or time.monotonic() - self.woke_at < 0.4:
                 self.screen_on()                   # ten dotyk / klawisz tylko budzi ekran
                 return True
