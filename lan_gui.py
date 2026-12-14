@@ -2542,21 +2542,26 @@ class App(QMainWindow):
         p.finished.connect(done)
         p.start("sudo", ["-n", "/usr/bin/python3", RADIO, *args])
 
-    def wifi_status_text(self):
+    def wifi_state(self):
+        """(stan NetworkManagera: 100 = połączone, 40–90 = łączy się, nazwa sieci, adres IP)"""
         try:
-            out = subprocess.run(["nmcli", "-t", "-f", "GENERAL.CONNECTION,IP4.ADDRESS",
+            out = subprocess.run(["nmcli", "-t", "-f", "GENERAL.STATE,GENERAL.CONNECTION,IP4.ADDRESS",
                                   "device", "show", WIFI_IF], capture_output=True, text=True,
                                  timeout=3).stdout
         except (OSError, subprocess.SubprocessError):
-            return "Stan Wi-Fi nieznany."
-        con = re.search(r"GENERAL.CONNECTION:(.*)", out)
-        ip = re.search(r"IP4.ADDRESS\[1\]:(\S+)", out)
+            return 0, "", ""
+        st, con, ip = (re.search(p, out) for p in (r"GENERAL.STATE:(\d+)", r"GENERAL.CONNECTION:(.*)",
+                                                   r"IP4.ADDRESS\[1\]:(\S+)"))
         con = con.group(1).strip() if con else ""
-        if (not con or con == "--") and time.monotonic() - self.radio_at < 12:
-            return "Wi-Fi: włączam i szukam znanej sieci…"
-        if not con or con == "--":
-            return "Wi-Fi: brak połączenia. Wybierz „Skan sieci”, żeby połączyć się z siecią."
-        return f"Wi-Fi połączone: {con}" + (f" · {ip.group(1)}" if ip else "")
+        return int(st.group(1)) if st else 0, "" if con == "--" else con, ip.group(1) if ip else ""
+
+    def wifi_status_text(self):
+        st, con, ip = self.wifi_state()
+        if st == 100:
+            return f"Wi-Fi połączone: {con}" + (f" · {ip}" if ip else "")
+        if 40 <= st < 100 or (self.radio and time.monotonic() - self.radio_at < 6):
+            return "Wi-Fi włączone, łączę się ze znaną siecią" + (f": {con}…" if con else "…")
+        return "Wi-Fi: brak połączenia. Wybierz „Skan sieci”, żeby połączyć się z siecią."
 
     # --- radio Wi-Fi: wyłączone, włączane tylko w trybie Wi-Fi (decyzja Piotra; ok. 8% poboru)
     def set_radio(self, on):
@@ -2589,11 +2594,12 @@ class App(QMainWindow):
         if not self.wifi_mode:                     # użytkownik wyszedł, zanim Wi-Fi wstało
             self.overlay.hide()
             return
-        if "połączone" in self.wifi_status_text() or since > (20 if need_net else 6):
+        st = self.wifi_state()[0]                  # w trakcie łączenia skan nic nie widzi, więc też czeka
+        if st == 100 or since > 25 or (since > (15 if need_net else 6) and not 40 <= st < 100):
             self.overlay.hide()
             go()
             return
-        self.show_overlay("Włączam Wi-Fi…\n" + ("czekam na połączenie ze znaną siecią" if need_net else "za chwilę skan"), 0)
+        self.show_overlay("Włączam Wi-Fi…\n" + ("czekam na połączenie ze znaną siecią (ok. 12 s)" if need_net else "za chwilę skan (ok. 12 s)"), 0)
         QTimer.singleShot(700, lambda: self.when_wifi_ready(need_net, go))
 
     def open_wifi(self):
