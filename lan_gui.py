@@ -32,8 +32,9 @@ import threading
 import time
 
 from PySide6.QtCore import QEvent, QLockFile, QObject, QProcess, QSize, QSocketNotifier, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QKeySequence, QPainter, QPen, QShortcut
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QKeyEvent, QKeySequence, QPainter, QPen, QShortcut
 from PySide6.QtWidgets import (
+    QAbstractButton,
     QApplication, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
     QListWidgetItem, QMainWindow, QPushButton, QScrollArea, QScroller,
     QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
@@ -111,7 +112,7 @@ QPushButton {{ background: {PANEL2}; border: 1px solid #2d3743; border-radius: 8
               padding: 6px 14px; }}
 QPushButton:pressed {{ background: #243246; }}
 QPushButton#back {{ background: transparent; border: none; color: {MUTED};
-                   font-size: 15px; padding: 6px 8px; }}
+                   font-size: 16px; padding: 6px 10px 6px 14px; }}
 QPushButton#tile {{ background: {PANEL}; border: 1px solid #2d3743; border-radius: 12px;
                    font-size: 26px; font-weight: 600; }}
 QPushButton#tile:focus {{ border: 2px solid {ACCENT}; background: {PANEL2}; outline: none; }}
@@ -461,10 +462,12 @@ class TopBar(QFrame):
         self.setObjectName("bar")
         self.setFixedHeight(40)
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(6, 0, 14, 0)
+        lay.setContentsMargins(0 if on_back else 6, 0, 14, 0)
+        self.on_back = on_back
         if on_back:
             b = QPushButton("‹ Wstecz")
             b.setObjectName("back")
+            b.setFixedHeight(40)                   # cała wysokość paska, do samego rogu ekranu
             b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             b.clicked.connect(on_back)
             lay.addWidget(b)
@@ -486,6 +489,14 @@ class TopBar(QFrame):
         t.timeout.connect(self.tick)
         t.start(2_000)
         self.tick()
+
+    def mousePressEvent(self, e):
+        e.accept()
+
+    def mouseReleaseEvent(self, e):
+        """Tytuł obok „Wstecz” też cofa – sam przycisk jest mały na palec."""
+        if self.on_back and not self.window().swiped and self.rect().contains(e.position().toPoint()) and e.position().x() < self.sys.x():
+            self.on_back()
 
     def tick(self):
         if not self.isVisible() and self.clock.text():
@@ -568,6 +579,7 @@ def touch_scroll(widget):
 # Szerokość tekstu na kafelkach (ekran 640 px minus marginesy i odstępy). Stała, bo test w tle wypełnia
 # kafelki, zanim ich strona zostanie pokazana i pozna swoje wymiary.
 TILE_TEXT_W, HOME_TEXT_W = 131, 166
+SWIPE_PX = 90                                       # tyle w poziomie (i najwyżej połowa tego w pionie) = gest „wstecz”
 
 
 class LanHomeTile(QPushButton):
@@ -2382,6 +2394,15 @@ class App(QMainWindow):
         self.ticker = QTimer(self)
         self.ticker.timeout.connect(self.update_state)
 
+        # gest „wstecz”: przesunięcie palcem w poziomie, w dowolną stronę
+        self.swipe_from, self.swiped = None, False
+        self.swipe_hint = QLabel("‹  wstecz", self)
+        self.swipe_hint.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.swipe_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.swipe_hint.setStyleSheet(f"background:{ACCENT}; color:#ffffff; font-size:18px; font-weight:700; border-radius:22px;")
+        self.swipe_hint.resize(130, 44)
+        self.swipe_hint.hide()
+
         QShortcut(QKeySequence("Ctrl+Q"), self, self.close)
         QApplication.instance().installEventFilter(self)
 
@@ -3805,9 +3826,45 @@ class App(QMainWindow):
                 if e.type() == QEvent.Type.KeyPress and e.key() == Qt.Key.Key_Escape:
                     self.notice_done(cancelled=True)
                 return True
+        if e.type() in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseMove, QEvent.Type.MouseButtonRelease):
+            self.track_swipe(obj, e)
         if e.type() == QEvent.Type.KeyPress and self.isActiveWindow():
             return self.handle_key(e)
         return False
+
+    def track_swipe(self, obj, e):
+        """Rozpoznaje gest „wstecz”. Zdarzenia okna przychodzą raz na ruch; te do widżetów służą tylko do skasowania kliknięcia."""
+        kind = e.type()
+        if not obj.isWindowType():
+            # podniesienie palca po geście nie może wcisnąć kafelka, na którym się skończył
+            if self.swiped and kind == QEvent.Type.MouseButtonRelease and isinstance(obj, QAbstractButton):
+                obj.setDown(False)
+            return
+        pos = e.position().toPoint()
+        if kind == QEvent.Type.MouseButtonPress:
+            cur = self.stack.currentWidget()
+            ok = cur is not self.home and self.shutdown_left is None and not isinstance(self.childAt(pos), QLineEdit)
+            self.swipe_from, self.swiped = pos if ok else None, False
+            return
+        if self.swipe_from is None:
+            return
+        d = pos - self.swipe_from
+        far = abs(d.x()) >= SWIPE_PX and abs(d.y()) <= abs(d.x()) / 2
+        if kind == QEvent.Type.MouseMove:
+            if far and not self.swipe_hint.isVisible():
+                self.swipe_hint.move((self.width() - 130) // 2, (self.height() - 44) // 2)
+                self.swipe_hint.raise_()
+            self.swipe_hint.setVisible(far)        # cofnięcie palca przed puszczeniem = rezygnacja
+            return
+        self.swipe_from = None
+        self.swipe_hint.hide()
+        if far:
+            self.swiped = True
+            QTimer.singleShot(0, self.swipe_back)  # najpierw niech przycisk pod palcem dostanie puszczenie
+
+    def swipe_back(self):
+        self.swiped = False
+        self.handle_key(QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Escape, Qt.KeyboardModifier.NoModifier))
 
     def handle_key(self, e):
         k, cur = e.key(), self.stack.currentWidget()

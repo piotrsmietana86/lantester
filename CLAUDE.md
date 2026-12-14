@@ -148,6 +148,8 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
   **Nagrania zawierają cudzy ruch – nie wysyłać na GitHub** (żaden skrypt tego nie robi).
 - **Szerokość okna**: zmienny tekst (nazwy producentów, switchy) w zwykłym `QLabel` poszerzał całe okno ponad 640 px i ucinał wszystkie ekrany – używać
   `ElideLabel`, `setWordWrap` albo polityki `Ignored` (2026-12-14).
+- **Gest „wstecz”** (prośba Piotra 2026-12-14): przesunięcie w poziomie ≥ 90 px w dowolną stronę = Esc (`track_swipe`), także z kafelka lub wiersza listy; cofa
+  też dotknięcie tytułu w pasku. Dotyk dochodzi jako mysz (labwc `mouseEmulation`).
 - **GUI da się obejrzeć na laptopie** bez testera: `QT_QPA_PLATFORM=offscreen` + PySide6 (koło z PyPI) i `w.grab().save()`.
 - **Zabezpieczenia** (decyzja Piotra 2026-12-14, robi je `install.sh`): SSH tylko kluczem, zapora `system/firewall.nft` (z zewnątrz tylko SSH; nowy
   nasłuch w aplikacji = dopisać regułę), wyłączone rpcbind/NFS, avahi nie ogłasza nazwy – **`lan-tester.local` już nie działa**, w `~/.ssh/config`
