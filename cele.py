@@ -160,6 +160,7 @@ def check_ping(ctx, ip):
 
 def tls(ctx, t, ip, verify):
     s, _ = connect(ctx, ip, t["port"])
+    s.settimeout(6)
     c = ssl.create_default_context()
     if not verify:                             # stare rejestratory i drukarki: własny certyfikat, dawne szyfry
         c.check_hostname, c.verify_mode = False, ssl.CERT_NONE
@@ -172,7 +173,18 @@ def tls(ctx, t, ip, verify):
         raise
 
 
+class Silent(Bad):
+    """Port otwarty, ale cisza – warto spróbować drugi raz (wolne urządzenie, zgubiony pakiet)."""
+
+
 def check_http(ctx, t, ip):
+    try:
+        return http_once(ctx, t, ip)
+    except Silent:
+        return http_once(ctx, t, ip)
+
+
+def http_once(ctx, t, ip):
     note, t0 = "", time.monotonic()
     private = ipaddress.ip_address(ip).is_private
     try:
@@ -198,7 +210,7 @@ def check_http(ctx, t, ip):
                     break
                 head += d
     except OSError:
-        raise Bad("port otwarty, ale strona nie odpowiada") from None
+        raise Silent("port otwarty, ale strona nie odpowiada") from None
     ms = (time.monotonic() - t0) * 1000
     m = re.match(rb"HTTP/\d(?:\.\d)? (\d{3})", head)
     if not m:
