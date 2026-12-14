@@ -443,6 +443,18 @@ class SysStats:
         return "&nbsp;&nbsp;".join(parts)
 
 
+class ElideLabel(QLabel):
+    """Jeden wiersz, który za długi kończy się „…” – zwykły QLabel poszerzałby całe okno poza ekran."""
+
+    def minimumSizeHint(self):
+        return QSize(0, super().minimumSizeHint().height())
+
+    def paintEvent(self, _):
+        q, r = QPainter(self), self.contentsRect()
+        q.drawText(r, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                   self.fontMetrics().elidedText(self.text(), Qt.TextElideMode.ElideRight, r.width()))
+
+
 class TopBar(QFrame):
     def __init__(self, title, on_back=None):
         super().__init__()
@@ -456,7 +468,7 @@ class TopBar(QFrame):
             b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             b.clicked.connect(on_back)
             lay.addWidget(b)
-        self.title = QLabel(title)
+        self.title = ElideLabel(title)
         self.title.setStyleSheet("font-size:17px; font-weight:600;")
         lay.addWidget(self.title)
         lay.addStretch()
@@ -834,7 +846,7 @@ class DetailPage(QWidget):
             if w:
                 w.deleteLater()
         self.hl.addWidget(pill(r["status"]))
-        info = QLabel(header or f"Warstwa {layer[1:]} · {r['summary']} · {fmt_dur(r.get('duration_s'))}")
+        info = ElideLabel(header or f"Warstwa {layer[1:]} · {r['summary']} · {fmt_dur(r.get('duration_s'))}")
         info.setStyleSheet(f"color:{MUTED}; font-size:13px; border:none;")
         self.hl.addWidget(info, 1)
 
@@ -1642,7 +1654,7 @@ class PingPage(QWidget):
             return
         self.dev = dev
         self.stats, self.buf, self.reported = dlugi_ping.Stats(bool(dev)), b"", None
-        self.bar.title.setText("Ping · " + dev["name"][:24] if dev else "Długi ping")
+        self.bar.title.setText("Ping · " + dev["name"] if dev else "Długi ping")
         self.gw.name = "Ping" if dev else "Brama"
         self.net.setVisible(not dev)
         self.save_btn.setVisible(not dev)
@@ -2314,6 +2326,7 @@ class App(QMainWindow):
         super().__init__()
         self.setWindowTitle("Tester sieci")
         self.stack = QStackedWidget()
+        self.stack.setMinimumSize(1, 1)            # za szeroka treść jednej strony nie może poszerzyć wszystkich
         self.setCentralWidget(self.stack)
         self.home = HomePage(self)
         self.results_page = ResultsPage(self)

@@ -146,6 +146,8 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
   8 s): do 300 Mb/s bez strat, 400 Mb/s ok. 11% zgubionych. Zwykły port switcha pokazuje tylko ruch testera i rozgłoszenia.
   Pendrive otwiera się tylko z aplikacji uruchomionej z autostartu (sesja przy ekranie); uruchomiona przez SSH nie ma zgody polkit.
   **Nagrania zawierają cudzy ruch – nie wysyłać na GitHub** (żaden skrypt tego nie robi).
+- **Szerokość okna**: zmienny tekst (nazwy producentów, switchy) w zwykłym `QLabel` poszerzał całe okno ponad 640 px i ucinał wszystkie ekrany – używać
+  `ElideLabel`, `setWordWrap` albo polityki `Ignored` (2026-12-14).
 - **GUI da się obejrzeć na laptopie** bez testera: `QT_QPA_PLATFORM=offscreen` + PySide6 (koło z PyPI) i `w.grab().save()`.
 - **Zabezpieczenia** (decyzja Piotra 2026-12-14, robi je `install.sh`): SSH tylko kluczem, zapora `system/firewall.nft` (z zewnątrz tylko SSH; nowy
   nasłuch w aplikacji = dopisać regułę), wyłączone rpcbind/NFS, avahi nie ogłasza nazwy – **`lan-tester.local` już nie działa**, w `~/.ssh/config`
