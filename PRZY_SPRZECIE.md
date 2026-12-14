@@ -1,0 +1,24 @@
+# Do sprawdzenia przy sprzęcie
+
+Rzeczy, których nie da się zrobić zdalnie. Dopisywać na bieżąco, zrobione skreślać z datą.
+
+## Szybkie (kilka minut)
+- [ ] **Pendrive**: nagranie (N → L → K) i raport PDF (G → P → K) na prawdziwy pendrive.
+- [ ] **Wysyłka raportu PDF** na GitHub (G → W) – dotąd tylko próba na laptopie.
+- [ ] **Dotyk na zgaszonym ekranie**: tester na baterii, 3 min bez dotykania, potem palec – ekran ma się zapalić.
+- [ ] **Własne cele** (C): dodać prawdziwy rejestrator (`adres:554`) i drukarkę, sprawdzić klawiszem R.
+- [ ] **Wi-Fi z wyborem sieci**: skan, połączenie z hasłem, test; po wyjściu Wi-Fi ma się wyłączyć.
+
+## Dłuższe
+- [ ] **Włączanie po zamknięciu systemu** (nowe ustawienia EEPROM): `sudo poweroff`, zielona dioda gaśnie, 2× przycisk, włączyć ponownie.
+  Przy okazji: co robi ekran, czy moduł zasilania sam się wyłączy, ile baterii ubywa przez kilka godzin.
+- [ ] **Prędkość 1 Gb/s**: laptop z iperf3 na kablu, klawisz T.
+- [ ] **TDR (długość kabla)**: kabel 10 m wpięty w tester, drugi koniec wolny; potem koniec w switchu. Kod jeszcze nie napisany.
+- [ ] **Wi-Fi**: porównanie sieci `zdenki` i `zdenki-smarthome`.
+
+## Lutowanie (odcięcie zasilania)
+- [ ] Zmierzyć napięcie na stykach przycisku (gdzie plus), zrobić zdjęcie, sprawdzić 2× klik z ładowarką.
+
+## Przy okazji u kogoś
+- [ ] Sieć z **IPv6** – test i zapis gniazda.
+- [ ] Switch **Cisco / Extreme** – czy pokazuje nazwę i port.

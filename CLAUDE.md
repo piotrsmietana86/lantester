@@ -150,6 +150,7 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
 - Raspberry Pi nie ma zegara RTC – czas startu pochodzi z ostatniego zapisu (fake-hwclock).
 
 ## Otwarte tematy (stan na 2026-12-14)
+- **Lista dla Piotra do zrobienia przy sprzęcie: `PRZY_SPRZECIE.md`** – dopisywać na bieżąco wszystko, czego nie da się sprawdzić zdalnie (prośba Piotra).
 - **Porównanie z testerami fabrycznymi** (Fluke i 4 inne), lista „możemy / wymaga elektroniki / nie da się”: `POROWNANIE.md` – nie szukać ponownie.
 - **Następne funkcje** (do uzgodnienia): test w wybranym VLAN-ie, IPv6 także w teście Wi-Fi.
   Zrobione: szczegóły DHCP, zewnętrzny IP/operator, traceroute, nazwy gniazd, długi ping z wykresem, prędkość (internet, iperf3), IPv6, nagrywanie ruchu (PCAP), raport PDF, własne cele testu.
