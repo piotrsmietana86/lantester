@@ -322,6 +322,7 @@ class SysStats:
             import fcntl
             fd = os.open(cls.BAT_BUS, os.O_RDWR)
             try:
+                fcntl.flock(fd, fcntl.LOCK_EX)                 # ten sam układ czyta battery_log.py z crona
                 fcntl.ioctl(fd, 0x0703, cls.BAT_ADDR)          # I2C_SLAVE
                 vcell = cls._reg16(fd, 0x02) * 78.125e-6        # V
                 soc = cls._reg16(fd, 0x04) / 256.0              # %
@@ -329,6 +330,8 @@ class SysStats:
                 crate = (crate - 0x10000 if crate & 0x8000 else crate) * 0.208   # %/h
             finally:
                 os.close(fd)
+            if not 2.5 < vcell < 4.5:
+                raise OSError("odczyt bez sensu")
             soc = max(0.0, min(100.0, soc))
             # lekkie wygładzenie, żeby procent nie skakał przy zmianach obciążenia
             if cls._bat and abs(cls._bat["soc"] - soc) < 5:

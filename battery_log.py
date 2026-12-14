@@ -19,11 +19,14 @@ def reg(fd, r):
 def battery():
     fd = os.open("/dev/i2c-1", os.O_RDWR)
     try:
+        fcntl.flock(fd, fcntl.LOCK_EX)        # aplikacja czyta ten sam układ; bez blokady rejestry się mieszały
         fcntl.ioctl(fd, 0x0703, 0x36)
         v = reg(fd, 0x02) * 78.125e-6
         soc = reg(fd, 0x04) / 256
         c = reg(fd, 0x16)
         c = (c - 0x10000 if c & 0x8000 else c) * 0.208
+        if not 2.5 < v < 4.5:
+            raise OSError("odczyt bez sensu")
         return soc, v, c
     finally:
         os.close(fd)
