@@ -25,6 +25,13 @@ Rzeczy, których nie da się zrobić zdalnie. Dopisywać na bieżąco, zrobione 
 ## Lutowanie (odcięcie zasilania)
 - [ ] Zmierzyć napięcie na stykach przycisku (gdzie plus), zrobić zdjęcie, sprawdzić 2× klik z ładowarką.
 
+## W toku
+- [ ] **Próba baterii** (start 2026-12-14 wieczorem): zgaszony ekran, test LAN co 10 min (`testy/test_baterii.py`), aż system się wyłączy.
+  Porównać z 2 h 29 min przy włączonym ekranie; rano podłączyć ładowarkę i włączyć tester.
+
 ## Przy okazji u kogoś
 - [ ] Sieć z **IPv6** – test i zapis gniazda.
 - [ ] Switch **Cisco / Extreme** – czy pokazuje nazwę i port.
+
+## Do ogarnięcia w aplikacji (zdalnie, gdy Piotr wróci do tematu)
+- [ ] **Raport PDF przy 1–2 gniazdach**: zmieścić całość na jednej stronie (dziś szczegóły zawsze od nowej strony, obie prawie puste).
