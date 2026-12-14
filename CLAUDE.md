@@ -38,6 +38,7 @@ Właściciel: Piotr (inżynier, elektronik-hobbysta; **nie programuje** – rozm
 | `lan_gui.py` | aplikacja PySide6, pełny ekran 640×480 (`--window` w oknie). Kafelki 4×3, szczegóły, listy skanów, pasek CPU/RAM/temp/BAT, autotest po wpięciu kabla, ostrzeżenie i bezpieczne wyłączenie przy pustej baterii, dziennik zdarzeń `~/.local/state/lantester/events.log`. |
 | `pomiary.py` | zapis wyników pod nazwą gniazda (`~/.local/share/lantester/gniazda/RRRR-MM-DD/`), lista, wysyłka do **prywatnego** repo: `pomiary/RRRR-MM-DD/` + README.md z tabelą dnia (bez roota) |
 | `dlugi_ping.py` | długi ping bramy i 1.1.1.1 co 1 s (bez roota, JSON Lines) + statystyki i lista przerw (`Stats`); wykres rysuje `PingPage` w `lan_gui.py`, wynik po zakończeniu w `~/raporty/ping_*.json`, przerwy też w `events.log` |
+| `predkosc.py` | pomiar prędkości na żądanie (klawisz T, bez roota, JSON Lines): `--internet` (Cloudflare, 4 połączenia TLS, 2 s rozpędu + 6 s pomiaru, ping pod obciążeniem), `--lan` (iperf3 do urządzenia znalezionego po porcie 5201); ekran `SpeedPage`, wyniki `~/raporty/predkosc_*.json` |
 | `battery_log.py` | cron co 5 min → `~/.local/state/lantester/battery.csv` |
 | `install.sh` | pakiety, kopiuje pliki do `/opt/lantester` (root:root 644), **sudoers tylko na dokładne polecenia** (`lan_autotest.py --stream/--blink`, `radio_autotest.py --wifi-scan/--wifi-stream/--bt-scan`, `systemctl poweroff`), EEE off, Wi-Fi powersave off, arp_ignore/announce, trwały journal, cron baterii, baza OUI (IEEE + Wireshark). Idempotentny. |
 | `update.sh` | `git pull` + `install.sh` + automatyczny raport |
@@ -125,13 +126,15 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
   system zamyka się do końca i nie wstaje sam, ale moduł UPS **dalej zasila Pi** (czerwona dioda) – odcina dopiero 2× przycisk.
 - **Długi ping**: przerwa = ≥ 2 s z rzędu bez odpowiedzi. Przyczyna: brak linku / brama / internet. Cel, który od początku milczy
   (sieć bez internetu, brama bez pingu), nie jest przerwą. Pamięć stała (kolumny wykresu łączone po dwie), najwyżej 24 h.
+- **Prędkość**: TLS 1.2 z ChaCha20, bo Pi 4 nie ma sprzętowego AES; przy 494 Mb/s procesor zajęty w ok. 10%. Liczone bajty danych
+  (pełny 1 Gb/s = ok. 940 Mb/s). Pełnego 1 Gb/s jeszcze nie sprawdzono – potrzebny komputer z iperf3 na kablu.
 - **GUI da się obejrzeć na laptopie** bez testera: `QT_QPA_PLATFORM=offscreen` + PySide6 (koło z PyPI) i `w.grab().save()`.
 - „drop rx” to zwykle nieobsługiwane protokoły, nie błędy łącza.
 - Raspberry Pi nie ma zegara RTC – czas startu pochodzi z ostatniego zapisu (fake-hwclock).
 
 ## Otwarte tematy (stan na 2026-12-14)
-- **Następne funkcje** (do uzgodnienia): test w wybranym VLAN-ie, przepustowość (iperf3/HTTP), PCAP, IPv6.
-  Zrobione: szczegóły DHCP, zewnętrzny IP/operator, traceroute, nazwy gniazd, długi ping z wykresem.
+- **Następne funkcje** (do uzgodnienia): test w wybranym VLAN-ie, PCAP, IPv6.
+  Zrobione: szczegóły DHCP, zewnętrzny IP/operator, traceroute, nazwy gniazd, długi ping z wykresem, prędkość (internet, iperf3).
 - **TDR**: narzędzie uLAN-Cable-Tester (github gali-master) przez MDIO; `ULAN_PHY_ADDR=1`,
   kalibracja 97,4 jedn./m. Piotr robi kabel 10 m → pomiary: koniec wolny, koniec w switchu,
   powtórka; potem kafelek „Kabel (TDR)” uruchamiany, gdy nie ma linku.

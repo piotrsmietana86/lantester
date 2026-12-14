@@ -8,7 +8,8 @@ Uruchomienie:   python3 /opt/lantester/lan_gui.py            (pełny ekran)
 Sterowanie:
   ekran główny     1 / 2 / 3 albo dotyk   – LAN / Wi-Fi / Bluetooth, R – powtórz test LAN,
                    S – zapisz wynik pod nazwą gniazda, G – lista gniazd i wysyłka na GitHub,
-                   P – długi ping bramy i internetu z wykresem (też na wynikach LAN)
+                   P – długi ping bramy i internetu z wykresem (też na wynikach LAN),
+                   T – prędkość: internet albo iperf3 w sieci lokalnej (też na wynikach LAN)
                    (po wpięciu kabla test LAN rusza sam, wynik jest na kafelku LAN)
   lista wyników    ↑ ↓ wybór, → lub Enter – szczegóły, R – powtórz, S – zapisz raport
   wszędzie         ← lub Esc – wstecz, Ctrl+Q – zamknij
@@ -75,6 +76,7 @@ def log_event(msg):
 ENGINE = os.path.join(HERE, "lan_autotest.py")
 RADIO = os.path.join(HERE, "radio_autotest.py")
 PINGER = os.path.join(HERE, "dlugi_ping.py")       # bez roota
+SPEED = os.path.join(HERE, "predkosc.py")          # bez roota
 WIFI_IF = "wlan0"
 TMP_CON = "lantester-tmp"
 ENGINE_CMD = {"lan": [ENGINE, "--stream"], "wifi": [RADIO, "--wifi-stream"]}
@@ -582,8 +584,9 @@ class HomePage(QWidget):
             grid.addWidget(b, 1)
             self.tiles.append(b)
         lay.addLayout(grid, 1)
-        foot, (_, self.save_btn, _) = button_footer(
-            "1–3: otwórz  R: LAN", ("Długi ping (P)", app.open_ping), ("Zapisz gniazdo (S)", app.save_socket), ("Lista gniazd (G)", app.open_sockets))
+        foot, (_, _, self.save_btn, _) = button_footer(
+            "1–3: otwórz  R: LAN", ("Ping (P)", app.open_ping), ("Prędkość (T)", app.open_speed),
+            ("Zapisz (S)", app.save_socket), ("Gniazda (G)", app.open_sockets))
         self.save_btn.setEnabled(False)
         lay.addWidget(foot)
 
@@ -684,11 +687,13 @@ class ResultsPage(QWidget):
         self.save_btn.clicked.connect(app.save_report)
         self.again_btn = QPushButton("Powtórz (R)")
         self.again_btn.clicked.connect(lambda: app.start_test(app.kind))
-        self.blink_btn = QPushButton("Mrugaj portem (M)")
+        self.blink_btn = QPushButton("Mrugaj (M)")
         self.blink_btn.clicked.connect(app.start_blink)
         self.ping_btn = QPushButton("Ping (P)")
         self.ping_btn.clicked.connect(app.open_ping)
-        for b in (self.ping_btn, self.blink_btn, self.save_btn, self.again_btn):
+        self.speed_btn = QPushButton("Prędkość (T)")
+        self.speed_btn.clicked.connect(app.open_speed)
+        for b in (self.ping_btn, self.speed_btn, self.blink_btn, self.save_btn, self.again_btn):
             b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             b.setStyleSheet("font-size:12px; padding:4px 12px;")
             fl.addWidget(b)
@@ -1307,6 +1312,239 @@ class PingPage(QWidget):
             self.app.open_outages([self.outage_text(o) for o in reversed(self.stats.outages)], self.stats)
 
 
+def fmt_mbps(v):
+    return num(v, 0 if v >= 100 else 1)
+
+
+class SpeedChart(QWidget):
+    """Prędkość w czasie: obie strony na jednym wykresie."""
+
+    def __init__(self):
+        super().__init__()
+        self.data = {}
+
+    def paintEvent(self, _):
+        q, f = QPainter(self), QFont(MONO)
+        f.setPixelSize(10)
+        q.setFont(f)
+        x0, y0, pw, ph = 44, 8, self.width() - 56, self.height() - 14
+        q.fillRect(x0, y0, pw, ph, QColor(PANEL))
+        top = max([v for pts in self.data.values() for _, v in pts] or [1]) * 1.05
+        top = next((m * 10 ** e for e in range(0, 5) for m in (1, 2, 2.5, 4, 5, 6, 8, 10) if m * 10 ** e >= top), 100000)
+        for frac in (0, 0.5, 1):
+            y = int(y0 + ph * (1 - frac))
+            q.setPen(QColor(LINE))
+            q.drawLine(x0, y, x0 + pw, y)
+            q.setPen(QColor(MUTED))
+            q.drawText(0, y - 7, x0 - 5, 14, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                       f"{top * frac:g}".replace(".", ","))
+        for k, pts in self.data.items():
+            q.setPen(QPen(QColor(SpeedPage.COLOR[k]), 2))
+            xy = [(int(x0 + pw * min(t, 8) / 8), int(y0 + ph * (1 - v / top))) for t, v in pts]
+            for a, b in zip(xy, xy[1:]):
+                q.drawLine(*a, *b)
+
+
+class SpeedPage(QWidget):
+    """Pomiar prędkości: internet (Cloudflare) albo sieć lokalna (iperf3). Rusza tylko na żądanie."""
+    COLOR = {"down": "#4493f8", "up": "#3fb950"}
+    NAMES = {"internet": {"down": "Pobieranie", "up": "Wysyłanie"}, "lan": {"down": "Odbiór", "up": "Nadawanie"}}
+
+    def __init__(self, app):
+        super().__init__()
+        self.app, self.proc, self.buf, self.mode = app, None, b"", "internet"
+        self.res, self.info, self.step, self.error = {}, {}, None, ""
+        self.setObjectName("page")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        self.bar = TopBar("Prędkość", on_back=self.back)
+        lay.addWidget(self.bar)
+        self.state = QLabel("")
+        self.state.setFixedHeight(30)
+        lay.addWidget(self.state)
+        row = QHBoxLayout()
+        row.setContentsMargins(10, 10, 10, 4)
+        row.setSpacing(10)
+        self.cards = {}
+        for k in ("down", "up"):
+            fr = QFrame()
+            fr.setStyleSheet(f"QFrame {{ background:{PANEL}; border-radius:10px; }}")
+            cl = QVBoxLayout(fr)
+            cl.setContentsMargins(12, 8, 12, 8)
+            cl.setSpacing(2)
+            labs = QLabel(""), QLabel(""), QLabel("")
+            labs[0].setStyleSheet(f"color:{self.COLOR[k]}; font-size:14px; font-weight:600;")
+            labs[1].setStyleSheet("font-size:34px; font-weight:700;")
+            labs[2].setStyleSheet(f"color:{MUTED}; font-size:12px;")
+            for x in labs:
+                x.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                cl.addWidget(x)
+            self.cards[k] = labs
+            row.addWidget(fr, 1)
+        lay.addLayout(row)
+        self.chart = SpeedChart()
+        lay.addWidget(self.chart, 1)
+        self.text = QLabel("")
+        self.text.setWordWrap(True)
+        self.text.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self.text.setStyleSheet("font-size:13px; padding:4px 12px;")
+        self.text.setFixedHeight(96)
+        lay.addWidget(self.text)
+        foot, self.btns = button_footer("Esc: koniec / wstecz", ("Internet (1)", lambda: self.start("internet")),
+                                        ("Sieć lokalna (2)", lambda: self.start("lan")))
+        lay.addWidget(foot)
+        self.refresh()
+
+    def running(self):
+        return self.proc is not None
+
+    def start(self, mode):
+        if self.proc:
+            return
+        if not self.app.link_up:
+            self.app.show_overlay("Brak kabla\npodłącz kabel, żeby mierzyć", 3000)
+            return
+        self.mode, self.buf, self.res, self.info, self.step, self.error = mode, b"", {}, {}, None, ""
+        self.chart.data = {}
+        p = self.proc = QProcess(self)
+        p.readyReadStandardOutput.connect(self.on_output)
+        p.finished.connect(self.on_finished)
+        p.errorOccurred.connect(lambda e: self.on_finished() if e == QProcess.ProcessError.FailedToStart else None)
+        p.start("/usr/bin/python3", [SPEED, f"--{mode}", "-i", IFNAME])
+        self.refresh()
+
+    def stop(self, why="przerwany"):
+        p = self.proc
+        if not p:
+            return
+        p.finished.disconnect()
+        self.error = why
+        p.terminate()
+        if not p.waitForFinished(1500):
+            p.kill()
+            p.waitForFinished(500)
+        self.on_finished()
+
+    def on_finished(self, *_):
+        if not self.proc:
+            return
+        self.on_output()
+        err = bytes(self.proc.readAllStandardError()).decode(errors="replace").strip()
+        self.proc.deleteLater()
+        self.proc = None
+        if len(self.res) < 2 and not self.error:
+            self.error = err[-150:] or "pomiar nie ruszył"
+        if self.res:
+            names = self.NAMES[self.mode]
+            log_event(f"prędkość ({self.mode}): " + ", ".join(
+                f"{names[k].lower()} {fmt_mbps(r['mbps'])} Mb/s" for k, r in self.res.items()))
+            try:
+                self.app._write_json("predkosc", {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "mode": self.mode,
+                                                  **self.info, "error": self.error or None, "results": self.res,
+                                                  "chart": self.chart.data})
+            except OSError:
+                self.error = "nie udało się zapisać wyniku"
+        self.refresh()
+
+    def on_output(self):
+        if not self.proc:
+            return
+        self.buf += bytes(self.proc.readAllStandardOutput())
+        *lines, self.buf = self.buf.split(b"\n")
+        for ln in lines:
+            try:
+                m = json.loads(ln)
+            except json.JSONDecodeError:
+                continue
+            t = m.pop("type")
+            if t in ("start", "server"):
+                self.info.update(m)
+            elif t == "idle":
+                self.info["idle_ms"] = m["ping_ms"]
+            elif t == "step":
+                self.step = m["id"]
+                self.chart.data[self.step] = []
+            elif t == "rate":
+                self.chart.data[m["id"]].append((m["t"], m["mbps"]))
+            elif t == "result":
+                self.res[m["id"]] = m
+            elif t == "error":
+                self.error = m["text"]
+        self.refresh()
+
+    def comment(self):
+        """Co wynik znaczy – pod wykresem."""
+        link, r = self.info.get("link"), self.res
+        L, full = [], link and link * 0.94                    # tyle danych mieści się w łączu (reszta to nagłówki)
+        if self.mode == "internet":
+            pings = [x["ping_ms"] for x in r.values() if x.get("ping_ms") is not None]
+            idle = self.info.get("idle_ms")
+            if idle is not None and pings:
+                worst = max(pings)
+                note = "bardzo dobrze" if worst < idle + 10 else "dobrze" if worst < idle + 50 else "rozmowy i gry mogą się zacinać"
+                L.append(f"Opóźnienie: w spoczynku {num(idle)} ms, pod obciążeniem {num(worst)} ms – {note}.")
+            if full and any(x["mbps"] >= full * 0.9 for x in r.values()):
+                L.append(f"Wynik ogranicza port {link} Mb/s, łącze internetowe może być szybsze.")
+        elif full and r:
+            ok = all(x["mbps"] >= full * 0.9 for x in r.values())
+            L.append(f"Port {link} Mb/s daje w praktyce do ok. {full:.0f} Mb/s danych. " + (
+                "Gniazdo i switche przepuszczają pełną prędkość." if ok else
+                "Wynik jest niższy: może ograniczać drugie urządzenie (np. jest na Wi-Fi), kabel albo switch."))
+            rt = r.get("up", {}).get("retransmits")
+            if rt:
+                L.append(f"Pakiety wysłane ponownie: {rt}.")
+        used = sum(x["bytes"] for x in r.values()) / 1e6
+        srv = self.info.get("server")
+        if srv and r:
+            many = f" (są też: {', '.join(self.info['others'][:3])})" if self.info.get("others") else ""
+            L.append(f"{'Serwer' if self.mode == 'internet' else 'Drugie urządzenie'}: {srv}{many} · "
+                     f"przesłano {num(used / 1000) + ' GB' if used >= 1000 else num(used, 0) + ' MB'}")
+        return "\n".join(L)
+
+    def refresh(self):
+        names = self.NAMES[self.mode]
+        for k, (head, val, sub) in self.cards.items():
+            pts, r = self.chart.data.get(k), self.res.get(k)
+            head.setText(names[k] + (" ← do testera" if k == "down" else " → z testera") if self.mode == "lan" else names[k])
+            val.setText(fmt_mbps(r["mbps"]) if r else fmt_mbps(pts[-1][1]) if pts else "–")
+            sub.setText("Mb/s" + (" · mierzę…" if self.proc and not r and pts is not None else ""))
+        what = "Internet" if self.mode == "internet" else "Sieć lokalna"
+        if self.error:
+            text, bg = self.error if len(self.error) < 62 else f"{what}: pomiar się nie udał", "#5c1e1b"
+        elif self.proc:
+            text = f"{what}: " + (names[self.step].lower() + "…" if self.step else "mierzę opóźnienie…" if self.mode == "internet"
+                                  else "szukam urządzenia z iperf3…")
+            bg = PANEL2
+        elif self.res:
+            slow = self.mode == "lan" and self.info.get("link") and any(
+                x["mbps"] < self.info["link"] * 0.94 * 0.9 for x in self.res.values())
+            text, bg = f"{what}: gotowe", TILE_BG["UWAGA" if slow else "OK"]
+        else:
+            text, bg = "Wybierz pomiar: 1 albo 2", PANEL2
+        self.state.setText(text)
+        self.state.setStyleSheet(f"background:{bg}; font-size:15px; font-weight:600; padding-left:10px;")
+        if self.res:
+            self.text.setText(self.comment())
+        elif self.error:
+            self.text.setText(self.error)
+        elif not self.proc:
+            self.text.setText("1  Internet: ok. 20 s, zużywa do ok. 1–2 GB danych na szybkim łączu.\n"
+                              "2  Sieć lokalna: na drugim komputerze uruchom „iperf3 -s”,\n"
+                              "    tester sam go znajdzie. Sprawdza kabel, gniazdo i switche.")
+        else:
+            self.text.setText("")
+        for b in self.btns:
+            b.setEnabled(not self.proc)
+        self.chart.update()
+
+    def back(self):
+        if self.proc:
+            self.stop()
+        else:
+            self.app.leave_ping()
+
+
 class PasswordPage(QWidget):
     def __init__(self, app):
         super().__init__()
@@ -1396,11 +1634,11 @@ class App(QMainWindow):
         self.list_page = ListPage(self, "")
         self.pw_page = PasswordPage(self)
         self.name_page, self.sockets_page = NamePage(self), SocketsPage(self)
-        self.ping_page, self.ping_back = PingPage(self), None
+        self.ping_page, self.speed_page, self.ping_back = PingPage(self), SpeedPage(self), None
         self.name_for = self.name_back = None      # zapisywany wynik i strona, na którą wrócić
         self.sending = False
         for p in (self.home, self.results_page, self.detail, self.msg, self.wifi_menu,
-                  self.list_page, self.pw_page, self.name_page, self.sockets_page, self.ping_page):
+                  self.list_page, self.pw_page, self.name_page, self.sockets_page, self.ping_page, self.speed_page):
             self.stack.addWidget(p)
         self.kind = "lan"
         self.bg = Bg()
@@ -1594,6 +1832,7 @@ class App(QMainWindow):
             rp.bar.title.setText("LAN")
             rp.blink_btn.setVisible(True)
             rp.ping_btn.setVisible(True)
+            rp.speed_btn.setVisible(True)
             rp.set_rows([], {})
             rp.set_rows(self.plan, self.results)
             self.update_state()
@@ -1651,6 +1890,7 @@ class App(QMainWindow):
     def on_quit(self):
         self.screen_on()
         self.ping_page.stop()
+        self.speed_page.stop()
         if self.blink_proc:                        # silnik sam włączy łącze po zamknięciu wejścia
             self.blink_proc.write(b"stop\n")
             self.blink_proc.waitForFinished(10000)
@@ -1773,7 +2013,7 @@ class App(QMainWindow):
         if self.blink_proc or self.probing:
             return
         up, at_home = self._carrier(), self.stack.currentWidget() is self.home
-        quiet = at_home or self.ping_page.running()            # długi ping sam pokazuje wypięty kabel
+        quiet = at_home or self.ping_page.running() or self.speed_page.running()            # długi ping sam pokazuje wypięty kabel
         if up and not self.link_up:
             self._write_baseline("od podłączenia kabla")
             log_event("link w górę")
@@ -1786,6 +2026,7 @@ class App(QMainWindow):
         elif not up and self.link_up:
             log_event("link w dół")
             self.wait_ip_until, self.lan_due = None, False
+            self.speed_page.stop("kabel odłączony")
             self.mndp = {}                         # następne gniazdo = inni sąsiedzi
             lan_test = self._running() and self.kind == "lan"
             if lan_test:
@@ -1802,7 +2043,7 @@ class App(QMainWindow):
         cur = self.stack.currentWidget()
         lan_ctx = at_home or (self.kind == "lan" and (cur is self.results_page or (
             cur is self.detail and self.detail.back_cb == self.go_results)))
-        busy = (self._running() or self.ping_page.running() or self.dark_pending or self.bt_live or self.shutdown_left is not None
+        busy = (self._running() or self.ping_page.running() or self.speed_page.running() or self.dark_pending or self.bt_live or self.shutdown_left is not None
                 or (self.scan_proc and self.scan_proc.state() != QProcess.ProcessState.NotRunning))
         if self.lan_due and up and not self.wait_ip_until and lan_ctx and not busy:
             self.start_test("lan", show=not at_home)
@@ -1931,6 +2172,7 @@ class App(QMainWindow):
         self.results_page.bar.title.setText("LAN" if kind == "lan" else "Wi-Fi")
         self.results_page.blink_btn.setVisible(kind == "lan")
         self.results_page.ping_btn.setVisible(kind == "lan")
+        self.results_page.speed_btn.setVisible(kind == "lan")
         self.results_page.blink_btn.setEnabled(False)
         self.plan, self.results, self.buf, self.done_s = [], {}, "", None
         self.results_page.set_rows([], {})
@@ -2050,10 +2292,24 @@ class App(QMainWindow):
         self.results_page.state.setText("Zapisano: " + self._write_json(self.kind, data))
 
     # ================================================================ długi ping
-    def open_ping(self):
-        """Nowy pomiar; wraca się tam, skąd był uruchomiony."""
+    def _can_measure(self):
         if self._running() or self.blink_proc or self.dark_pending or self.shutdown_left is not None:
             self.show_overlay("Poczekaj na koniec testu", 2000)
+            return False
+        return True
+
+    def open_speed(self):
+        """Tylko otwiera stronę – pomiar zużywa dużo danych, więc rusza dopiero po wybraniu."""
+        if not self._can_measure():
+            return
+        self.ping_back = self.stack.currentWidget()
+        self.speed_page.refresh()
+        self.stack.setCurrentWidget(self.speed_page)
+        self.speed_page.setFocus()
+
+    def open_ping(self):
+        """Nowy pomiar; wraca się tam, skąd był uruchomiony."""
+        if not self._can_measure():
             return
         if not self.link_up:
             self.show_overlay("Brak kabla\npodłącz kabel, żeby mierzyć", 3000)
@@ -2466,6 +2722,14 @@ class App(QMainWindow):
             else:
                 return False
             return True
+        if cur is self.speed_page:
+            if k in (Qt.Key.Key_Escape, Qt.Key.Key_Backspace, Qt.Key.Key_Left):
+                self.speed_page.back()
+            elif k in (Qt.Key.Key_1, Qt.Key.Key_2):
+                self.speed_page.start("internet" if k == Qt.Key.Key_1 else "lan")
+            else:
+                return False
+            return True
         if cur is self.ping_page:
             pp = self.ping_page
             if k in (Qt.Key.Key_Escape, Qt.Key.Key_Backspace, Qt.Key.Key_Left):
@@ -2526,6 +2790,8 @@ class App(QMainWindow):
                 self.open_sockets()
             elif k == Qt.Key.Key_P:
                 self.open_ping()
+            elif k == Qt.Key.Key_T:
+                self.open_speed()
             elif k == Qt.Key.Key_R:
                 if self._running():
                     pass
@@ -2555,6 +2821,8 @@ class App(QMainWindow):
                 self.start_blink()
             elif k == Qt.Key.Key_P and self.kind == "lan":
                 self.open_ping()
+            elif k == Qt.Key.Key_T and self.kind == "lan":
+                self.open_speed()
             else:
                 return False
             return True
