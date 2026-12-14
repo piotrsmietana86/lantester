@@ -49,6 +49,7 @@ BAT_WARN, BAT_CRIT, BAT_CRIT_V = 15, 8, 3.40   # %, %, V (przy 5% zasilanie pada
 # Przy rozładowywaniu i ≤ 15% ogniwo ma pod obciążeniem najwyżej ok. 3,47 V. Wyraźnie więcej = ładowarka.
 # Procent z miernika i jego trend rosną dopiero po kilku minutach, a napięcie – od razu.
 BAT_CHARGE_V = 3.60
+BAT_FULL = 92                          # tyle pokazuje miernik przy naprawdę pełnej baterii (ładowarka kończy na 4,18 V)
 SHUTDOWN_COUNTDOWN_S = 30
 DARK_NOTICE_S, DARK_S = 4, 30          # komunikat, potem wygaszony ekran (skan Bluetooth)
 DARK_WIFI_S = 60                       # test Wi-Fi: ekran wraca po pomiarach, najpóźniej po tym czasie
@@ -243,6 +244,11 @@ def pill(status):
     return lab
 
 
+def bat_show(soc):
+    """Procent dla człowieka: 100 = pełna, 0 = tester się wyłącza. Progi i dzienniki używają surowego wskazania."""
+    return max(0.0, min(100.0, (soc - BAT_CRIT) * 100 / (BAT_FULL - BAT_CRIT)))
+
+
 def bat_state(soc, v, rate_avg):
     """„charging” / „critical” / „low” / „ok”."""
     if (rate_avg is not None and rate_avg > 0.5) or (soc <= BAT_WARN + 5 and v >= BAT_CHARGE_V):
@@ -367,10 +373,11 @@ class SysStats:
                  f"<span style='color:{col(t, 65, 75)}'>{'–' if t is None else f'{t:.0f}°C'}</span>"]
         b = cls.battery()
         if b:
-            c = "#f85149" if b["soc"] < 15 else "#d29922" if b["soc"] < 30 else MUTED
+            pc = bat_show(b["soc"])
+            c = "#f85149" if pc < 10 else "#d29922" if pc < 25 else MUTED
             ra = b.get("rate_avg")
             arrow = " ↑" if (ra if ra is not None else b["rate"]) > 1 else ""
-            parts.append(f"<span style='color:{c}'>BAT {b['soc']:.0f}%{arrow}</span>")
+            parts.append(f"<span style='color:{c}'>BAT {pc:.0f}%{arrow}</span>")
         thr = d["thr"]
         if thr:
             if thr & 0x1:                     # podnapięcie teraz
@@ -419,18 +426,19 @@ class TopBar(QFrame):
         self.sys.setText(SysStats.html())
         b = SysStats._bat
         if b:
-            r = b.get("rate_avg")
+            pc, r = bat_show(b["soc"]), b.get("rate_avg")
+            r = None if r is None else r * 100 / (BAT_FULL - BAT_CRIT)
             if r is None:
                 tail = "tempo: liczę (ok. 5 min)…"
             elif r < -0.5:
-                h = b["soc"] / -r
+                h = pc / -r
                 tail = f"{r:+.0f} %/h · zostało ok. {int(h)} h {int(h % 1 * 60):02d} min"
             elif r > 0.5:
                 tail = f"{r:+.0f} %/h · ładowanie"
             else:
                 tail = "bez zmian"
             v = f"{b['v']:.2f}".replace(".", ",")
-            self.sys.setToolTip(f"Bateria {v} V · {b['soc']:.0f}%\n{tail}")
+            self.sys.setToolTip(f"Bateria {v} V · {pc:.0f}%\n{tail}")
 
     def showEvent(self, e):
         super().showEvent(e)
@@ -1439,7 +1447,7 @@ class App(QMainWindow):
         if self.link_up:
             self._write_baseline("od uruchomienia aplikacji")
         b = SysStats.battery()
-        log_event("start aplikacji" + (f" · bateria {b['soc']:.0f}% {b['v']:.2f} V" if b else ""))
+        log_event("start aplikacji" + (f" · miernik baterii {b['soc']:.0f}% {b['v']:.2f} V" if b else ""))
         self.lan_saved = None             # ostatni pełny wynik LAN: plan, results, done_s
         self.lan_note = ""                # co pokazać na głównym, gdy nie ma wyniku (np. „przerwany”)
         # kabel wpięty już przy starcie aplikacji też ma być przetestowany
@@ -1818,13 +1826,13 @@ class App(QMainWindow):
             return
         if state in ("low", "critical") and not self.bat_warned:
             self.bat_warned = True
-            log_event(f"ostrzeżenie: bateria {b['soc']:.0f}% {b['v']:.2f} V")
-            self.show_overlay(f"Bateria {b['soc']:.0f}%\npodłącz ładowarkę", 8000, danger=True)
+            log_event(f"ostrzeżenie: miernik baterii {b['soc']:.0f}% {b['v']:.2f} V")
+            self.show_overlay(f"Bateria {bat_show(b['soc']):.0f}%\npodłącz ładowarkę", 8000, danger=True)
         self.bat_streak = self.bat_streak + 1 if state == "critical" else 0
         if (self.bat_streak >= 3 and self.shutdown_left is None
                 and time.monotonic() > self.snooze_until):
             self.shutdown_left = SHUTDOWN_COUNTDOWN_S
-            log_event(f"odliczanie do wyłączenia: bateria {b['soc']:.0f}% {b['v']:.2f} V")
+            log_event(f"odliczanie do wyłączenia: miernik baterii {b['soc']:.0f}% {b['v']:.2f} V")
             self.sd_timer.start(1000)
             self.shutdown_tick()
 
@@ -1837,7 +1845,7 @@ class App(QMainWindow):
                 return
         if self.shutdown_left <= 0:
             self.sd_timer.stop()
-            self.show_overlay("Wyłączam system…", 0, danger=True)
+            self.show_overlay("Wyłączam system… Gdy zgaśnie zielona dioda Pi,\nnaciśnij 2× przycisk (odcina baterię)", 0, danger=True)
             log_event("wyłączam system (pusta bateria)")
             self.ping_page.stop()                             # zapisuje dotychczasowy wynik
             QApplication.processEvents()

@@ -12,7 +12,7 @@ Właściciel: Piotr (inżynier, elektronik-hobbysta; **nie programuje** – rozm
 
 ## Sprzęt
 - Waveshare **PocketTerm35-Pi4**: Raspberry Pi 4B Rev 1.5, **2 GB RAM**, ekran DPI 3,5" **640×480**
-  z dotykiem, klawiatura QWERTY, moduł UPS, bateria 5000 mAh (realnie ok. 3–4,5 h).
+  z dotykiem, klawiatura QWERTY, moduł UPS, bateria 5000 mAh (zmierzone ok. 2,5 h).
 - Ethernet: BCM2711 GENET + PHY BCM54213PE (PHYAD 1). `ethtool --cable-test` nieobsługiwany.
 - Dotyk: Goodix GT911 na I2C-1. Kontroler wstaje pod adresem **0x5d**, a nakładka Waveshare zna tylko
   0x14 → naprawione nakładką `system/goodix-5d.dts` (`fix_touch.sh`, `dtoverlay=goodix-5d`).
@@ -120,6 +120,9 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
   identyfikuje MAC – jest na kafelku. Ramki LLDP z USW-Flex-Mini mają tag VLAN 1 na zwykłym porcie – test VLAN pomija
   ramki link-local (01:80:c2:00:00:0x) i CDP.
 - **Pełna bateria = ok. 92% na mierniku**: ładowarka kończy przy 4,18 V, potem napięcie opada do 4,13 V (noc 2026-12-13/14).
+  Ekran pokazuje skalę przeliczoną (`bat_show`: 92% → 100, 8% → 0 = wyłączenie); progi, `battery.csv` i `events.log` są surowe.
+- **Czas pracy na baterii: 2 h 29 min** (2026-12-14, ekran główny, LAN + Wi-Fi, bez testów; średnio 34 %/h surowo). Przy 8% (3,52 V)
+  system zamyka się do końca i nie wstaje sam, ale moduł UPS **dalej zasila Pi** (czerwona dioda) – odcina dopiero 2× przycisk.
 - **Długi ping**: przerwa = ≥ 2 s z rzędu bez odpowiedzi. Przyczyna: brak linku / brama / internet. Cel, który od początku milczy
   (sieć bez internetu, brama bez pingu), nie jest przerwą. Pamięć stała (kolumny wykresu łączone po dwie), najwyżej 24 h.
 - **GUI da się obejrzeć na laptopie** bez testera: `QT_QPA_PLATFORM=offscreen` + PySide6 (koło z PyPI) i `w.grab().save()`.
@@ -133,7 +136,7 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
   kalibracja 97,4 jedn./m. Piotr robi kabel 10 m → pomiary: koniec wolny, koniec w switchu,
   powtórka; potem kafelek „Kabel (TDR)” uruchamiany, gdy nie ma linku.
 - **Wi-Fi**: test porównawczy z siecią `zdenki` (WPA3, nie wirtualny AP) vs `zdenki-smarthome`.
-- **Bateria**: zebrać dane z `battery.csv` (pełny cykl bez RPi Connect) → prawdziwy czas pracy;
-  potem oszczędzanie energii (przyciemnianie ekranu, radia tylko w trybach Wi-Fi/BT).
+- **Bateria**: oszczędzanie energii (przyciemnianie ekranu, radia tylko w trybach Wi-Fi/BT); do decyzji `POWER_OFF_ON_HALT=1`
+  w EEPROM (mniejszy pobór po zamknięciu systemu).
 - System tylko do odczytu (overlay) na koniec – wtedy journal i logi do RAM, raporty w osobnym miejscu.
 - Nakładka PoE – odłożona.
