@@ -23,7 +23,9 @@ DPI = 300
 TESTS = {"Link": "Połączenie", "Autonegocjacja": "Uzgadnianie prędkości", "Błędy karty": "Błędy transmisji",
          "Switch (LLDP)": "Przełącznik i port", "VLAN": "VLAN", "Serwery DHCP": "Serwery DHCP",
          "Sąsiedzi (ARP)": "Urządzenia w sieci", "Adres IP": "Przydzielony adres", "Brama": "Router (brama)",
-         "Internet": "Internet", "IPv6": "IPv6", "DNS i porty": "Nazwy (DNS) i strony"}
+         "Internet": "Internet", "IPv6": "IPv6", "DNS i porty": "Nazwy (DNS) i strony",
+         "Własne cele": "Wskazane urządzenia"}
+PAGE_ROWS = 55                         # tyle wierszy mieści strona szczegółów
 
 
 def load_conf():
@@ -97,23 +99,28 @@ def build_html(recs, day, client, author):
             H.append(f"<p><span style='color:{COLOR[x['status']]}'><b>{x['status']}</b></span> · <b>{e(r['name'])}</b> · "
                      f"{e(TESTS.get(x['name'], x['name']))}: {e(public(x['summary']))}</p>")
 
-    for i, r in enumerate(recs):                       # po trzy gniazda na stronę, żeby tabele się nie dzieliły
-        if i == 0:
-            H.append(head("Wyniki szczegółowe", 12, 0, new_page=True))
-        H.append(head(f"{e(r['name'])} <span style='color:{COLOR[r['status']]}'>· {r['status']}</span>", 10, 45,
-                      new_page=bool(i and i % 3 == 0)))
-        rows = [(TESTS.get(x["name"], x["name"]), x["status"], public(x["summary"])) for x in r["results"] if x]
+    H.append(head("Wyniki szczegółowe", 12, 0, new_page=True))
+    used = 3
+    for r in recs:
+        rows = []
+        for x in filter(None, r["results"]):
+            rows.append((TESTS.get(x["name"], x["name"]), x["status"], public(x["summary"])))
+            rows += [("\u00a0\u00a0\u00a0" + t["name"], t["status"], f"{t['text']} · {t['addr']}") for t in x.get("targets") or []]
         for label, text in (("Prędkość internetu", pomiary.speed_text(r, "internet")),
                             ("Prędkość w sieci lokalnej", pomiary.speed_text(r, "lan")), ("Długi test ciągłości", pomiary.ping_text(r)),
                             ("Uwagi", r.get("note"))):
             if text:
                 rows.append((label, "", text))
+        outs = ((r.get("extra") or {}).get("ping") or {}).get("outages") or []
+        need = 4 + sum(max(1, -(-len(t) // 70), -(-len(a) // 30)) for a, _, t in rows) + (2 if outs else 0)
+        H.append(head(f"{e(r['name'])} <span style='color:{COLOR[r['status']]}'>· {r['status']}</span>", 10, 45,
+                      new_page=used + need > PAGE_ROWS))          # tabela gniazda nie dzieli się między strony
+        used = need if used + need > PAGE_ROWS else used + need
         H.append("<table class='t' width='100%' style='border-collapse: collapse; border-color: #c4ccd4;' cellspacing='0' cellpadding='2' border='1'>")
         for label, st, text in rows:
             H.append(f"<tr><td width='28%'>{e(label)}</td><td width='14%'><span style='color:{COLOR.get(st, '#57606a')}'>{st}</span></td>"
                      f"<td width='58%'>{e(text)}</td></tr>")
         H.append("</table>")
-        outs = ((r.get("extra") or {}).get("ping") or {}).get("outages") or []
         if outs:
             H.append("<p class='m'>Przerwy: " + "; ".join(
                 f"{o['start'][11:]} – {pomiary.fmt_long(o['seconds'])} ({e(o['cause'])})" for o in outs[:20]) +
@@ -159,7 +166,7 @@ def build(recs, day, client, author, path):
         p.save()
         p.translate(0, -i * body.height())
         ctx = QAbstractTextDocumentLayout.PaintContext()
-        ctx.clip = QRectF(0, i * body.height(), body.width(), body.height())
+        ctx.clip = QRectF(0, i * body.height(), body.width(), body.height() - 5)   # bez skrawka następnej strony
         pal = QPalette()                               # ciemny motyw aplikacji nie może trafić na papier
         pal.setColor(QPalette.ColorRole.Text, QColor("#1f2328"))
         ctx.palette = pal

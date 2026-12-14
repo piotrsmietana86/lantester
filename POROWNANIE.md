@@ -31,7 +31,7 @@ Platinum Tools Net Chaser (starszy; B&H oznacza go jako wycofany). Wybór własn
 
 ## Możemy zrobić programowo (od najbardziej przydatnych)
 1. ~~Raport PDF dla klienta z zapisanych gniazd.~~ Zrobione 2026-12-14.
-2. Własne cele testu: adres lub nazwa, ping albo port (rejestrator, drukarka, strona).
+2. ~~Własne cele testu: adres lub nazwa, ping albo port (rejestrator, drukarka, strona).~~ Zrobione 2026-12-14.
 3. TDR przez rejestry PHY (długość, przerwa, zwarcie); sterownik jądra tego nie obsługuje, wynik niepewny – próba na kablu 10 m.
 4. Stały adres IP testera (sieci bez DHCP, np. same kamery).
 5. Nazwy urządzeń i porównanie z poprzednim skanem: co przybyło, co zniknęło.

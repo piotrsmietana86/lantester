@@ -38,6 +38,7 @@ Właściciel: Piotr (inżynier, elektronik-hobbysta; **nie programuje** – rozm
 | `lan_gui.py` | aplikacja PySide6, pełny ekran 640×480 (`--window` w oknie). Kafelki 4×3, szczegóły, listy skanów, pasek CPU/RAM/temp/BAT, autotest po wpięciu kabla, ostrzeżenie i bezpieczne wyłączenie przy pustej baterii, dziennik zdarzeń `~/.local/state/lantester/events.log`. |
 | `pomiary.py` | zapis wyników pod nazwą gniazda (`~/.local/share/lantester/gniazda/RRRR-MM-DD/`), lista, wysyłka do **prywatnego** repo: `pomiary/RRRR-MM-DD/` + README.md z tabelą dnia (bez roota) |
 | `raport_pdf.py` | raport PDF dla klienta z gniazd jednego dnia (Gniazda → P): `QTextDocument` + `QPdfWriter`, bez MAC, listy urządzeń i zewnętrznego IP; plik obok gniazd (`gniazda/RRRR-MM-DD/raport_*.pdf`), K = pendrive, W = prywatne repo; klient i wykonawca pamiętane w `~/.config/lantester/raport.json`. Uwagi do gniazda (klawisz U, pole `note`) – np. wynik z Fluke |
+| `cele.py` | własne cele testu (klawisz C): ping / port / strona WWW, lista w `~/.config/lantester/cele.json` (najwyżej 12, każdy można wyłączyć); bez roota, aplikacja uruchamia je po zakończeniu silnika (po skanie ARP), wynik = trzynasta pozycja wyników „Własne cele”, na ekranie pasek pod 12 kafelkami (`BarTile`; trzynasty kafelek ucinał teksty); bez włączonych celów nic się nie zmienia |
 | `dlugi_ping.py` | długi ping bramy i 1.1.1.1 co 1 s (bez roota, JSON Lines) + statystyki i lista przerw (`Stats`); wykres rysuje `PingPage` w `lan_gui.py`, wynik po zakończeniu w `~/raporty/ping_*.json`, przerwy też w `events.log` |
 | `predkosc.py` | pomiar prędkości na żądanie (klawisz T, bez roota, JSON Lines): `--internet` (Cloudflare, 4 połączenia TLS, 2 s rozpędu + 6 s pomiaru, ping pod obciążeniem), `--lan` (iperf3 do urządzenia znalezionego po porcie 5201); ekran `SpeedPage`, wyniki `~/raporty/predkosc_*.json` |
 | `nagrywanie.py` | nagrywanie ruchu z kabla (klawisz N) do `~/nagrania/*.pcap` + podsumowanie `.json`, lista, kopia na pendrive (`udisksctl`); bez roota, sam `tcpdump` przez sudo; ekrany `RecordPage`, `RecordingsPage` |
@@ -151,7 +152,7 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
 ## Otwarte tematy (stan na 2026-12-14)
 - **Porównanie z testerami fabrycznymi** (Fluke i 4 inne), lista „możemy / wymaga elektroniki / nie da się”: `POROWNANIE.md` – nie szukać ponownie.
 - **Następne funkcje** (do uzgodnienia): test w wybranym VLAN-ie, IPv6 także w teście Wi-Fi.
-  Zrobione: szczegóły DHCP, zewnętrzny IP/operator, traceroute, nazwy gniazd, długi ping z wykresem, prędkość (internet, iperf3), IPv6, nagrywanie ruchu (PCAP), raport PDF.
+  Zrobione: szczegóły DHCP, zewnętrzny IP/operator, traceroute, nazwy gniazd, długi ping z wykresem, prędkość (internet, iperf3), IPv6, nagrywanie ruchu (PCAP), raport PDF, własne cele testu.
 - **TDR**: narzędzie uLAN-Cable-Tester (github gali-master) przez MDIO; `ULAN_PHY_ADDR=1`,
   kalibracja 97,4 jedn./m. Piotr robi kabel 10 m → pomiary: koniec wolny, koniec w switchu,
   powtórka; potem kafelek „Kabel (TDR)” uruchamiany, gdy nie ma linku.
