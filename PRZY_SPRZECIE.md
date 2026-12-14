@@ -3,8 +3,8 @@
 Rzeczy, których nie da się zrobić zdalnie. Dopisywać na bieżąco, zrobione skreślać z datą.
 
 ## Szybkie (kilka minut)
-- [ ] **Ustawić PIN**: ekran główny → B. Najlepiej 8 znaków lub więcej, litery i cyfry; zapisać w domu w bezpiecznym miejscu (nie da się go odzyskać).
-  Potem dać znać: Claude wymieni klucz do repozytorium raportów (stary leżał na karcie jawnie) i wyczyści wolne miejsce na karcie.
+- [x] ~~**Ustawić PIN**~~ – ustawiony 2026-12-14 (zapisać go w domu, nie da się odzyskać).
+- [ ] **Po PIN-ie (Claude, za zgodą Piotra)**: wymienić klucz do repozytorium raportów (stary leżał na karcie jawnie) i wyczyścić wolne miejsce na karcie.
 - [ ] **Po ustawieniu PIN-u**: wyłączyć i włączyć tester, podać PIN, sprawdzić, czy są zapisane gniazda.
 - [ ] **Pendrive**: nagranie (N → L → K) i raport PDF (G → P → K) na prawdziwy pendrive.
 - [ ] **Wysyłka raportu PDF** na GitHub (G → W) – dotąd tylko próba na laptopie.
@@ -15,7 +15,7 @@ Rzeczy, których nie da się zrobić zdalnie. Dopisywać na bieżąco, zrobione 
 - [ ] **Wi-Fi z wyborem sieci**: skan, połączenie z hasłem, test; po wyjściu Wi-Fi ma się wyłączyć.
 
 ## Dłuższe
-- [ ] **Aktualizacje systemu** (ok. 50, w tym ok. 15 bezpieczeństwa): z ładowarką i przy ekranie, potem restart i pełny test.
+- [x] ~~**Aktualizacje systemu**~~ – 2026-12-14: 51 pakietów, restart, test LAN 12×OK. Bootloadera nie zmieniano (jest nowszy; mógłby ruszyć ustawienia EEPROM).
 - [ ] **Włączanie po zamknięciu systemu** (nowe ustawienia EEPROM): `sudo poweroff`, zielona dioda gaśnie, 2× przycisk, włączyć ponownie.
   Przy okazji: co robi ekran, czy moduł zasilania sam się wyłączy, ile baterii ubywa przez kilka godzin.
 - [ ] **Prędkość 1 Gb/s**: laptop z iperf3 na kablu, klawisz T.
