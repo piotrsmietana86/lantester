@@ -13,6 +13,7 @@ table inet lantester {
 		udp dport { 68, 546 } accept comment "adres z DHCP"
 		udp dport 5353 accept comment "odpowiedzi mDNS: nazwy .local we własnych celach"
 		udp dport 5678 accept comment "MNDP: rozpoznawanie MikroTików"
+		udp sport 10001 udp dport 10002 accept comment "odpowiedzi Ubiquiti: nazwy urządzeń UniFi"
 		icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-advert, packet-too-big, echo-reply } accept
 		icmp type echo-reply accept
 	}

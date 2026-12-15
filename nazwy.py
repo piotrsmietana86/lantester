@@ -4,6 +4,9 @@
     (np. 8.8.8.8) listy adresów klienta nie wysyłamy, a i tak by ich nie znały.
   - mDNS (224.0.0.251:5353): drukarki, Apple, Android TV, kamery, Linux – pytanie o nazwę adresu, odpowiedź na nasz port.
   - NetBIOS (UDP 137): komputery z Windows i serwery plików – pytanie o listę nazw.
+  - Ubiquiti (UDP 10001, to samo pytanie co aplikacja UniFi): router, rejestrator, kamery, punkty dostępowe podają
+    nazwę nadaną w UniFi. Pytanie rozgłoszeniowe i do każdego adresu, odpowiedzi na stały port 10002 (reguła w zaporze).
+    Przełączniki UniFi po adopcji nie odpowiadają (2026-12-15) – najbliższy zna się z LLDP.
 Tester tylko pyta – niczego o sobie nie ogłasza.
 
   python3 nazwy.py [eth0]     nazwy urządzeń z ostatniej tablicy ARP (do prób)
@@ -202,6 +205,45 @@ def by_netbios(ips, ifname):
     return out
 
 
+UBNT_PORT = 10002          # stały port odpowiedzi – zapora testera wpuszcza tylko „udp sport 10001 dport 10002”
+
+
+def by_ubnt(ips, ifname):
+    """Wykrywanie Ubiquiti: pole 0x06 = nazwa z UniFi (z polskimi znakami), 0x0B = nazwa hosta (bez nich).
+    Kamery odpowiadają tylko na pytanie rozgłoszeniowe/grupowe, router i punkty dostępowe także na zwykłe."""
+    out = {}
+    s = lan.bound_socket(ifname)
+    try:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        s.bind(("", UBNT_PORT))
+        for dst in ("255.255.255.255", "233.89.188.1", *ips):
+            s.sendto(b"\x01\x00\x00\x00", (dst, 10001))
+        end = time.monotonic() + WAIT_S
+        while time.monotonic() < end:
+            r, _, _ = select.select([s], [], [], max(0.0, end - time.monotonic()))
+            if not r:
+                break
+            data, (src, _) = s.recvfrom(4096)
+            if len(data) < 4 or data[0] > 2 or src not in ips:
+                continue
+            tlv, i = {}, 4
+            while i + 3 <= len(data):
+                t, ln = data[i], struct.unpack("!H", data[i + 1:i + 3])[0]
+                tlv.setdefault(t, data[i + 3:i + 3 + ln])
+                i += 3 + ln
+            for t in (0x06, 0x0B):
+                nm = tlv.get(t, b"").decode("utf-8", "replace").strip()
+                if nm and not JUNK.search(nm) and (t == 0x06 or src not in out):
+                    out[src] = nm[:32]
+                    break
+    except (OSError, struct.error, IndexError):
+        pass
+    finally:
+        s.close()
+    return out
+
+
 def local_servers(dns, gateway, own_ip, prefix):
     """Serwery DNS z naszej podsieci + brama (routery zwykle odpowiadają na DNS). Publicznych nie pytamy."""
     try:
@@ -219,16 +261,17 @@ def local_servers(dns, gateway, own_ip, prefix):
 
 
 def find(hosts, ifname, own_ip, prefix, dns=None, gateway=None):
-    """{ip: nazwa} dla urządzeń z listy; kolejność ważności: router (nazwa z DHCP), mDNS, NetBIOS."""
+    """{ip: nazwa} dla urządzeń z listy; kolejność ważności: Ubiquiti (nazwa z UniFi), router (nazwa z DHCP), mDNS, NetBIOS."""
     import concurrent.futures as cf
     ips = [h["ip"] for h in hosts if h.get("ip") and h["ip"] != own_ip]
     if not ips:
         return {}
-    with cf.ThreadPoolExecutor(3) as ex:
+    with cf.ThreadPoolExecutor(4) as ex:
         p = ex.submit(by_ptr, ips, local_servers(dns, gateway, own_ip, prefix), ifname)
         m = ex.submit(by_mdns, ips, ifname, own_ip)
         n = ex.submit(by_netbios, ips, ifname)
-        res = [n.result(), m.result(), p.result()]
+        u = ex.submit(by_ubnt, ips, ifname)
+        res = [n.result(), m.result(), p.result(), u.result()]
     out = {}
     for part in res:                                   # późniejsze nadpisują wcześniejsze
         out.update(part)
