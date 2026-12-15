@@ -19,7 +19,7 @@ Rzeczy, których nie da się zrobić zdalnie. Dopisywać na bieżąco, zrobione 
 
 ## Dłuższe
 - [x] ~~**Aktualizacje systemu**~~ – 2026-12-14: 51 pakietów, restart, test LAN 12×OK. Bootloadera nie zmieniano (jest nowszy; mógłby ruszyć ustawienia EEPROM).
-- [ ] **Włączanie po zamknięciu systemu** (nowe ustawienia EEPROM): `sudo poweroff`, zielona dioda gaśnie, 2× przycisk, włączyć ponownie.
+- [ ] **Włączanie po zamknięciu systemu** (nowe ustawienia EEPROM): `sudo poweroff`, zielona dioda przestaje mrugać, 2× przycisk, włączyć ponownie.
   Przy okazji: co robi ekran, czy moduł zasilania sam się wyłączy, ile baterii ubywa przez kilka godzin.
 - [x] **Prędkość 1 Gb/s**: laptop z iperf3 na kablu – 2026-12-15 zdalnie: 934 / 941 Mb/s, 0 retransmisji. Zostaje: powtórzyć na ekranie (LAN → T).
 - [ ] **TDR (długość kabla)**: kabel 10 m wpięty w tester, drugi koniec wolny; potem koniec w switchu. Kod jeszcze nie napisany.
@@ -45,7 +45,7 @@ Rzeczy, których nie da się zrobić zdalnie. Dopisywać na bieżąco, zrobione 
 - [ ] Switch **Cisco / Extreme** – czy pokazuje nazwę i port.
 - [ ] Sieć **bez DHCP** (np. kamery): kafelek Adres IP → Enter → propozycja adresu → Ustaw; po wypięciu kabla tester sam wraca do DHCP.
 - [ ] **Porównanie sąsiadów**: z PIN-em test LAN w domu dziś i jutro (po 12 h) – kafelek Sąsiedzi „nowe / brak”, a na liście zaznaczone nowe i brakujące.
-- [ ] Switch **z PoE** (zarządzalny, z LLDP) – czy kafelek Switch pokazuje PoE i moc portu.
+- [ ] Switch **z PoE** wysyłający PoE portu w LLDP (Cisco, Aruba, HP, Extreme, Dell) – czy kafelek Switch pokazuje PoE i moc portu. USW-Flex (2026-12-15) PoE portu nie wysyła – szczegóły to wyjaśniają.
 
 ## Do ogarnięcia w aplikacji (zdalnie, gdy Piotr wróci do tematu)
 - [x] ~~**Raport PDF przy 1–2 gniazdach** na jednej stronie~~ – 2026-12-15: gdy całość się mieści, jedna strona z mniejszymi odstępami (1–2 gniazda), inaczej jak dawniej.
