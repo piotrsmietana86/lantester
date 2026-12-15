@@ -1029,9 +1029,73 @@ def t_arp(ctx):
 
 
 # ---------------------------------------------------------------- testy L3
+LISTEN_NOIP_S = 10
+
+
+def listen_ipv4(ifname, secs):
+    """Bez wysyłania niczego: zbiera adresy IPv4 z ARP i z ramek rozgłoszeniowych/multicast (kamery, rejestratory,
+    drukarki ogłaszają się same). {ip: ile razy nadawał}, {ip: ile razy ktoś o niego pytał w ARP}."""
+    s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(0x0003))
+    s.bind((ifname, 0))
+    s.settimeout(0.5)
+    sent, asked = {}, {}
+    end = time.monotonic() + secs
+    try:
+        while time.monotonic() < end:
+            try:
+                f = s.recv(2048)
+            except socket.timeout:
+                continue
+            if len(f) < 42:
+                continue
+            et = struct.unpack("!H", f[12:14])[0]
+            if et == 0x0806 and f[20] == 0 and f[21] in (1, 2):    # zapytanie / odpowiedź ARP
+                src, dst = socket.inet_ntoa(f[28:32]), socket.inet_ntoa(f[38:42])
+                sent[src] = sent.get(src, 0) + 1
+                if f[21] == 1:
+                    asked[dst] = asked.get(dst, 0) + 1
+            elif et == 0x0800 and f[0] & 1:                    # tylko rozgłoszenia i multicast – unicast nie jest nasz
+                src = socket.inet_ntoa(f[26:30])
+                sent[src] = sent.get(src, 0) + 1
+    finally:
+        s.close()
+    return sent, asked
+
+
+def propose(sent, asked):
+    """Najczęstsza sieć /24 wśród usłyszanych, wolny adres od .250 w dół i brama (.1 albo .254, jeśli ktoś ją słychać)."""
+    def ok(ip):
+        a = [int(x) for x in ip.split(".")]
+        return a[0] not in (0, 127, 169) and a[0] < 224 and a[3] not in (0, 255)
+    nets = {}
+    for ip in set(sent) | set(asked):
+        if ok(ip):
+            nets.setdefault(ip.rsplit(".", 1)[0], set()).add(ip)
+    if not nets:
+        return None
+    heard = sorted(nets.items(), key=lambda kv: -len(kv[1]))
+    base, ips = heard[0]
+    free = next((f"{base}.{n}" for n in range(250, 1, -1) if f"{base}.{n}" not in ips), None)
+    gws = [g for g in (f"{base}.1", f"{base}.254") if g in ips]
+    gw = max(gws, key=lambda g: asked.get(g, 0) + sent.get(g, 0)) if gws else None
+    return {"nets": [f"{b}.0/24 · {len(i)} {_pl(len(i), 'adres', 'adresy', 'adresów')}" for b, i in heard[:4]],
+            "ip": free, "prefix": 24, "gateway": gw}
+
+
 def t_address(ctx):
     if not ctx.ip:
-        return Result("L3", "Adres IP", FAIL, "brak adresu IPv4 na " + ctx.ifname)
+        try:
+            sent, asked = listen_ipv4(ctx.ifname, LISTEN_NOIP_S)
+            prop = propose(sent, asked)
+        except OSError:
+            prop = None
+        det = {"note": "brak odpowiedzi serwera DHCP – w sieci bez DHCP ustaw stały adres (Enter na tym kafelku)"}
+        if prop:
+            det.update({"heard_nets": prop["nets"], "proposal": f"{prop['ip']}/{prop['prefix']}",
+                        "proposal_gw": prop["gateway"] or "nie słychać"})
+            return Result("L3", "Adres IP", FAIL, f"brak adresu IPv4 · słychać sieć {prop['nets'][0].split(' ')[0]}", det)
+        det["heard_nets"] = f"przez {LISTEN_NOIP_S} s nikt nie nadawał"
+        return Result("L3", "Adres IP", FAIL, "brak adresu IPv4 na " + ctx.ifname, det)
     o = ctx.dhcp_opts
     det = {"ip": ctx.ip, "prefix": ctx.prefix, "gateway": ctx.gateway, "dns": ctx.dns,
            "dhcp_server": o.get("dhcp_server_identifier"),
@@ -1492,7 +1556,9 @@ def shorten(r):
     """Tekst na kafelek: do 5 linii po ok. 18 znaków (dłuższe GUI skraca „…”)."""
     d = r.details or {}
     if r.summary.startswith("brak adresu IPv4"):
-        return "brak adresu IP"
+        net = d.get("proposal") and str(d.get("heard_nets", [""])[0]).split(" ")[0]
+        return ("brak adresu IP\nsłychać sieć\n" + net + "\nEnter: ustaw adres") if net else \
+            "brak adresu IP\nEnter: ustaw adres"
     if r.summary.startswith("brak bramy domy"):
         return "brak bramy"
     if r.status == SKIP or (r.status == FAIL and not d):

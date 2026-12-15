@@ -94,6 +94,7 @@ def log_event(msg):
         pass
 ENGINE = os.path.join(HERE, "lan_autotest.py")
 RADIO = os.path.join(HERE, "radio_autotest.py")
+ADDR = os.path.join(HERE, "adres.py")          # stały adres w sieci bez DHCP (root, --apply / --clear)
 ARP_IDX = 6                                         # „Sąsiedzi (ARP)” w planie testu LAN
 PINGER = os.path.join(HERE, "dlugi_ping.py")       # bez roota
 SPEED = os.path.join(HERE, "predkosc.py")          # bez roota
@@ -158,6 +159,7 @@ LABELS = {  # polskie nazwy pól w szczegółach
     "ext_ip": "Adres w internecie", "operator": "Operator", "ext_name": "Nazwa tego adresu", "nat": "NAT",
     "outages": "Przerwy od najnowszej", "trace": "Droga do internetu", "trace_end": "Koniec drogi", "last_hop": "Ostatni odpowiada",
     "poe": "PoE (wg switcha)",
+    "heard_nets": "Słychać sieci", "proposal": "Proponowany adres", "proposal_gw": "Proponowana brama",
     "port_label": "Port", "port_source": "Źródło numeru portu", "stp_bridge": "Most STP (MAC)",
     "stp_port": "Port wg STP", "stp_root": "Most główny STP", "stp_role": "Rola portu STP",
     "stp_version": "Wersja STP", "period": "Okres liczenia",
@@ -2449,6 +2451,7 @@ class App(QMainWindow):
         self.lan_due = AUTO_TEST and self.link_up
         self.wait_ip_until = time.monotonic() + 15 if self.lan_due else None
         self.mndp = {}                    # MikroTiki słyszane od wpięcia kabla: MAC → opis
+        self.static_on, self.static_last = False, {}     # stały adres ustawiony z aplikacji; ostatnie wpisane wartości
         self.mndp_sock = self.mndp_notifier = None
         self.listen_mndp()
         self.link_timer = QTimer(self)
@@ -2848,6 +2851,10 @@ class App(QMainWindow):
             self.wait_ip_until, self.lan_due = None, False
             self.speed_page.stop("kabel odłączony")
             self.mndp = {}                         # następne gniazdo = inni sąsiedzi
+            if self.static_on:                     # następne gniazdo może mieć DHCP; ostatni adres zostaje do podpowiedzi
+                self.static_on = False
+                QProcess.startDetached("sudo", ["-n", "/usr/bin/python3", ADDR, "--clear"])
+                log_event("stały adres: zdjęty po odłączeniu kabla")
             lan_test = self._running() and self.kind == "lan"
             if lan_test:
                 self.aborted = True
@@ -2965,8 +2972,95 @@ class App(QMainWindow):
             self.neighbors_page.keep = None
             self.neighbors_page.back_here()
             return
-        self.detail.show_result(layer, name, r)
+        if self.kind == "lan" and name == "Adres IP":
+            if not (r.get("details") or {}).get("ip"):
+                self.ask_static(r)                   # brak adresu – od razu formularz
+                return
+            self.detail.show_result(layer, name, r, hint="↑↓ przewijanie   A: stały adres   Esc: kafelki")
+        else:
+            self.detail.show_result(layer, name, r)
         self.stack.setCurrentWidget(self.detail)
+
+    # --- stały adres (sieć bez DHCP, np. same kamery)
+    def ask_static(self, r=None):
+        d = (r or {}).get("details") or {}
+        last = self.static_last
+        pgw = d.get("proposal_gw") if d.get("proposal_gw") != "nie słychać" else ""
+        nets = d.get("heard_nets")
+        if isinstance(nets, list) and nets:
+            heard = "Słychać: " + html.escape(", ".join(nets[:3])) + ". Propozycja – wolny adres w najczęstszej sieci.<br>"
+        elif nets:
+            heard = html.escape(str(nets)) + ".<br>"
+        else:
+            heard = ""
+        now = (f"Teraz: stały adres <b>{html.escape(last.get('addr', ''))}</b>. Puste pole adresu = wróć do DHCP.<br>"
+               if self.static_on else "")
+        self.form_page.ask(
+            "Stały adres", now + heard + "Adres zostaje do odłączenia kabla. Przed ustawieniem tester sprawdza, czy nikt go nie używa.",
+            [("Adres/maska (np. 192.168.1.250/24):", last.get("addr") or d.get("proposal") or "", 18),
+             ("Brama (puste = bez bramy):", last.get("gateway") or pgw or "", 15),
+             ("DNS (puste = brama):", last.get("dns") or "", 15)],
+            "Ustaw", self.set_static, self.go_results)
+        self.stack.setCurrentWidget(self.form_page)
+        self.form_page.focus()
+
+    def set_static(self, addr, gw, dns):
+        import ipaddress
+        if not addr:
+            if not self.static_on:
+                self.go_results()
+                return
+            self.run_addr("--clear", "Wracam do DHCP…", {})
+            return
+        try:
+            iface = ipaddress.IPv4Interface(addr if "/" in addr else addr + "/24")
+            net = iface.network
+            if not 8 <= net.prefixlen <= 30 or iface.ip in (net.network_address, net.broadcast_address):
+                raise ValueError(f"{iface.ip} nie może być adresem urządzenia w sieci {net}")
+            g = ipaddress.IPv4Address(gw) if gw else None
+            if g and (g not in net or g == iface.ip):
+                raise ValueError(f"brama {g} nie leży w sieci {net}")
+            dl = [str(ipaddress.IPv4Address(x)) for x in dns.replace(",", " ").split()] or ([str(g)] if g else [])
+        except ValueError as e:
+            self.show_overlay(f"Zły adres\n{e}", 4000, danger=True)
+            return
+        req = {"ip": str(iface.ip), "prefix": net.prefixlen, "gateway": str(g) if g else None, "dns": dl}
+        path = f"/run/user/{os.getuid()}/lantester-adres.json"
+        try:
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w") as f:
+                json.dump(req, f)
+        except OSError as e:
+            self.show_overlay(f"Nie mogę zapisać prośby\n{e}", 4000, danger=True)
+            return
+        self.run_addr("--apply", f"Sprawdzam, czy {iface.ip} jest wolny,\ni ustawiam adres…",
+                      {"addr": str(iface), "gateway": gw, "dns": dns})
+
+    def run_addr(self, arg, text, last):
+        self.show_overlay(text, 0)
+        p = QProcess(self)
+
+        def done(code, _st):
+            out = bytes(p.readAllStandardOutput()).decode(errors="replace").strip().splitlines()
+            err = bytes(p.readAllStandardError()).decode(errors="replace").strip()
+            try:
+                res = json.loads(out[-1])
+            except (IndexError, json.JSONDecodeError):
+                res = {"ok": False, "msg": "brak uprawnień – uruchom ponownie install.sh" if "sudo" in err.lower() else (err[-200:] or f"kod {code}")}
+            if not res.get("ok"):
+                self.show_overlay("Nie ustawiono adresu\n" + str(res.get("msg", "")), 7000, danger=True)
+                return
+            if arg == "--apply":
+                self.static_on, self.static_last = True, last
+                log_event("stały adres: ustawiony")       # bez adresu – dziennik jest jawny
+                self.show_overlay(f"Ustawiono {last['addr']}\npowtarzam test LAN…", 2500)
+            else:
+                self.static_on = False
+                log_event("stały adres: powrót do DHCP")
+                self.show_overlay("Wrócono do DHCP\npowtarzam test LAN…", 2500)
+            QTimer.singleShot(3000, lambda: self.start_test("lan"))
+        p.finished.connect(done)
+        p.start("sudo", ["-n", "/usr/bin/python3", ADDR, arg])
 
     # --- autotest
     def start_lan(self):
@@ -4133,6 +4227,8 @@ class App(QMainWindow):
         if cur is self.detail:
             if k in (Qt.Key.Key_Left, Qt.Key.Key_Escape, Qt.Key.Key_Backspace):
                 self.detail.back_cb()
+            elif k == Qt.Key.Key_A and self.kind == "lan" and self.detail.bar.title.text() == "Adres IP":
+                self.ask_static(self.results.get(self.last_idx))
             elif k in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and self.pending_net \
                     and self.detail.back_cb == self.back_to_wifi_list:
                 self.wifi_connect_chosen()

@@ -7,18 +7,18 @@ cd "$(dirname "$0")"
 USR="${SUDO_USER:-$USER}"
 DEST=/opt/lantester
 
-for f in system/firewall.nft lan_autotest.py lan_gui.py radio_autotest.py battery_log.py pomiary.py dlugi_ping.py predkosc.py nagrywanie.py raport_pdf.py cele.py sejf.py; do
+for f in system/firewall.nft lan_autotest.py lan_gui.py radio_autotest.py battery_log.py pomiary.py dlugi_ping.py predkosc.py nagrywanie.py raport_pdf.py cele.py sejf.py adres.py; do
   [ -f "$f" ] || { echo "Brak pliku $f w tym folderze."; exit 1; }
 done
 
 echo "== 1/6 Pakiety (Qt dla Pythona i narzędzia sieciowe)"
 sudo apt-get update -qq
 sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
-  python3-pyside6.qtwidgets ethtool lldpd arp-scan nmap tcpdump iputils-ping fonts-dejavu-core curl ieee-data iw bluez rfkill wlopm iperf3 gocryptfs
+  python3-pyside6.qtwidgets ethtool lldpd arp-scan nmap tcpdump iputils-ping fonts-dejavu-core curl ieee-data iw bluez rfkill wlopm iperf3 gocryptfs iputils-arping
 
 echo "== 2/6 Program do $DEST (właściciel root, żeby nikt go nie podmienił)"
 sudo install -d -o root -g root -m 755 "$DEST"
-sudo install -o root -g root -m 644 lan_autotest.py lan_gui.py radio_autotest.py battery_log.py pomiary.py dlugi_ping.py predkosc.py nagrywanie.py raport_pdf.py cele.py sejf.py "$DEST/"
+sudo install -o root -g root -m 644 lan_autotest.py lan_gui.py radio_autotest.py battery_log.py pomiary.py dlugi_ping.py predkosc.py nagrywanie.py raport_pdf.py cele.py sejf.py adres.py "$DEST/"
 
 echo "== 3/6 Zgoda sudo tylko na silnik testów, bez hasła"
 RULE="$USR ALL=(root) NOPASSWD: /usr/bin/python3 $DEST/lan_autotest.py --stream"
@@ -28,6 +28,7 @@ RULE3="$USR ALL=(root) NOPASSWD: /usr/bin/python3 $DEST/lan_autotest.py --blink"
 printf '%s\n' "$RULE" "$RULE2" "$RULE3" "$R --wifi-scan" "$R --wifi-stream" "$R --bt-scan" \
   "$USR ALL=(root) NOPASSWD: /usr/bin/nmcli radio wifi on" "$USR ALL=(root) NOPASSWD: /usr/bin/nmcli radio wifi off" \
   "$USR ALL=(root) NOPASSWD: /usr/bin/tcpdump -i eth0 -Z $USR -B 65536 -n -U -w -" \
+  "$USR ALL=(root) NOPASSWD: /usr/bin/python3 $DEST/adres.py --apply" "$USR ALL=(root) NOPASSWD: /usr/bin/python3 $DEST/adres.py --clear" \
   | sudo tee /etc/sudoers.d/lantester >/dev/null
 sudo chmod 440 /etc/sudoers.d/lantester
 sudo visudo -cf /etc/sudoers.d/lantester
