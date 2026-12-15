@@ -25,6 +25,12 @@ Rzeczy, których nie da się zrobić zdalnie. Dopisywać na bieżąco, zrobione 
 ## Lutowanie (odcięcie zasilania)
 - [ ] Zmierzyć napięcie na stykach przycisku (gdzie plus), zrobić zdjęcie, sprawdzić 2× klik z ładowarką.
 
+## Lutowanie (pomiar prądu baterii)
+- [ ] **INA260** (Adafruit 4226, bocznik 2 mΩ w środku): przeciąć **plus** baterii między ogniwem a modułem UPS;
+  plus ogniwa → VIN+, VIN− → wejście baterii modułu UPS. GND płytki → minus baterii, VCC → 3,3 V, SDA/SCL równolegle
+  do MAX17048 (piny 1, 3, 5, 6). Adres 0x40. Opis na płytce tego nie mówi – VIN+/VIN− wyglądają jak wejście pomiarowe,
+  a to są dwa końce przerwanego przewodu. Potem napiszę odczyt (W, mA, mAh, czas do końca, prąd ładowania).
+
 ## W toku
 - [x] **Próba baterii** (2026-12-14/15): zgaszony ekran, test LAN co 10 min – 91 → 33% w 3 h 10 min, 19/19 testów OK;
   urwana przy 33% (zasilanie odcięte bez zamknięcia systemu, ok. 2:32). Szacunek całości ok. 4 h 15 min.
