@@ -126,7 +126,7 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
   ramki link-local (01:80:c2:00:00:0x) i CDP.
 - **Pełna bateria = ok. 92% na mierniku**: ładowarka kończy przy 4,18 V, potem napięcie opada do 4,13 V (noc 2026-12-13/14).
   Ekran pokazuje skalę przeliczoną (`bat_show`: 92% → 100, 8% → 0 = wyłączenie); progi, `battery.csv` i `events.log` są surowe.
-- **Czas pracy na baterii: 2 h 29 min** (2026-12-14, ekran główny, LAN + Wi-Fi, bez testów; średnio 34 %/h surowo). Przy 8% (3,52 V)
+- **Czas pracy na baterii: 2 h 29 min** (2026-12-14, ekran główny, LAN + Wi-Fi, bez testów; średnio 34 %/h surowo). Zgaszony ekran, bez Wi-Fi, test LAN co 10 min (2026-12-15, `testy/test_baterii.py`): 91 → 33% w 3 h 10 min, średnio 18 %/h (w środku 13–15, poniżej 55% ok. 24 %/h), 19/19 testów 12/12 OK; test obniża napięcie o ok. 20 mV. Przerwana przy 33% odcięciem zasilania, więc całość tylko szacunkowo ok. 4 h 15 min. Przy 8% (3,52 V)
   system zamyka się do końca i nie wstaje sam, ale moduł UPS **dalej zasila Pi** (czerwona dioda) – odcina dopiero 2× przycisk.
 - **Długi ping**: przerwa = ≥ 2 s z rzędu bez odpowiedzi. Przyczyna: brak linku / brama / internet. Cel, który od początku milczy
   (sieć bez internetu, brama bez pingu), nie jest przerwą. Pamięć stała (kolumny wykresu łączone po dwie), najwyżej 24 h.
