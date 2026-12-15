@@ -150,7 +150,7 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
   (sieć bez internetu, brama bez pingu), nie jest przerwą. Pamięć stała (kolumny wykresu łączone po dwie), najwyżej 24 h.
 - **Prędkość**: TLS 1.2 z ChaCha20, bo Pi 4 nie ma sprzętowego AES; przy 494 Mb/s procesor zajęty w ok. 10%. Liczone bajty danych
   (pełny 1 Gb/s = ok. 940 Mb/s). Cloudflare po kilku pomiarach odmawia pobierania na godzinę (429, wysyłanie działa dalej) – wtedy
-  pobieranie samo przechodzi na Hetznera lub OVH (najwyżej 2 połączenia naraz, wymagany User-Agent, więcej = 429). Pełnego 1 Gb/s jeszcze nie sprawdzono – potrzebny komputer z iperf3 na kablu.
+  pobieranie samo przechodzi na Hetznera lub OVH (najwyżej 2 połączenia naraz, wymagany User-Agent, więcej = 429). Pełny 1 Gb/s sprawdzony 2026-12-15 (iperf3 na laptopie po kablu, ten sam switch): pobieranie 933,6, wysyłanie 941,4 Mb/s, 0 retransmisji, dwa razy tak samo. Laptop z Wi-Fi w tej samej podsieci: serwer `-B` na adresie z kabla i Wi-Fi wyłączone, bo trasa wracała przez Wi-Fi.
 - **Ping i prędkość należą do gniazda**: `App.extra` od wpięcia kabla (nowe wpięcie = nowy słownik, chyba że trwa długi ping); trafiają do
   pliku gniazda jako `extra` i do tabeli dnia. Gniazdo zapisane wcześniej dopisuje się samo (`attach`).
 - **Duże pakiety IPv4** (2026-12-15, `big_packets4` w teście Internet, także Wi-Fi): ping 1.1.1.1 z DF i 1472 B danych. Przechodzą = nic na kafelku; router
