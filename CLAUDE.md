@@ -195,7 +195,7 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
 - **IPv6 na żywo**: sprawdzić test przy okazji w cudzej sieci z IPv6 (dotąd tylko symulacja w `ip netns`); Piotr zapisze tam gniazdo.
   U siebie IPv6 nie włączamy i nie pytamy operatora (decyzja Piotra 2026-12-14).
 - **Bateria**: ekran gaśnie po 3 min bez dotykania, tylko na baterii (`check_idle`, `IDLE_DARK_S`); budzi klawisz, dotyk (czytany wprost z
-  `/dev/input`), zmiana linku, każdy komunikat i ładowarka. Długi ping idzie dalej po ciemku. Zmierzone 2026-12-14 skokami napięcia (5× wł./wył., całość ok. 187 mV ≈ 6 W): ekran 39 mV (21%),
+  `/dev/input`), zmiana linku, każdy komunikat i ładowarka. Długi ping idzie dalej po ciemku. Wyświetlacz pokazuje obraz ok. 3 s po `wlopm --on` (zmierzone 2026-12-15), dlatego przez `WAKE_IGNORE_S` = 4 s po przebudzeniu dotyk i klawisze nic nie wybierają (wcześniej 0,4 s – Piotr klikał w niewidoczny ekran). Zmierzone 2026-12-14 skokami napięcia (5× wł./wył., całość ok. 187 mV ≈ 6 W): ekran 39 mV (21%),
   Wi-Fi 15 mV (8%), Bluetooth < 1%, LAN 1000→100 6 mV (3%), LAN bez kabla 16 mV (9%), procesor 100% +194 mV (pobór ×2).
 - **Całkowite odcięcie zasilania przy zamykaniu systemu** (do zrobienia, wymaga lutowania): transoptor PC817 równolegle do przycisku,
   dioda przez 330 Ω z GPIO17 (pin 11) do masy (pin 9); skrypt w `/usr/lib/systemd/system-shutdown/` tylko dla `poweroff` robi dwa kliknięcia

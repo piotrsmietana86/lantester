@@ -72,6 +72,9 @@ BAT_MAP = [(8, 0), (10, 1.9), (15, 5.6), (20, 9.8), (25, 14.2), (30, 19.1), (35,
 BAT_JUMP_V = 0.10                      # podłączenie ładowarki podnosi napięcie o ok. 0,3 V, koniec testu najwyżej o 0,04 V
 SHUTDOWN_COUNTDOWN_S = 30
 WIFI_OFF_DELAY_S = 10                  # tyle po wyjściu z trybu Wi-Fi radio jeszcze działa
+# Wyświetlacz pokazuje obraz ok. 3 s po włączeniu (zmierzone 2026-12-15: 5 s wygaszenia → obraz po ok. 8 s).
+# Do tego czasu dotyk i klawisze tylko budzą – inaczej klika się w niewidoczny ekran.
+WAKE_IGNORE_S = 4.0
 IDLE_DARK_S = 180                      # na baterii ekran gaśnie po tylu sekundach bez dotykania (21% poboru)
 DARK_NOTICE_S, DARK_S = 4, 30          # komunikat, potem wygaszony ekran (skan Bluetooth)
 DARK_WIFI_S = 60                       # test Wi-Fi: ekran wraca po pomiarach, najpóźniej po tym czasie
@@ -2703,6 +2706,7 @@ class App(QMainWindow):
             return
         self.dark, self.woke_at, self.dark_v = False, time.monotonic(), None
         self.active_at = self.woke_at
+        self.swipe_from = None                     # gest zaczęty po ciemku nie może cofnąć ekranu
         if self.touch_notifier:
             self.touch_notifier.setEnabled(False)
             self.touch_notifier.deleteLater()
@@ -3986,7 +3990,7 @@ class App(QMainWindow):
     def eventFilter(self, obj, e):
         if e.type() in (QEvent.Type.KeyPress, QEvent.Type.MouseButtonPress, QEvent.Type.TouchBegin):
             self.active_at = time.monotonic()
-            if self.dark or time.monotonic() - self.woke_at < 0.4:
+            if self.dark or time.monotonic() - self.woke_at < WAKE_IGNORE_S:
                 self.screen_on()                   # ten dotyk / klawisz tylko budzi ekran
                 return True
             if self.blink_proc:
