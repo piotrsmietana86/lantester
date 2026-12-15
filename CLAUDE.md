@@ -152,6 +152,9 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
   pobieranie samo przechodzi na Hetznera lub OVH (najwyżej 2 połączenia naraz, wymagany User-Agent, więcej = 429). Pełnego 1 Gb/s jeszcze nie sprawdzono – potrzebny komputer z iperf3 na kablu.
 - **Ping i prędkość należą do gniazda**: `App.extra` od wpięcia kabla (nowe wpięcie = nowy słownik, chyba że trwa długi ping); trafiają do
   pliku gniazda jako `extra` i do tabeli dnia. Gniazdo zapisane wcześniej dopisuje się samo (`attach`).
+- **Duże pakiety IPv4** (2026-12-15, `big_packets4` w teście Internet, także Wi-Fi): ping 1.1.1.1 z DF i 1472 B danych. Przechodzą = nic na kafelku; router
+  zgłasza mniejsze MTU (PPPoE, VPN, LTE) = OK i „MTU 1492”; giną bez zgłoszenia = UWAGA, „duże giną >X”, granica szukana połowieniem (do ok. 10 prób)
+  i sprawdzenie, czy do bramy dochodzą. Sprawdzone w `ip netns` (router z MTU 1400, z ICMP i bez); sieć Piotra: 1500 B przechodzą, +0,5 s.
 - **IPv6** (`t_ipv6`): wysyła zapytanie o router (RS) i 4 s zbiera ogłoszenia (RA). Brak IPv6 = OK; UWAGA, gdy ogłoszone, a nie działa, brak
   adresu, 2 routery albo giną duże pakiety. Sieć Piotra nie ma IPv6 (2026-12-14) – sprawdzane w `ip netns` na testerze; nigdy nie ogłaszać
   RA w prawdziwej sieci.

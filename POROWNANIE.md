@@ -36,7 +36,7 @@ Platinum Tools Net Chaser (starszy; B&H oznacza go jako wycofany). Wybór własn
 4. ~~Stały adres IP testera (sieci bez DHCP, np. same kamery).~~ Zrobione 2026-12-15, z propozycją adresu z podsłuchu.
 5. ~~Porównanie z poprzednim skanem: co przybyło, co zniknęło.~~ Zrobione 2026-12-15 (spis sieci, `spis.py`). Nazwy urządzeń – jeszcze nie.
 6. Długie obciążenie kabla z licznikiem błędów (laptop na drugim końcu).
-7. Duże pakiety (MTU) po IPv4 – dziś tylko po IPv6.
+7. ~~Duże pakiety (MTU) po IPv4 – dziś tylko po IPv6.~~ Zrobione 2026-12-15.
 8. 802.1X i praca w wybranym VLAN – Piotr z VLAN-ów nie korzysta, mały priorytet.
 9. ~~Odczyt PoE z ogłoszeń LLDP, jeśli switch je wysyła (USW-Flex-Mini Piotra nie wysyła).~~ Zrobione 2026-12-15 (sprawdzone na udawanym switchu).
 
