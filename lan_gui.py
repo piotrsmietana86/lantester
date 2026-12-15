@@ -157,6 +157,7 @@ LABELS = {  # polskie nazwy pól w szczegółach
     "jitter_ms": "Jitter [ms]", "target": "Cel",
     "ext_ip": "Adres w internecie", "operator": "Operator", "ext_name": "Nazwa tego adresu", "nat": "NAT",
     "outages": "Przerwy od najnowszej", "trace": "Droga do internetu", "trace_end": "Koniec drogi", "last_hop": "Ostatni odpowiada",
+    "poe": "PoE (wg switcha)",
     "port_label": "Port", "port_source": "Źródło numeru portu", "stp_bridge": "Most STP (MAC)",
     "stp_port": "Port wg STP", "stp_root": "Most główny STP", "stp_role": "Rola portu STP",
     "stp_version": "Wersja STP", "period": "Okres liczenia",

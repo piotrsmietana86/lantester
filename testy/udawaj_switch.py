@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Udaje switch Cisco (CDP) albo Extreme (EDP) – do sprawdzania testera bez takiego sprzętu.
+"""Udaje switch Cisco (CDP), Extreme (EDP) albo switch z PoE (LLDP) – do sprawdzania testera bez takiego sprzętu.
 
   sudo python3 testy/udawaj_switch.py cdp            (karta eno1, do Ctrl+C)
   sudo python3 testy/udawaj_switch.py edp -i eno1
+  sudo python3 testy/udawaj_switch.py lldp --poe at  (PoE: at = 802.3at klasa 4, af = 802.3af, off = port PoE wyłączony,
+                                                      bez = port bez PoE; w ramce też LLDP-MED, jak w Cisco/Aruba)
 
 Co 5 s wysyła jedną ramkę ogłoszenia. Niczego w systemie nie zmienia.
 """
@@ -53,9 +55,32 @@ def edp(mac, seq):
                                  + struct.pack(">H", ck) + head[6:] + body)
 
 
+def lldp(mac, poe):
+    def tlv(t, v):
+        return struct.pack(">H", (t << 9) | len(v)) + v
+
+    def org(oui, sub, v):
+        return tlv(127, bytes.fromhex(oui) + bytes([sub]) + v)
+    body = (tlv(1, b"\x04" + mac) + tlv(2, b"\x05GigabitEthernet1/0/7") + tlv(3, struct.pack(">H", 120))
+            + tlv(4, b"Biuro gniazdo 7") + tlv(5, b"SW-POE-TEST")
+            + tlv(6, b"Udawany switch PoE (testy/udawaj_switch.py)")
+            + tlv(7, struct.pack(">HH", 0x0004, 0x0004)))                        # most
+    if poe != "bez":
+        # IEEE 802.3 Power via MDI (+ rozszerzenie 802.3at): obsługa, para, klasa, typ/źródło/priorytet, moc 0,1 W
+        on = poe != "off"
+        sup = 0x01 | 0x02 | (0x04 if on else 0) | 0x08                       # PSE, obsługuje, włączone, wybór pary
+        cls, typ, mw = {"at": (5, 0x00, 255), "af": (4, 0x80, 154), "off": (1, 0x00, 0)}[poe]
+        body += org("00120f", 2, bytes([sup, 1, cls, typ | 0x10 | 0x03]) + struct.pack(">HH", mw, mw))
+        # LLDP-MED: możliwości (sieć, PSE) i Extended Power-via-MDI (PSE, źródło główne, priorytet niski)
+        body += org("0012bb", 1, struct.pack(">HB", 0x0009, 4))
+        body += org("0012bb", 4, bytes([0x00 | 0x10 | 0x03]) + struct.pack(">H", mw))
+    return "01:80:c2:00:00:0e", body + tlv(0, b"")
+
+
 def main():
     ap = argparse.ArgumentParser(description="Udaje switch Cisco (CDP) lub Extreme (EDP)")
-    ap.add_argument("protokol", choices=["cdp", "edp"])
+    ap.add_argument("protokol", choices=["cdp", "edp", "lldp"])
+    ap.add_argument("--poe", choices=["at", "af", "off", "bez"], default="at", help="tylko lldp")
     ap.add_argument("-i", "--interface", default="eno1")
     a = ap.parse_args()
     s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW)
@@ -65,9 +90,14 @@ def main():
     print(f"Udaję switch ({a.protokol.upper()}) na {a.interface}. Ctrl+C kończy.", flush=True)
     try:
         while True:
-            dst, pkt = cdp() if a.protokol == "cdp" else edp(mac, n & 0xFFFF)
+            if a.protokol == "lldp":
+                dst, pkt = lldp(mac, a.poe)
+                head = struct.pack(">H", 0x88CC)
+            else:
+                dst, pkt = cdp() if a.protokol == "cdp" else edp(mac, n & 0xFFFF)
+                head = struct.pack(">H", len(pkt))
             try:
-                s.send(bytes.fromhex(dst.replace(":", "")) + mac + struct.pack(">H", len(pkt)) + pkt)
+                s.send(bytes.fromhex(dst.replace(":", "")) + mac + head + pkt)
                 n += 1
                 print(f"\rwysłane ramki: {n} ", end="", flush=True)
             except OSError as e:                         # np. kabel jeszcze niewpięty

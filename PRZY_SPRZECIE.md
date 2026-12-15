@@ -40,6 +40,7 @@ Rzeczy, których nie da się zrobić zdalnie. Dopisywać na bieżąco, zrobione 
 ## Przy okazji u kogoś
 - [ ] Sieć z **IPv6** – test i zapis gniazda.
 - [ ] Switch **Cisco / Extreme** – czy pokazuje nazwę i port.
+- [ ] Switch **z PoE** (zarządzalny, z LLDP) – czy kafelek Switch pokazuje PoE i moc portu.
 
 ## Do ogarnięcia w aplikacji (zdalnie, gdy Piotr wróci do tematu)
 - [ ] **Raport PDF przy 1–2 gniazdach**: zmieścić całość na jednej stronie (dziś szczegóły zawsze od nowej strony, obie prawie puste).

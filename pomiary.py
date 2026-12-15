@@ -38,7 +38,7 @@ def summarize(results):
             "ok": len(n["OK"]), "total": len(results), "warn": n["UWAGA"], "fail": n["BŁĄD"],
             "speed": re.sub(r"\D", "", str(link.get("speed") or "")),
             "switch": sw.get("system_name") or "", "switch_mac": sw.get("chassis_mac") or "",
-            "port": sw.get("port_label") or "", "ip": det("Adres IP").get("ip") or ""}
+            "port": sw.get("port_label") or "", "poe": sw.get("_poe_short") or "", "ip": det("Adres IP").get("ip") or ""}
 
 
 def num(v):

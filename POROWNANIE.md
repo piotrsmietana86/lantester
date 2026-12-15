@@ -38,7 +38,7 @@ Platinum Tools Net Chaser (starszy; B&H oznacza go jako wycofany). Wybór własn
 6. Długie obciążenie kabla z licznikiem błędów (laptop na drugim końcu).
 7. Duże pakiety (MTU) po IPv4 – dziś tylko po IPv6.
 8. 802.1X i praca w wybranym VLAN – Piotr z VLAN-ów nie korzysta, mały priorytet.
-9. Odczyt PoE z ogłoszeń LLDP, jeśli switch je wysyła (USW-Flex-Mini Piotra nie wysyła).
+9. ~~Odczyt PoE z ogłoszeń LLDP, jeśli switch je wysyła (USW-Flex-Mini Piotra nie wysyła).~~ Zrobione 2026-12-15 (sprawdzone na udawanym switchu).
 
 ## Wymaga dodatkowej elektroniki
 - **Mapa żył**: osobne gniazdo RJ45 z układem pomiarowym i końcówka na drugi koniec – gotowy projekt WireHound (niżej). Piotr najpewniej odpuszcza (2026-12-14): robi to jego

@@ -634,6 +634,48 @@ def _stp_det(stp):
             "stp_role": stp["role"], "stp_version": stp["version"]}
 
 
+def _w(mw):
+    try:
+        return f"{int(mw) / 1000:.1f} W".replace(".", ",")
+    except (TypeError, ValueError):
+        return None
+
+
+def _poe(n):
+    """PoE z LLDP (IEEE 802.3 Power via MDI i LLDP-MED), tak jak go podaje lldpd. (krótko, opis) albo (None, None).
+    To deklaracja switcha o porcie – tester nie pobiera prądu i napięcia na parach nie mierzy."""
+    p = (n.get("port") or {}).get("power")
+    med = (n.get("lldp-med") or {}).get("poe")
+    p = p if isinstance(p, dict) else {}
+    med = med if isinstance(med, dict) else {}
+    if not p and not med:
+        return None, None
+    yes = lambda v: v is True or str(v).lower() in ("yes", "true", "1")    # noqa: E731
+    kind = p.get("device-type") or med.get("device-type")
+    if kind and kind != "PSE":
+        return "switch: PoE PD", f"ten port switcha sam jest zasilany z PoE ({kind}), nie zasila"
+    if p and not yes(p.get("supported")):
+        return "port bez PoE", "switch podaje, że ten port nie ma PoE"
+    on = yes(p.get("enabled")) if p else bool(med.get("power"))
+    alloc = _w(p.get("allocated")) or _w(med.get("power"))
+    L = ["zasilanie włączone" if on else "PoE wyłączone na porcie"]
+    std = {"2": "802.3at (PoE+)", "1": "802.3af"}.get(str(p.get("power-type") or ""))
+    if std:
+        L.append(std)
+    if p.get("class"):
+        L.append(str(p["class"]).replace("class", "klasa"))
+    pairs = {"signal": "pary danych 1-2/3-6 (tryb A)", "spare": "pary wolne 4-5/7-8 (tryb B)"}.get(str(p.get("pairs") or ""))
+    if pairs:
+        L.append(pairs)
+    if alloc and alloc != "0,0 W":
+        L.append(f"moc dla portu {alloc}")
+    prio = {"critical": "krytyczny", "high": "wysoki", "low": "niski"}.get(str(p.get("priority") or med.get("priority") or "").lower())
+    if prio:
+        L.append(f"priorytet {prio}")
+    short = ("PoE " + (alloc if alloc and alloc != "0,0 W" else "włączone")) if on else "PoE wyłączone"
+    return short, " · ".join(L)
+
+
 def _lldp_result(ctx, wait_s, iface, stp):
     if iface is None:
         det = {"note": "switch niezarządzalny albo ma wyłączone LLDP, CDP i EDP. CDP (Cisco) wysyłane jest "
@@ -702,6 +744,9 @@ def _lldp_result(ctx, wait_s, iface, stp):
         "port_label": port_label,
         "port_source": port_src,
     }
+    poe_short, poe = _poe(iface)
+    if poe:
+        det["poe"], det["_poe_short"] = poe, poe_short
     det.update(_stp_det(stp))
     if vlan_names:
         det["switch_vlans"] = vlan_names
@@ -1501,6 +1546,8 @@ def shorten(r):
             if d.get("port_source") == "STP":
                 pl += " (STP)"
             L = [d["system_name"], pl]
+            if d.get("_poe_short"):
+                L.append(d["_poe_short"])
             if d.get("chassis_mac"):            # nazwa bywa nieaktualna, MAC wskazuje egzemplarz
                 L.append(d["chassis_mac"])
             if d.get("system_description"):

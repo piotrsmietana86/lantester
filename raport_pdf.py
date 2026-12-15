@@ -60,7 +60,7 @@ def public(text):
 
 
 def port_of(r):
-    return " · ".join(x for x in (r.get("switch"), r.get("port")) if x)
+    return " · ".join(x for x in (r.get("switch"), r.get("port"), r.get("poe")) if x)
 
 
 def head(text, size, top, new_page=False):

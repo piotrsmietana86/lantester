@@ -116,6 +116,10 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
 - **lldpd tylko słucha** (`-r`, decyzja Piotra) i zna LLDP, CDP, EDP, FDP, SONMP – drop-in
   `/etc/systemd/system/lldpd.service.d/lantester.conf`. Test bez sprzętu Cisco/Extreme: `testy/udawaj_switch.py cdp|edp`
   na laptopie (kabel laptop–tester) albo na parze veth. CDP przychodzi co 60 s.
+- **PoE z LLDP** (2026-12-15, `_poe`): lldpd odczytuje IEEE 802.3 Power via MDI i LLDP-MED; kafelek Switch pokazuje „PoE 25,5 W” / „PoE wyłączone” /
+  „port bez PoE”, szczegóły: standard, klasa, pary, moc dla portu, priorytet; trafia też do gniazda i raportu PDF. To deklaracja switcha – tester
+  nie pobiera prądu i nie mierzy napięcia. Brak informacji = switch nic nie podał (jak USW-Flex-Mini). Sprawdzone tylko na udawanym switchu
+  (`testy/udawaj_switch.py lldp --poe at|af|off|bez`, lldpd w `ip netns` na parze veth na testerze); CDP-owego PoE lldpd nie odczytuje.
 - **Serwery DHCP**: własna sonda (`dhcp_probe`, bez nmap) – zawsze 3 zapytania DISCOVER z prawdziwym MAC (5, gdy cisza), rosnące
   `secs`, serwer = para (server-id, MAC). Sprawdzone na Netis + MikroTik w jednej sieci (2026-12-12).
 - **Internet**: adres zewnętrzny z Cloudflare (DNS CH TXT `whoami.cloudflare` @1.1.1.1, zapas HTTP `/cdn-cgi/trace`), operator z Team Cymru
