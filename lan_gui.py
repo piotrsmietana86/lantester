@@ -3182,6 +3182,7 @@ class App(QMainWindow):
                    if r.get("name") == "Switch (LLDP)"), None)
 
         addr = next(((r.get("details") or {}) for r in self.results.values() if r.get("name") == "Adres IP"), {})
+        swd = next(((r.get("details") or {}) for r in self.results.values() if r.get("name") == "Switch (LLDP)"), {})
 
         def job():
             names = {}
@@ -3190,6 +3191,11 @@ class App(QMainWindow):
                     names = nazwy.find(hosts, IFNAME, addr.get("ip"), addr.get("prefix"), addr.get("dns"), addr.get("gateway"))
                 except (OSError, ValueError) as e:
                     log_event(f"nazwy urządzeń: {type(e).__name__}")
+            sn = swd.get("system_name")                 # najbliższy switch zna się z LLDP (UniFi nie odpowiada na pytania)
+            if sn and sn != "?":
+                for h in hosts or []:
+                    if h["ip"] not in names and (h.get("mac") == (sw or "").lower() or h["ip"] in str(swd.get("mgmt_ip") or "").split(", ")):
+                        names[h["ip"]] = sn[:32]
             named = [{**h, "name": names.get(h["ip"], "")} for h in hosts or []]
             res = cele.check(targets, hosts=hosts) if targets else None
             ch = None
