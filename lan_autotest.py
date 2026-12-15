@@ -1324,6 +1324,41 @@ def _trace_det(ctx):
     return det
 
 
+def _df_ping(target, ifname, size, count=2):
+    """Ping z zakazem dzielenia (DF) i polem danych `size` B (pakiet = size + 28). (doszedł?, MTU zgłoszone przez router)."""
+    out = run(["ping", "-4", "-n", "-I", ifname, "-M", "do", "-s", str(size), "-c", str(count), "-i", "0.2", "-W", "1",
+               target], timeout=count + 4)[1]
+    m = re.search(r"mtu[ =:]+(\d+)", out, re.I)
+    return "ttl=" in out, int(m.group(1)) if m else None
+
+
+def big_packets4(ifname, target, gateway):
+    """Czy pełne pakiety 1500 B przechodzą do internetu. Router z mniejszym MTU (PPPoE, VPN, LTE) powinien to zgłosić (ICMP) –
+    wtedy jest dobrze. Gdy duże pakiety giną bez zgłoszenia („czarna dziura”), strony i VPN potrafią się zawieszać.
+    {"big4": opis, "mtu4": największy pakiet, "_big_bad": czy źle}."""
+    ok, mtu = _df_ping(target, ifname, 1472)
+    if ok:
+        return {"big4": "przechodzą (1500 B)", "mtu4": 1500}
+    if mtu:
+        ok2, _ = _df_ping(target, ifname, mtu - 28)
+        return {"big4": f"do {mtu} B – router to zgłasza, jest dobrze" + ("" if ok2 else " (ale mniejsze też nie doszły)"),
+                "mtu4": mtu}
+    if not _df_ping(target, ifname, 500 - 28)[0]:
+        return {}                                      # małe też nie dochodzą – to nie sprawa wielkości
+    lo, hi = 500 - 28, 1472                            # lo dochodzi, hi nie
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
+        if _df_ping(target, ifname, mid)[0]:
+            lo = mid
+        else:
+            hi = mid
+    where = ""
+    if gateway:
+        where = " · do bramy dochodzą" if _df_ping(gateway, ifname, 1472)[0] else " · giną już w sieci lokalnej"
+    return {"big4": f"giną bez zgłoszenia powyżej {lo + 28} B{where} – strony i VPN mogą się zawieszać",
+            "mtu4": lo + 28, "_big_bad": True}
+
+
 def t_internet(ctx):
     with cf.ThreadPoolExecutor(max_workers=1) as ex:
         ext = ex.submit(external_ip, ctx)             # kilka małych zapytań w czasie pingów
@@ -1338,12 +1373,17 @@ def t_internet(ctx):
         if where:
             p["last_hop"] = where[-1] + (" (brama)" if where[-1] == ctx.gateway else "")
         return Result("L3", "Internet", FAIL, f"brak odpowiedzi od {INTERNET_PING}", p)
+    p.update(big_packets4(ctx.ifname, INTERNET_PING, ctx.gateway))
     s = f"ping {fmt_ms(p['avg_ms'])} · jitter {fmt_ms(p['jitter_ms'])} · {p['loss_pct']:.0f}%"
     st = OK
     if p["loss_pct"] > 20:
         st = FAIL
-    elif p["loss_pct"] > 0 or p["avg_ms"] > 100:
+    elif p["loss_pct"] > 0 or p["avg_ms"] > 100 or p.get("_big_bad"):
         st = WARN
+    if p.get("_big_bad"):
+        s += f" · duże pakiety giną (> {p['mtu4']} B)"
+    elif p.get("mtu4", 1500) < 1500:
+        s += f" · MTU {p['mtu4']}"
     return Result("L3", "Internet", st, s, p)
 
 
@@ -1712,6 +1752,10 @@ def shorten(r):
                  f"min/max {_ms(d['min_ms'])}/{_ms(d['max_ms'])}"]
             if n == "Internet":
                 L = [f"{_ms(d['avg_ms'])} ms · {d['loss_pct']:.0f}%", f"jitter {_ms(d['jitter_ms'])} ms"]
+                if d.get("_big_bad"):
+                    L.insert(0, f"duże giną >{d['mtu4']}")
+                elif d.get("mtu4", 1500) < 1500:
+                    L.append(f"MTU {d['mtu4']}")
                 L.append(d.get("ext_ip") or f"→ {d.get('target')}")
                 if d.get("operator"):
                     L.append(re.sub(r"\s*\(AS\d+\)$", "", d["operator"]))

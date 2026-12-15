@@ -167,7 +167,7 @@ LABELS = {  # polskie nazwy pól w szczegółach
     "sent": "Wysłano pakietów", "lost_seq": "Zgubione (nr pakietu)",
     "eee_local": "EEE na testerze", "eee_partner": "EEE oferowane przez switch",
     "v6_routers": "Routery IPv6", "v6_prefix": "Pula adresów", "v6_dns": "DNS z ogłoszenia", "v6_mtu": "MTU",
-    "v6_addr": "Adres testera", "v6_tcp": "Strona po IPv6", "v6_big": "Duże pakiety",
+    "v6_addr": "Adres testera", "v6_tcp": "Strona po IPv6", "v6_big": "Duże pakiety", "big4": "Duże pakiety (IPv4)", "mtu4": "Największy pakiet [B]",
     "rec_file": "Plik", "rec_len": "Czas", "rec_kinds": "Rodzaje ruchu", "rec_devs": "Kto nadaje", "rec_lost": "Zgubione pakiety",
     "rec_bcast": "Rozgłoszenia", "rec_own": "Ruch testera",
     # Wi-Fi
