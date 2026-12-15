@@ -54,10 +54,13 @@ AUTO_TEST = True                       # autotest sam startuje po podłączeniu 
 BASELINE_FILE = "/tmp/lantester-linkup.json"
 COUNTER_KEYS = ["rx_crc_errors", "rx_errors", "rx_dropped", "rx_frame_errors",
                 "rx_length_errors", "tx_errors", "tx_dropped", "collisions"]
-BAT_WARN, BAT_CRIT, BAT_CRIT_V = 15, 8, 3.40   # %, %, V (przy 5% zasilanie padało, zanim system się zamknął)
-# Przy rozładowywaniu i ≤ 15% ogniwo ma pod obciążeniem najwyżej ok. 3,47 V. Wyraźnie więcej = ładowarka.
+BAT_WARN, BAT_CRIT, BAT_CRIT_V = 26, 8, 3.40   # %, %, V surowo (przy 5% zasilanie padało, zanim system się zamknął)
+# Ostrzeżenie przy 26% surowo = ok. 15% na ekranie: zostaje ok. 25 min z włączonym ekranem, 35 min ze zgaszonym
+# (przy 15% surowo było tylko ok. 10 min).
+# Rozładowywane ogniwo ma przy 15–30% 3,47–3,70 V (więcej przy zgaszonym ekranie), ładowane przy ≤ 20% ok. 3,72–3,95 V –
+# progi się zazębiają, dlatego bat_state patrzy też na trend i skok napięcia.
 # Procent z miernika i jego trend rosną dopiero po kilku minutach, a napięcie – od razu.
-BAT_CHARGE_V = 3.60
+BAT_CHARGE_V, BAT_CHARGE_SOC = 3.60, BAT_WARN + 5      # w całym zakresie ostrzeżenia, żeby nie straszyć przy starcie na ładowarce
 # Miernik zgaduje procent z samego napięcia i myli się do ok. 8 punktów (w środku skali za wolno, poniżej 30% za szybko).
 # Poprawka z dwóch pełnych rozładowań 2026-12-14/15 (ekran włączony i zgaszony – wyszło prawie to samo):
 # surowe wskazanie → ile zostało czasu pracy do wyłączenia przy 8%. ≥ 93% = pełna (ładowarka kończy na 4,18 V).
@@ -321,7 +324,7 @@ def bat_state(soc, v, rate_avg, v_min=None):
     minutami) albo napięcie skoczyło: przy małym poborze (zgaszony ekran) samo rozładowywane ogniwo ma przy
     15–20% ok. 3,60–3,63 V, a spada wtedy co najmniej ok. 12 %/h."""
     jump = rate_avg is None or rate_avg > -2 or v_min is None or v >= v_min + BAT_JUMP_V
-    if (rate_avg is not None and rate_avg > 0.5) or (soc <= BAT_WARN + 5 and v >= BAT_CHARGE_V and jump):
+    if (rate_avg is not None and rate_avg > 0.5) or (soc <= BAT_CHARGE_SOC and v >= BAT_CHARGE_V and jump):
         return "charging"
     if soc <= BAT_CRIT or v <= BAT_CRIT_V:
         return "critical"
