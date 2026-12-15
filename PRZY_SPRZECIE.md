@@ -11,6 +11,8 @@ Rzeczy, których nie da się zrobić zdalnie. Dopisywać na bieżąco, zrobione 
 - [ ] **Dotyk na zgaszonym ekranie**: tester na baterii, 3 min bez dotykania, potem palec – ekran ma się zapalić.
 - [ ] **Sąsiedzi**: LAN → kafelek Sąsiedzi → dotknąć urządzenia (ping), D = dodaj do wybranych. Dodać rejestrator i drukarkę, powtórzyć test (R).
   Sprawdzić też palcem: przewijanie listy nie może włączać pingu. Rejestrator także z portem: W → `adres:554`.
+- [ ] **Nazwy urządzeń**: test LAN → kafelek Sąsiedzi – na liście nazwy (np. „NAS”), producent w drugiej linijce.
+- [ ] **Raport PDF z 1–2 gniazd**: zapisać 1–2 gniazda, G → P – raport ma mieć jedną stronę; obejrzeć na telefonie (W wysyła na GitHub).
 - [ ] **Gest „wstecz”**: przesunąć palcem w lewo lub w prawo w szczegółach, na liście i na kafelkach; przewijanie w pionie ma dalej działać.
 - [ ] **Wi-Fi z wyborem sieci**: skan, połączenie z hasłem, test; po wyjściu Wi-Fi ma się wyłączyć.
 
