@@ -18,7 +18,8 @@ DATA = os.path.join(HOME, ".local/share/lantester")
 CIPHER, MOUNT = os.path.join(DATA, "sejf.enc"), os.path.join(DATA, "sejf")
 CONF = os.path.join(HOME, ".config/lantester")
 DIRS = {os.path.join(HOME, "raporty"): "raporty", os.path.join(HOME, "nagrania"): "nagrania",
-        os.path.join(DATA, "gniazda"): "gniazda", os.path.join(HOME, "lantester-raporty"): "lantester-raporty"}
+        os.path.join(DATA, "gniazda"): "gniazda", os.path.join(HOME, "lantester-raporty"): "lantester-raporty",
+        os.path.join(DATA, "spis"): "spis"}
 # pliki w podfolderach: bez PIN-u podfolderu nie ma, więc nic nie powstanie obok sejfu
 FILES = {os.path.join(CONF, "raport.json"): "ustawienia/raport.json", os.path.join(CONF, "cele.json"): "ustawienia/cele.json",
          os.path.join(HOME, ".ssh/lantester_raporty"): "klucze/lantester_raporty"}

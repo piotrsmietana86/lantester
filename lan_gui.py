@@ -46,6 +46,7 @@ import nagrywanie
 import pomiary
 import raport_pdf
 import sejf
+import spis
 from pomiary import fmt_long
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -1303,14 +1304,27 @@ class NeighborsPage(ListPage):
                         "sub": " · ".join(x for x in ("★ wybrane" if t["on"] else "★ wybrane, wyłączone", r["text"] if st else "",
                                                       h["mac"] if h else t["mac"], h["vendor"] if h else "") if x),
                         "color": TILE_EDGE[st] if st else ACCENT})
+        ch = arp.get("changes") or {}
+        new = {x["mac"] for x in ch.get("new", [])}
+        moved = {x["mac"]: x["old"] for x in ch.get("moved", [])}
+        repl = {x["mac"]: x for x in ch.get("replaced", [])}
         for h in hosts:
             if (h["ip"], h["mac"]) in used:
                 continue
             v = h.get("vendor") or ""
             own, clash = "ten tester" in v, "KONFLIKT" in v
+            mark = (f"! inny MAC – był tu: {repl[h['mac']]['old_vendor'] or 'inne urządzenie'}" if h["mac"] in repl else
+                    "● nowe" if h["mac"] in new else f"był {moved[h['mac']]}" if h["mac"] in moved else "")
             out.append({"key": h["ip"] + h["mac"], "addr": h["ip"], "name": v or "producent nieznany", "mac": h["mac"], "own": own,
-                        "right": h["ip"], "sub": h["mac"] + (" · router (brama)" if h["ip"] == gw else ""),
-                        "color": TILE_EDGE["BŁĄD"] if clash else TILE_EDGE["POMINIĘTO"] if own else "#8b98a5"})
+                        "right": h["ip"], "sub": " · ".join(x for x in (mark, h["mac"], "router (brama)" if h["ip"] == gw else "") if x),
+                        "color": TILE_EDGE["BŁĄD"] if clash else TILE_EDGE["UWAGA"] if h["mac"] in repl else
+                        ACCENT if h["mac"] in new else TILE_EDGE["POMINIĘTO"] if own else "#8b98a5"})
+        for x in ch.get("missing", []):
+            out.append({"key": "x" + x["mac"], "addr": x["ip"] or "", "name": x["vendor"] or "producent nieznany", "mac": x["mac"],
+                        "right": x["ip"] or "", "missing": True,
+                        "sub": " · ".join(("✗ brak – stałe urządzenie" if x["stable"] else "brak od poprzedniej wizyty",
+                                           f"ostatnio {spis.date_text(x.get('last'))}", x["mac"])),
+                        "color": TILE_EDGE["UWAGA"] if x["stable"] else TILE_EDGE["POMINIĘTO"]})
         for m in self.app.manual:
             out.append({"key": "m" + m["addr"], "addr": m["addr"], "name": m["addr"], "right": m.get("status", ""),
                         "sub": " · ".join(x for x in ("wpisane ręcznie", m.get("text")) if x),
@@ -3149,28 +3163,46 @@ class App(QMainWindow):
 
     def on_finished(self, code, _status):
         link = self.results.get(0, {}).get("status") != "BŁĄD"
-        if not (self.targets and ARP_IDX in self.results and link and not self.aborted):
+        hosts = self.lan_hosts() if self.kind == "lan" else None
+        use_spis = hosts is not None and not sejf.locked()          # spis jest w sejfie
+        if not (self.kind == "lan" and (self.targets or use_spis) and ARP_IDX in self.results and link and not self.aborted):
             self.finish_test(code)
             return
         # wybrane urządzenia dopiero teraz: skan ARP i sonda DHCP z silnika gubią pingi
         self.targets_busy, engine_s = True, self.done_s or 0
         self.done_s = None
-        targets, hosts = self.targets, self.lan_hosts()
+        targets = self.targets
+        sw = next(((r.get("details") or {}).get("chassis_mac") for r in self.results.values()
+                   if r.get("name") == "Switch (LLDP)"), None)
 
-        def done(res):
+        def job():
+            res = cele.check(targets, hosts=hosts) if targets else None
+            ch = None
+            if use_spis:
+                try:
+                    ch = spis.update(hosts, cele.network(IFNAME), sw)
+                except (OSError, ValueError, KeyError, TypeError) as e:
+                    log_event(f"spis urządzeń: {type(e).__name__}")
+            return res, ch
+
+        def done(out):
             self.targets_busy = False
-            if isinstance(res, Exception):
-                log_event(f"wybrane urządzenia: {type(res).__name__}")
-                res = {"targets": [{"name": t["name"], "addr": t["addr"], "status": "BŁĄD", "text": f"błąd: {res}"} for t in targets],
-                       "duration_s": 0}
-            self.done_s = round(engine_s + res["duration_s"], 2)
+            if isinstance(out, Exception):
+                log_event(f"wybrane urządzenia: {type(out).__name__}")
+                out = ({"targets": [{"name": t["name"], "addr": t["addr"], "status": "BŁĄD", "text": f"błąd: {out}"} for t in targets],
+                        "duration_s": 0} if targets else None, None)
+            res, ch = out
+            self.done_s = round(engine_s + (res["duration_s"] if res else 0), 2)
             if not self.aborted:
-                self.results[ARP_IDX] = cele.merge(self.results[ARP_IDX], res)
+                if res:
+                    self.results[ARP_IDX] = cele.merge(self.results[ARP_IDX], res)
+                if ch:
+                    self.results[ARP_IDX] = spis.merge(self.results[ARP_IDX], ch)
                 self.results_page.set_rows(self.plan, self.results)
             self.finish_test(code)
             if self.stack.currentWidget() is self.neighbors_page:
                 self.neighbors_page.reload(self.neighbors_page.key())
-        self.run_bg(lambda: cele.check(targets, hosts=hosts), done)
+        self.run_bg(job, done)
 
     def lan_hosts(self):
         """Lista ze skanu ARP ostatniego testu LAN."""
