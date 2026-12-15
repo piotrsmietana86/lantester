@@ -46,6 +46,7 @@ import nagrywanie
 import pomiary
 import raport_pdf
 import sejf
+import nazwy
 import spis
 from pomiary import fmt_long
 
@@ -1315,12 +1316,13 @@ class NeighborsPage(ListPage):
             own, clash = "ten tester" in v, "KONFLIKT" in v
             mark = (f"! inny MAC – był tu: {repl[h['mac']]['old_vendor'] or 'inne urządzenie'}" if h["mac"] in repl else
                     "● nowe" if h["mac"] in new else f"był {moved[h['mac']]}" if h["mac"] in moved else "")
-            out.append({"key": h["ip"] + h["mac"], "addr": h["ip"], "name": v or "producent nieznany", "mac": h["mac"], "own": own,
-                        "right": h["ip"], "sub": " · ".join(x for x in (mark, h["mac"], "router (brama)" if h["ip"] == gw else "") if x),
+            out.append({"key": h["ip"] + h["mac"], "addr": h["ip"], "name": h.get("name") or v or "producent nieznany", "mac": h["mac"], "own": own,
+                        "right": h["ip"], "sub": " · ".join(x for x in (mark, v if h.get("name") else "", h["mac"],
+                                                                         "router (brama)" if h["ip"] == gw else "") if x),
                         "color": TILE_EDGE["BŁĄD"] if clash else TILE_EDGE["UWAGA"] if h["mac"] in repl else
                         ACCENT if h["mac"] in new else TILE_EDGE["POMINIĘTO"] if own else "#8b98a5"})
         for x in ch.get("missing", []):
-            out.append({"key": "x" + x["mac"], "addr": x["ip"] or "", "name": x["vendor"] or "producent nieznany", "mac": x["mac"],
+            out.append({"key": "x" + x["mac"], "addr": x["ip"] or "", "name": x.get("name") or x["vendor"] or "producent nieznany", "mac": x["mac"],
                         "right": x["ip"] or "", "missing": True,
                         "sub": " · ".join(("✗ brak – stałe urządzenie" if x["stable"] else "brak od poprzedniej wizyty",
                                            f"ostatnio {spis.date_text(x.get('last'))}", x["mac"])),
@@ -3165,7 +3167,7 @@ class App(QMainWindow):
         link = self.results.get(0, {}).get("status") != "BŁĄD"
         hosts = self.lan_hosts() if self.kind == "lan" else None
         use_spis = hosts is not None and not sejf.locked()          # spis jest w sejfie
-        if not (self.kind == "lan" and (self.targets or use_spis) and ARP_IDX in self.results and link and not self.aborted):
+        if not (self.kind == "lan" and (self.targets or hosts) and ARP_IDX in self.results and link and not self.aborted):
             self.finish_test(code)
             return
         # wybrane urządzenia dopiero teraz: skan ARP i sonda DHCP z silnika gubią pingi
@@ -3175,23 +3177,35 @@ class App(QMainWindow):
         sw = next(((r.get("details") or {}).get("chassis_mac") for r in self.results.values()
                    if r.get("name") == "Switch (LLDP)"), None)
 
+        addr = next(((r.get("details") or {}) for r in self.results.values() if r.get("name") == "Adres IP"), {})
+
         def job():
+            names = {}
+            if hosts:
+                try:
+                    names = nazwy.find(hosts, IFNAME, addr.get("ip"), addr.get("prefix"), addr.get("dns"), addr.get("gateway"))
+                except (OSError, ValueError) as e:
+                    log_event(f"nazwy urządzeń: {type(e).__name__}")
+            named = [{**h, "name": names.get(h["ip"], "")} for h in hosts or []]
             res = cele.check(targets, hosts=hosts) if targets else None
             ch = None
             if use_spis:
                 try:
-                    ch = spis.update(hosts, cele.network(IFNAME), sw)
+                    ch = spis.update(named, cele.network(IFNAME), sw)
                 except (OSError, ValueError, KeyError, TypeError) as e:
                     log_event(f"spis urządzeń: {type(e).__name__}")
-            return res, ch
+            return res, ch, names
 
         def done(out):
             self.targets_busy = False
             if isinstance(out, Exception):
                 log_event(f"wybrane urządzenia: {type(out).__name__}")
                 out = ({"targets": [{"name": t["name"], "addr": t["addr"], "status": "BŁĄD", "text": f"błąd: {out}"} for t in targets],
-                        "duration_s": 0} if targets else None, None)
-            res, ch = out
+                        "duration_s": 0} if targets else None, None, {})
+            res, ch, names = out
+            for h in ((self.results.get(ARP_IDX) or {}).get("details") or {}).get("hosts") or []:
+                if names.get(h["ip"]):
+                    h["name"] = names[h["ip"]]
             self.done_s = round(engine_s + (res["duration_s"] if res else 0), 2)
             if not self.aborted:
                 if res:

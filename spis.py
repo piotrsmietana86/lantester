@@ -112,6 +112,8 @@ def update(hosts, net, switch=None, now=None):
         if d.get("last", 0) < vs:                         # pierwszy raz w tej wizycie
             d["visits"] = d.get("visits", 0) + 1
         d.update(ip=h["ip"], vendor=h.get("vendor") or "", last=now)
+        if h.get("name"):
+            d["name"] = h["name"]
     rec["last"] = now
     _save(rec)
     res = compare(rec, cur, rnd, router_changed)
@@ -136,18 +138,18 @@ def compare(rec, cur, rnd=0, router_changed=False):
     for m, h in cur.items():
         b = base.get(m)
         if not b:
-            res["new"].append({"mac": m, "ip": h["ip"], "vendor": h.get("vendor") or ""})
+            res["new"].append({"mac": m, "ip": h["ip"], "vendor": h.get("vendor") or "", "name": h.get("name") or ""})
         elif b.get("ip") and b["ip"] != h["ip"]:
             res["moved"].append({"mac": m, "old": b["ip"], "ip": h["ip"], "vendor": h.get("vendor") or ""})
     for m, b in base.items():
         if devs.get(m, {}).get("last", 0) < vs:           # nie było go w żadnym skanie tej wizyty
-            res["missing"].append({"mac": m, "ip": b.get("ip"), "vendor": b.get("vendor") or "", "last": b.get("last"),
+            res["missing"].append({"mac": m, "ip": b.get("ip"), "vendor": b.get("vendor") or "", "name": b.get("name") or "", "last": b.get("last"),
                                    "stable": stable(b, before)})
             gone_ip = b.get("ip")
             now_on_ip = next((x for x, h in cur.items() if h["ip"] == gone_ip), None)
             if now_on_ip and stable(b, before):
                 res["replaced"].append({"ip": gone_ip, "old_mac": m, "mac": now_on_ip, "vendor": cur[now_on_ip].get("vendor") or "",
-                                        "old_vendor": b.get("vendor") or ""})
+                                        "old_vendor": b.get("name") or b.get("vendor") or ""})
     res["missing"].sort(key=lambda x: (not x["stable"], x.get("ip") or ""))
     return res
 
