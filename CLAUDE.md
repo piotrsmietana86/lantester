@@ -122,7 +122,7 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
 - **PoE z LLDP** (2026-12-15, `_poe`): lldpd odczytuje IEEE 802.3 Power via MDI i LLDP-MED; kafelek Switch pokazuje „PoE 25,5 W” / „PoE wyłączone” /
   „port bez PoE”, szczegóły: standard, klasa, pary, moc dla portu, priorytet; trafia też do gniazda i raportu PDF. To deklaracja switcha – tester
   nie pobiera prądu i nie mierzy napięcia. Brak informacji = switch nic nie podał (jak USW-Flex-Mini). Sprawdzone tylko na udawanym switchu
-  (`testy/udawaj_switch.py lldp --poe at|af|off|bez`, lldpd w `ip netns` na parze veth na testerze); CDP-owego PoE lldpd nie odczytuje.
+  (`testy/udawaj_switch.py lldp --poe at|af|off|bez`, lldpd w `ip netns` na parze veth na testerze); CDP-owego PoE lldpd nie odczytuje. Prawdziwy switch (USW-Flex, 2026-12-15): nie wysyła PoE portu (brak TLV Power via MDI), tylko LLDP-MED „PD, 51 W” = sam jest zasilany z PoE – to opis urządzenia, nie portu, więc kafelek nic nie pokazuje, a szczegóły to wyjaśniają.
 - **Sieć bez DHCP** (prośba Piotra 2026-12-15): `t_address` bez adresu słucha 10 s (`listen_ipv4`, ARP i rozgłoszenia, nic nie wysyła), proponuje
   najczęstszą sieć /24, bramę .1/.254 i wolny adres od .250 w dół sprawdzony `arping -D` (z 0.0.0.0 – tester się nie przedstawia); w 10 s słychać
   tylko część urządzeń (10–12 z ok. 50), dlatego sprawdzanie. Enter na kafelku Adres IP bez adresu = formularz (adres/maska, brama, DNS), A w szczegółach

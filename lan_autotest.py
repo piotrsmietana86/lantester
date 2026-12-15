@@ -651,9 +651,13 @@ def _poe(n):
     if not p and not med:
         return None, None
     yes = lambda v: v is True or str(v).lower() in ("yes", "true", "1")    # noqa: E731
-    kind = p.get("device-type") or med.get("device-type")
-    if kind and kind != "PSE":
-        return "switch: PoE PD", f"ten port switcha sam jest zasilany z PoE ({kind}), nie zasila"
+    if p.get("device-type") and p["device-type"] != "PSE":
+        return "switch: PoE PD", f"ten port switcha sam jest zasilany z PoE ({p['device-type']}), nie zasila"
+    if not p and med.get("device-type") and med["device-type"] != "PSE":
+        # LLDP-MED opisuje całe urządzenie, nie port: tak robi np. USW-Flex zasilany z PoE (2026-12-15)
+        w = _w(med.get("power"))
+        return None, (f"switch sam jest zasilany z PoE{f' ({w})' if w and w != '0,0 W' else ''}; "
+                      "o PoE na porcie testera nic nie podaje")
     if p and not yes(p.get("supported")):
         return "port bez PoE", "switch podaje, że ten port nie ma PoE"
     on = yes(p.get("enabled")) if p else bool(med.get("power"))
