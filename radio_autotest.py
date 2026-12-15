@@ -396,7 +396,7 @@ def t_wifi_roaming(link, nets):
 
 WIFI_PLAN = [("L1", "Sygnał"), ("L1", "Prędkość"), ("L1", "Kanał"), ("L2", "Zabezpieczenia"),
              ("L2", "Roaming"), ("L2", "Serwery DHCP"), ("L2", "Sąsiedzi (ARP)"), ("L3", "Adres IP"),
-             ("L3", "Brama"), ("L3", "DNS"), ("L3", "Internet"), ("L4", "Porty TCP")]
+             ("L3", "Brama"), ("L3", "Internet"), ("L3", "IPv6"), ("L4", "DNS i porty")]
 
 
 def wifi_autotest(emit, ifname=WIFI_IF):
@@ -444,7 +444,7 @@ def wifi_autotest(emit, ifname=WIFI_IF):
     for i, (fn, *a) in enumerate(radio):
         emit(i, timed(fn, *a))
     time.sleep(1.5)        # karta wraca na swój kanał po skanie
-    latency = [(7, L.t_address), (8, L.t_gateway), (9, L.t_dns), (10, L.t_internet), (11, L.t_tcp)]
+    latency = [(7, L.t_address), (8, L.t_gateway), (9, L.t_internet), (10, L.t_ipv6), (11, L.t_dns_tcp)]
     noisy = [(5, L.t_dhcp_servers), (6, L.t_arp)]
     try:
         bi = float(link.get("beacon_int") or 100) * 1.024        # TU → ms

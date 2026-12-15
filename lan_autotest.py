@@ -1416,7 +1416,7 @@ def t_tcp(ctx):
 
 
 def t_dns_tcp(ctx):
-    """DNS i porty na jednym kafelku (oddzielne testy zostają dla Wi-Fi)."""
+    """DNS i porty na jednym kafelku (tak samo w LAN i Wi-Fi, żeby zmieściło się IPv6)."""
     with cf.ThreadPoolExecutor(2) as ex:
         d, t = ex.map(lambda f: f(ctx), (t_dns, t_tcp))
     st = max(d.status, t.status, key=(OK, WARN, FAIL).index)

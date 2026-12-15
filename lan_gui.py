@@ -75,7 +75,7 @@ WIFI_OFF_DELAY_S = 10                  # tyle po wyjściu z trybu Wi-Fi radio je
 IDLE_DARK_S = 180                      # na baterii ekran gaśnie po tylu sekundach bez dotykania (21% poboru)
 DARK_NOTICE_S, DARK_S = 4, 30          # komunikat, potem wygaszony ekran (skan Bluetooth)
 DARK_WIFI_S = 60                       # test Wi-Fi: ekran wraca po pomiarach, najpóźniej po tym czasie
-WIFI_L34 = range(7, 12)                # testy Wi-Fi czułe na zakłócenia: Adres IP … Porty TCP
+WIFI_L34 = range(7, 12)                # testy Wi-Fi czułe na zakłócenia: Adres IP … DNS i porty
 EVENT_LOG = os.path.expanduser("~/.local/state/lantester/events.log")
 
 
@@ -3144,7 +3144,7 @@ class App(QMainWindow):
                 self.results[msg["idx"]] = msg
                 if self.kind == "lan" and msg["idx"] in (3, 5):
                     self.apply_mndp()
-                if self.kind == "wifi" and msg["idx"] in (8, 10) and msg.get("status") != "POMINIĘTO":
+                if self.kind == "wifi" and msg["idx"] in (8, 9, 10) and msg.get("status") != "POMINIĘTO":
                     msg["details"] = {**(msg.get("details") or {}), "screen": "wyłączony" if self.dark
                                       else "włączony – zakłóca radio, straty mogą być zawyżone"}
             elif msg.get("type") == "probe":       # silnik na chwilę zrywa link, szukając winy kabla
@@ -4310,7 +4310,7 @@ def nm_connect(n, pw):
     _nm("connection", "delete", TMP_CON, timeout=10)
     args = ["connection", "add", "type", "wifi", "ifname", WIFI_IF, "con-name", TMP_CON,
             "ssid", n["ssid"], "802-11-wireless.bssid", n["bssid"],
-            "connection.autoconnect", "no", "ipv6.method", "ignore"]
+            "connection.autoconnect", "no", "ipv4.may-fail", "no", "ipv6.method", "auto", "ipv6.may-fail", "yes"]
     sec = n["security"]
     if sec.startswith("WPA3"):
         args += ["wifi-sec.key-mgmt", "sae", "wifi-sec.psk", pw]
