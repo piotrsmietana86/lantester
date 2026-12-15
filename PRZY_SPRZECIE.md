@@ -41,6 +41,7 @@ Rzeczy, których nie da się zrobić zdalnie. Dopisywać na bieżąco, zrobione 
 - [ ] Sieć z **IPv6** – test i zapis gniazda.
 - [ ] Switch **Cisco / Extreme** – czy pokazuje nazwę i port.
 - [ ] Sieć **bez DHCP** (np. kamery): kafelek Adres IP → Enter → propozycja adresu → Ustaw; po wypięciu kabla tester sam wraca do DHCP.
+- [ ] **Porównanie sąsiadów**: z PIN-em test LAN w domu dziś i jutro (po 12 h) – kafelek Sąsiedzi „nowe / brak”, a na liście zaznaczone nowe i brakujące.
 - [ ] Switch **z PoE** (zarządzalny, z LLDP) – czy kafelek Switch pokazuje PoE i moc portu.
 
 ## Do ogarnięcia w aplikacji (zdalnie, gdy Piotr wróci do tematu)
