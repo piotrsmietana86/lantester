@@ -1010,6 +1010,14 @@ def t_arp(ctx):
         seen.add((h[0], mac))
         macs_by_ip.setdefault(h[0], []).append((mac, h))
     conflict_ips = {ip for ip, m in macs_by_ip.items() if len(m) > 1}
+    # Komputer z kablem i Wi-Fi w tej samej podsieci (Linux domyślnie, arp_ignore=0) odpowiada obiema
+    # kartami na oba swoje adresy: ten sam zestaw MAC-ów na ≥ 2 adresach = jedno urządzenie, nie konflikt
+    # (laptop Piotra, 2026-12-15). Prawdziwy konflikt to dwa urządzenia na jednym adresie.
+    sets = {}
+    for ip in conflict_ips:
+        sets.setdefault(frozenset(m for m, _ in macs_by_ip[ip]), []).append(ip)
+    multi = {ip for ips in sets.values() if len(ips) > 1 for ip in ips}
+    conflict_ips -= multi
     lst = []
     for ip, entries in macs_by_ip.items():
         for mac, h in entries:
@@ -1019,12 +1027,17 @@ def t_arp(ctx):
             vendor = vendor[:28]
             if ip in conflict_ips:
                 vendor = "KONFLIKT IP · " + vendor
+            elif ip in multi:
+                vendor = (vendor + " · " if vendor else "") + "dwie karty jednego urządzenia"
             if ip in own:
                 vendor = (vendor + " · " if vendor else "") + "ten tester"
             lst.append({"ip": ip, "mac": mac, "vendor": vendor})
     lst.sort(key=lambda x: (tuple(int(p) for p in x["ip"].split(".")), x["mac"]))
     n = len(macs_by_ip)
     det = {"hosts": lst, "duplicates": len(conflict_ips)}
+    if multi:
+        det["note"] = ("Adresy " + ", ".join(sorted(multi)) + " to jedno urządzenie z dwiema kartami (np. laptop po kablu i Wi-Fi): "
+                       "odpowiada każdą kartą na oba adresy. To nie konflikt.")
     word = _pl(n, "urządzenie", "urządzenia", "urządzeń")
     if conflict_ips:
         return Result("L2", "Sąsiedzi (ARP)", WARN,
