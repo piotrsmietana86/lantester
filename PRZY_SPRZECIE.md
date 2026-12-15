@@ -45,4 +45,4 @@ Rzeczy, których nie da się zrobić zdalnie. Dopisywać na bieżąco, zrobione 
 - [ ] Switch **z PoE** (zarządzalny, z LLDP) – czy kafelek Switch pokazuje PoE i moc portu.
 
 ## Do ogarnięcia w aplikacji (zdalnie, gdy Piotr wróci do tematu)
-- [ ] **Raport PDF przy 1–2 gniazdach**: zmieścić całość na jednej stronie (dziś szczegóły zawsze od nowej strony, obie prawie puste).
+- [x] ~~**Raport PDF przy 1–2 gniazdach** na jednej stronie~~ – 2026-12-15: gdy całość się mieści, jedna strona z mniejszymi odstępami (1–2 gniazda), inaczej jak dawniej.

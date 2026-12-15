@@ -70,14 +70,16 @@ def head(text, size, top, new_page=False):
             f"<span style='font-size: {size}pt; font-weight: 600;'>{text}</span></p>")
 
 
-def build_html(recs, day, client, author):
+def build_html(recs, day, client, author, compact=False):
+    """compact: bez przejść do nowej strony – gdy całość mieści się na jednej (1–2 gniazda)."""
     recs = sorted(recs, key=lambda r: r["time"])
+    gap = (lambda px: px // 3) if compact else (lambda px: px)     # na jednej stronie mniejsze odstępy
     n = {s: sum(r["status"] == s for r in recs) for s in COLOR}
     H = [head("Raport z pomiarów sieci LAN", 18, 0), "<table cellpadding='3'>"]
     for k, v in (("Klient / obiekt", client), ("Data pomiarów", day_text(day)), ("Wykonawca", author)):
         if v:
             H.append(f"<tr><td><span class='m'>{k}:</span></td><td><b>{e(v)}</b></td></tr>")
-    H.append("</table>" + head("Podsumowanie", 12, 40) + "<p>Sprawdzone gniazda: <b>%d</b>" % len(recs))
+    H.append("</table>" + head("Podsumowanie", 12, gap(40)) + "<p>Sprawdzone gniazda: <b>%d</b>" % len(recs))
     H += [f" · <span style='color:{COLOR[s]}'><b>{n[s]}</b> {WORD[s]}</span>" for s in COLOR if n[s]]
     H.append("</p>")
     if not all(r.get("clock_ok", True) for r in recs):
@@ -95,12 +97,12 @@ def build_html(recs, day, client, author):
 
     bad = [(r, x) for r in recs for x in r["results"] if x and x["status"] in ("UWAGA", "BŁĄD")]
     if bad:
-        H.append(head("Co wymaga uwagi", 12, 50))
+        H.append(head("Co wymaga uwagi", 12, gap(50)))
         for r, x in bad:
             H.append(f"<p><span style='color:{COLOR[x['status']]}'><b>{x['status']}</b></span> · <b>{e(r['name'])}</b> · "
                      f"{e(TESTS.get(x['name'], x['name']))}: {e(public(x['summary']))}</p>")
 
-    H.append(head("Wyniki szczegółowe", 12, 0, new_page=True))
+    H.append(head("Wyniki szczegółowe", 12, gap(40) if compact else 0, new_page=not compact))
     used = 3
     for r in recs:
         rows = []
@@ -114,8 +116,8 @@ def build_html(recs, day, client, author):
                 rows.append((label, "", text))
         outs = ((r.get("extra") or {}).get("ping") or {}).get("outages") or []
         need = 4 + sum(max(1, -(-len(t) // 70), -(-len(a) // 30)) for a, _, t in rows) + (2 if outs else 0)
-        H.append(head(f"{e(r['name'])} <span style='color:{COLOR[r['status']]}'>· {r['status']}</span>", 10, 45,
-                      new_page=used + need > PAGE_ROWS))          # tabela gniazda nie dzieli się między strony
+        H.append(head(f"{e(r['name'])} <span style='color:{COLOR[r['status']]}'>· {r['status']}</span>", 10, gap(45),
+                      new_page=not compact and used + need > PAGE_ROWS))     # tabela gniazda nie dzieli się między strony
         used = need if used + need > PAGE_ROWS else used + need
         H.append("<table class='t' width='100%' style='border-collapse: collapse; border-color: #c4ccd4;' cellspacing='0' cellpadding='2' border='1'>")
         for label, st, text in rows:
@@ -153,8 +155,10 @@ def build(recs, day, client, author, path):
     base.setPointSizeF(9)
     doc.setDefaultFont(base)
     doc.setDefaultStyleSheet(CSS)
-    doc.setHtml(build_html(recs, day, client, author))
     doc.setPageSize(body)
+    doc.setHtml(build_html(recs, day, client, author, compact=True))
+    if doc.pageCount() > 1:                            # nie mieści się na jednej stronie – szczegóły od nowej
+        doc.setHtml(build_html(recs, day, client, author))
     n = doc.pageCount()
     p = QPainter(w)
     if not p.isActive():
