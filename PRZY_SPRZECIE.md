@@ -8,7 +8,7 @@ Rzeczy, których nie da się zrobić zdalnie. Dopisywać na bieżąco, zrobione 
 - [ ] **Po ustawieniu PIN-u**: wyłączyć i włączyć tester, podać PIN, sprawdzić, czy są zapisane gniazda.
 - [ ] **Pendrive**: nagranie (N → L → K) i raport PDF (G → P → K) na prawdziwy pendrive.
 - [x] ~~**Wysyłka gniazda i raportu PDF** na GitHub~~ – działa, 2026-12-14.
-- [ ] **Dotyk na zgaszonym ekranie**: tester na baterii, 3 min bez dotykania, potem palec – ekran ma się zapalić.
+- [x] **Dotyk na zgaszonym ekranie**: tester na baterii, 3 min bez dotykania, potem palec – ekran ma się zapalić. – 2026-12-15: budzi się, przez 4 s nic nie wybiera (OK).
 - [ ] **Sąsiedzi**: LAN → kafelek Sąsiedzi → dotknąć urządzenia (ping), D = dodaj do wybranych. Dodać rejestrator i drukarkę, powtórzyć test (R).
   Sprawdzić też palcem: przewijanie listy nie może włączać pingu. Rejestrator także z portem: W → `adres:554`.
 - [ ] **Test Wi-Fi z IPv6**: Wi-Fi → test – 12 kafelków, przedostatnie „IPv6” (u Ciebie „sieć bez IPv6”), ostatnie „DNS i porty”.
