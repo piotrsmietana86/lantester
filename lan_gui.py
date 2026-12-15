@@ -58,7 +58,13 @@ BAT_WARN, BAT_CRIT, BAT_CRIT_V = 15, 8, 3.40   # %, %, V (przy 5% zasilanie pada
 # Przy rozładowywaniu i ≤ 15% ogniwo ma pod obciążeniem najwyżej ok. 3,47 V. Wyraźnie więcej = ładowarka.
 # Procent z miernika i jego trend rosną dopiero po kilku minutach, a napięcie – od razu.
 BAT_CHARGE_V = 3.60
-BAT_FULL = 92                          # tyle pokazuje miernik przy naprawdę pełnej baterii (ładowarka kończy na 4,18 V)
+# Miernik zgaduje procent z samego napięcia i myli się do ok. 8 punktów (w środku skali za wolno, poniżej 30% za szybko).
+# Poprawka z dwóch pełnych rozładowań 2026-12-14/15 (ekran włączony i zgaszony – wyszło prawie to samo):
+# surowe wskazanie → ile zostało czasu pracy do wyłączenia przy 8%. ≥ 93% = pełna (ładowarka kończy na 4,18 V).
+BAT_MAP = [(8, 0), (10, 1.9), (15, 5.6), (20, 9.8), (25, 14.2), (30, 19.1), (35, 24.1), (40, 29.7), (45, 35.5),
+           (50, 41.4), (55, 48.1), (60, 55.4), (65, 64.6), (70, 72.8), (75, 80.1), (80, 86.2), (85, 91.2),
+           (90, 95.4), (93, 100)]
+BAT_JUMP_V = 0.10                      # podłączenie ładowarki podnosi napięcie o ok. 0,3 V, koniec testu najwyżej o 0,04 V
 SHUTDOWN_COUNTDOWN_S = 30
 WIFI_OFF_DELAY_S = 10                  # tyle po wyjściu z trybu Wi-Fi radio jeszcze działa
 IDLE_DARK_S = 180                      # na baterii ekran gaśnie po tylu sekundach bez dotykania (21% poboru)
@@ -299,13 +305,23 @@ def pill(status):
 
 
 def bat_show(soc):
-    """Procent dla człowieka: 100 = pełna, 0 = tester się wyłącza. Progi i dzienniki używają surowego wskazania."""
-    return max(0.0, min(100.0, (soc - BAT_CRIT) * 100 / (BAT_FULL - BAT_CRIT)))
+    """Procent dla człowieka: 100 = pełna, 0 = tester się wyłącza, w środku równo z czasem pracy (BAT_MAP).
+    Progi i dzienniki używają surowego wskazania."""
+    if soc <= BAT_MAP[0][0]:
+        return 0.0
+    for (x0, y0), (x1, y1) in zip(BAT_MAP, BAT_MAP[1:]):
+        if soc <= x1:
+            return y0 + (y1 - y0) * (soc - x0) / (x1 - x0)
+    return 100.0
 
 
-def bat_state(soc, v, rate_avg):
-    """„charging” / „critical” / „low” / „ok”."""
-    if (rate_avg is not None and rate_avg > 0.5) or (soc <= BAT_WARN + 5 and v >= BAT_CHARGE_V):
+def bat_state(soc, v, rate_avg, v_min=None):
+    """„charging” / „critical” / „low” / „ok”.
+    Napięcie świadczy o ładowarce tylko, gdy procent wyraźnie nie spada (po starcie na ładowarce miernik stoi
+    minutami) albo napięcie skoczyło: przy małym poborze (zgaszony ekran) samo rozładowywane ogniwo ma przy
+    15–20% ok. 3,60–3,63 V, a spada wtedy co najmniej ok. 12 %/h."""
+    jump = rate_avg is None or rate_avg > -2 or v_min is None or v >= v_min + BAT_JUMP_V
+    if (rate_avg is not None and rate_avg > 0.5) or (soc <= BAT_WARN + 5 and v >= BAT_CHARGE_V and jump):
         return "charging"
     if soc <= BAT_CRIT or v <= BAT_CRIT_V:
         return "critical"
@@ -353,7 +369,7 @@ class SysStats:
     # --- bateria: MAX17048 (Adafruit 5580) na I2C-1, adres 0x36 -----------------
     BAT_BUS, BAT_ADDR = "/dev/i2c-1", 0x36
     _bat, _bat_last, _bat_ok = None, 0.0, True
-    _hist = []                                   # (czas, %) z ostatnich 20 min
+    _hist = []                                   # (czas, %, V) z ostatnich 20 min
 
     @classmethod
     def _reg16(cls, fd, reg):
@@ -389,12 +405,13 @@ class SysStats:
                 soc = cls._bat["soc"] * 0.7 + soc * 0.3
             # własne tempo z historii (stabilniejsze niż chwilowe CRATE z układu,
             # które przez pierwszą godzinę po podłączeniu mocno przesadza)
-            cls._hist = [(t, x) for t, x in cls._hist if now - t <= 1200] + [(now, soc)]
-            t0, s0 = cls._hist[0]
+            cls._hist = [h for h in cls._hist if now - h[0] <= 1200] + [(now, soc, vcell)]
+            t0, s0, _ = cls._hist[0]
             span = now - t0
             rate = (soc - s0) / span * 3600 if span >= 300 else None
-            cls._bat, cls._bat_ok = {"soc": soc, "v": vcell, "rate": crate,
-                                     "rate_avg": rate}, True
+            shown = (bat_show(soc) - bat_show(s0)) / span * 3600 if span >= 300 else None
+            cls._bat, cls._bat_ok = {"soc": soc, "v": vcell, "rate": crate, "rate_avg": rate,
+                                     "rate_show": shown, "v_min": min(h[2] for h in cls._hist)}, True
         except OSError:
             cls._bat, cls._bat_ok = None, False
         return cls._bat
@@ -505,8 +522,7 @@ class TopBar(QFrame):
         self.sys.setText(SysStats.html())
         b = SysStats._bat
         if b:
-            pc, r = bat_show(b["soc"]), b.get("rate_avg")
-            r = None if r is None else r * 100 / (BAT_FULL - BAT_CRIT)
+            pc, r = bat_show(b["soc"]), b.get("rate_show")
             if r is None:
                 tail = "tempo: liczę (ok. 5 min)…"
             elif r < -0.5:
@@ -2858,7 +2874,7 @@ class App(QMainWindow):
             return
         if self.dark and self.dark_v and b["v"] > self.dark_v + 0.12:
             self.screen_on()                       # podłączono ładowarkę
-        state = bat_state(b["soc"], b["v"], b.get("rate_avg"))
+        state = bat_state(b["soc"], b["v"], b.get("rate_avg"), b.get("v_min"))
         if state == "charging":
             self.bat_streak = 0
             if self.shutdown_left is not None:
@@ -2890,7 +2906,7 @@ class App(QMainWindow):
                 return
         if self.shutdown_left <= 0:
             self.sd_timer.stop()
-            self.show_overlay("Wyłączam system… Gdy zgaśnie zielona dioda Pi,\nnaciśnij 2× przycisk (odcina baterię)", 0, danger=True)
+            self.show_overlay("Wyłączam system… Gdy zielona dioda Pi przestanie mrugać,\nnaciśnij 2× przycisk (odcina baterię)", 0, danger=True)
             log_event("wyłączam system (pusta bateria)")
             self.ping_page.stop()                             # zapisuje dotychczasowy wynik
             QApplication.processEvents()

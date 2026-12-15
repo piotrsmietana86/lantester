@@ -127,7 +127,10 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
   identyfikuje MAC – jest na kafelku. Ramki LLDP z USW-Flex-Mini mają tag VLAN 1 na zwykłym porcie – test VLAN pomija
   ramki link-local (01:80:c2:00:00:0x) i CDP.
 - **Pełna bateria = ok. 92% na mierniku**: ładowarka kończy przy 4,18 V, potem napięcie opada do 4,13 V (noc 2026-12-13/14).
-  Ekran pokazuje skalę przeliczoną (`bat_show`: 92% → 100, 8% → 0 = wyłączenie); progi, `battery.csv` i `events.log` są surowe.
+  Ekran pokazuje skalę przeliczoną tabelą `BAT_MAP` (2026-12-15, z dwóch pełnych rozładowań: surowe → % pozostałego czasu pracy,
+  ≥ 93 → 100, 8 → 0 = wyłączenie; sprawdzona na trzecim: odchyłka od prostej 4,4 → 2,2 pkt); progi, `battery.csv` i `events.log` są surowe.
+  Ładowarkę po napięciu (`BAT_CHARGE_V`) uznaje się tylko, gdy procent nie spada albo napięcie skoczyło o 0,1 V (`v_min` z 20 min) –
+  przy zgaszonym ekranie rozładowywane ogniwo ma przy 15–20% aż 3,60–3,63 V i mogło zablokować ostrzeżenie i wyłączenie.
 - **Czas pracy na baterii: 2 h 29 min** (2026-12-14, ekran główny, LAN + Wi-Fi, bez testów; średnio 34 %/h surowo). Zgaszony ekran, bez Wi-Fi, test LAN co 10 min (2026-12-15, `testy/test_baterii.py`): 91 → 33% w 3 h 10 min, średnio 18 %/h (w środku 13–15, poniżej 55% ok. 24 %/h), 19/19 testów 12/12 OK; test obniża napięcie o ok. 20 mV. Powtórka do końca (2026-12-15 rano): od odłączenia 98% do zamknięcia systemu przy 8% **3 h 52 min**, od 91% do 8% 3 h 40 min (z włączonym ekranem 2 h 29 min, czyli ok. +48%); 23/23 testów 12/12 OK. Szacunek 4 h 15 min był za wysoki: miernik w środku skali spada ok. 14 %/h, poniżej 30% ok. 35–48 %/h przy tym samym obciążeniu – to nieliniowość miernika bez pomiaru prądu (stąd pomysł INA260). Przy 8% (3,52 V)
   system zamyka się do końca i nie wstaje sam, ale moduł UPS **dalej zasila Pi** (czerwona dioda) – odcina dopiero 2× przycisk.
 - **Długi ping**: przerwa = ≥ 2 s z rzędu bez odpowiedzi. Przyczyna: brak linku / brama / internet. Cel, który od początku milczy
