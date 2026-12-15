@@ -34,7 +34,8 @@ Rzeczy, których nie da się zrobić zdalnie. Dopisywać na bieżąco, zrobione 
 ## W toku
 - [x] **Próba baterii** (2026-12-14/15): zgaszony ekran, test LAN co 10 min – 91 → 33% w 3 h 10 min, 19/19 testów OK;
   urwana przy 33% (zasilanie odcięte bez zamknięcia systemu, ok. 2:32). Szacunek całości ok. 4 h 15 min.
-- [ ] Kiedyś dokończyć próbę do 8%, żeby mieć pewny czas pracy (`testy/test_baterii.py`).
+- [x] Powtórka do 8% (2026-12-15 rano): **3 h 52 min** od odłączenia ładowarki, 23/23 testów OK, system zamknął się sam przy 8%
+  i nie wstał sam przez 4 h (do włączenia przyciskiem).
 
 ## Przy okazji u kogoś
 - [ ] Sieć z **IPv6** – test i zapis gniazda.
