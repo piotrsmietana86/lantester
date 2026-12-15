@@ -72,6 +72,18 @@ if [ -f "$BOOTCFG" ] && ! grep -q '^dtparam=eee=off' "$BOOTCFG"; then
   fi
   rm -f "$NEWCFG"
 fi
+# Zielona dioda = bicie serca przez cały czas działania systemu (domyślnie mruga tylko przy zapisie na kartę,
+# więc przy zgaszonym ekranie wyglądała na wyłączony tester). Brak mrugania = system zamknięty, można 2× przycisk.
+if [ -f "$BOOTCFG" ] && grep -q '^dtparam=eee=off' "$BOOTCFG" && ! grep -q '^dtparam=act_led_trigger=' "$BOOTCFG"; then
+  NEWCFG=$(mktemp)
+  awk '{ print } /^dtparam=eee=off/ { print "dtparam=act_led_trigger=heartbeat" }' "$BOOTCFG" > "$NEWCFG"
+  if grep -q '^dtparam=act_led_trigger=heartbeat' "$NEWCFG" && [ "$(wc -l < "$NEWCFG")" -gt "$(wc -l < "$BOOTCFG")" ]; then
+    sudo cp "$NEWCFG" "$BOOTCFG.nowy" && sudo sync && sudo mv "$BOOTCFG.nowy" "$BOOTCFG" && sudo sync
+    echo "   zielona dioda: bicie serca (config.txt)"
+  fi
+  rm -f "$NEWCFG"
+fi
+[ -w /sys/class/leds/ACT/trigger ] || echo heartbeat | sudo tee /sys/class/leds/ACT/trigger >/dev/null 2>&1 || true
 if sudo ethtool --show-eee eth0 2>/dev/null | grep -q "EEE status: enabled"; then
   echo "   wyłączam EEE na eth0 (łącze przez chwilę się rozłączy)"
   sudo ethtool --set-eee eth0 eee off || true

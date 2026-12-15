@@ -22,8 +22,10 @@ Właściciel: Piotr (inżynier, elektronik-hobbysta; **nie programuje** – rozm
 - Radiator Geekworm P165-B (pełna osłona) – zamówiony; bez niego ok. 55–70°C.
 - System: oficjalny **Raspberry Pi OS (Debian 13 trixie), jądro 6.18**, Wayland (labwc). Host `lan-tester`,
   użytkownik `piotr`. Dostęp zdalny: SSH i Raspberry Pi Connect.
-- Wyłączanie: `sudo poweroff`, poczekać aż zgaśnie zielona dioda, potem 2× przycisk zasilania
-  (2× przycisk sam w sobie od razu odcina prąd – niebezpieczne dla karty).
+- Wyłączanie: `sudo poweroff`, poczekać aż zielona dioda przestanie mrugać, potem 2× przycisk zasilania
+  (2× przycisk sam w sobie od razu odcina prąd – niebezpieczne dla karty). Zielona dioda = bicie serca przez cały czas
+  działania (`dtparam=act_led_trigger=heartbeat`, od 2026-12-15); wcześniej świeciła tylko przy zapisie na kartę, więc
+  przy zgaszonym ekranie tester wyglądał na wyłączony i Piotr odciął mu prąd w trakcie próby baterii.
 
 ## Repozytoria
 - `piotrsmietana86/lantester` (**publiczne**) – kod. Na testerze sklonowane w `~/lantester`.
