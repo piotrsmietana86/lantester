@@ -1043,10 +1043,10 @@ def listen_ipv4(ifname, secs):
     try:
         while time.monotonic() < end:
             try:
-                f = s.recv(2048)
+                f, addr = s.recvfrom(2048)
             except socket.timeout:
                 continue
-            if len(f) < 42:
+            if addr[2] == socket.PACKET_OUTGOING or len(f) < 42:     # własne ramki testera się nie liczą
                 continue
             et = struct.unpack("!H", f[12:14])[0]
             if et == 0x0806 and f[20] == 0 and f[21] in (1, 2):    # zapytanie / odpowiedź ARP
@@ -1063,23 +1063,37 @@ def listen_ipv4(ifname, secs):
 
 
 def propose(sent, asked):
-    """Najczęstsza sieć /24 wśród usłyszanych, wolny adres od .250 w dół i brama (.1 albo .254, jeśli ktoś ją słychać)."""
+    """Najczęstsza sieć /24 wśród nadających, kandydaci na wolny adres od .250 w dół (bez usłyszanych i tych, o które
+    ktoś pytał) i brama (.1 albo .254, jeśli ją słychać albo ktoś o nią pyta)."""
     def ok(ip):
         a = [int(x) for x in ip.split(".")]
         return a[0] not in (0, 127, 169) and a[0] < 224 and a[3] not in (0, 255)
     nets = {}
-    for ip in set(sent) | set(asked):
+    for ip in sent:
         if ok(ip):
             nets.setdefault(ip.rsplit(".", 1)[0], set()).add(ip)
     if not nets:
         return None
     heard = sorted(nets.items(), key=lambda kv: -len(kv[1]))
     base, ips = heard[0]
-    free = next((f"{base}.{n}" for n in range(250, 1, -1) if f"{base}.{n}" not in ips), None)
-    gws = [g for g in (f"{base}.1", f"{base}.254") if g in ips]
+    taken = ips | set(asked)
+    free = [f"{base}.{n}" for n in range(250, 1, -1) if f"{base}.{n}" not in taken]
+    gws = [g for g in (f"{base}.1", f"{base}.254") if g in taken]
     gw = max(gws, key=lambda g: asked.get(g, 0) + sent.get(g, 0)) if gws else None
     return {"nets": [f"{b}.0/24 · {len(i)} {_pl(len(i), 'adres', 'adresy', 'adresów')}" for b, i in heard[:4]],
-            "ip": free, "prefix": 24, "gateway": gw}
+            "free": free, "prefix": 24, "gateway": gw}
+
+
+def first_free(cands, ifname, tries=6):
+    """Pierwszy adres, na który nikt nie odpowiada: zapytanie ARP z adresu 0.0.0.0 (jak przy wykrywaniu konfliktów –
+    tester się nim nie przedstawia). Milczące urządzenie i tak by się znalazło dopiero przy ustawianiu adresu."""
+    if not have("arping"):
+        return cands[0] if cands else None
+    for ip in cands[:tries]:
+        rc, out = run(["arping", "-D", "-c", "1", "-w", "1", "-I", ifname, ip], timeout=5)
+        if not (rc == 1 and "reply from" in out.lower()):
+            return ip
+    return None
 
 
 def t_address(ctx):
@@ -1087,12 +1101,15 @@ def t_address(ctx):
         try:
             sent, asked = listen_ipv4(ctx.ifname, LISTEN_NOIP_S)
             prop = propose(sent, asked)
+            if prop:
+                prop["ip"] = first_free(prop["free"], ctx.ifname)
         except OSError:
             prop = None
         det = {"note": "brak odpowiedzi serwera DHCP – w sieci bez DHCP ustaw stały adres (Enter na tym kafelku)"}
         if prop:
-            det.update({"heard_nets": prop["nets"], "proposal": f"{prop['ip']}/{prop['prefix']}",
-                        "proposal_gw": prop["gateway"] or "nie słychać"})
+            det.update({"heard_nets": prop["nets"], "proposal_gw": prop["gateway"] or "nie słychać"})
+            if prop["ip"]:
+                det["proposal"] = f"{prop['ip']}/{prop['prefix']}"
             return Result("L3", "Adres IP", FAIL, f"brak adresu IPv4 · słychać sieć {prop['nets'][0].split(' ')[0]}", det)
         det["heard_nets"] = f"przez {LISTEN_NOIP_S} s nikt nie nadawał"
         return Result("L3", "Adres IP", FAIL, "brak adresu IPv4 na " + ctx.ifname, det)
@@ -1556,7 +1573,8 @@ def shorten(r):
     """Tekst na kafelek: do 5 linii po ok. 18 znaków (dłuższe GUI skraca „…”)."""
     d = r.details or {}
     if r.summary.startswith("brak adresu IPv4"):
-        net = d.get("proposal") and str(d.get("heard_nets", [""])[0]).split(" ")[0]
+        hn = d.get("heard_nets")
+        net = str(hn[0]).split(" ")[0] if isinstance(hn, list) and hn else None
         return ("brak adresu IP\nsłychać sieć\n" + net + "\nEnter: ustaw adres") if net else \
             "brak adresu IP\nEnter: ustaw adres"
     if r.summary.startswith("brak bramy domy"):
