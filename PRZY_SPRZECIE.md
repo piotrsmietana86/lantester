@@ -14,7 +14,7 @@ Rzeczy, których nie da się zrobić zdalnie. Dopisywać na bieżąco, zrobione 
 - [ ] **Test Wi-Fi z IPv6**: Wi-Fi → test – 12 kafelków, przedostatnie „IPv6” (u Ciebie „sieć bez IPv6”), ostatnie „DNS i porty”.
 - [x] **Nazwy urządzeń**: test LAN → kafelek Sąsiedzi – na liście nazwy (np. „NAS”), producent w drugiej linijce. – 2026-12-15 OK (z nazwami z UniFi i najbliższym switchem z LLDP).
 - [ ] **Raport PDF z 1–2 gniazd**: zapisać 1–2 gniazda, G → P – raport ma mieć jedną stronę; obejrzeć na telefonie (W wysyła na GitHub).
-- [ ] **Gest „wstecz”**: przesunąć palcem w lewo lub w prawo w szczegółach, na liście i na kafelkach; przewijanie w pionie ma dalej działać.
+- [x] **Gest „wstecz”**: przesunąć palcem w lewo lub w prawo w szczegółach, na liście i na kafelkach; przewijanie w pionie ma dalej działać. – 2026-12-16 OK.
 - [x] **Wi-Fi z wyborem sieci**: skan, połączenie z hasłem, test; po wyjściu Wi-Fi ma się wyłączyć. – 2026-12-16: połączenie z hasłem i test OK (aplikacja uruchomiona z menu), profil tylko w pamięci.
   Profil z hasłem tylko w pamięci (`/run`), po teście usunięty, na karcie nic – sprawdzone 2026-12-16.
   Jeśli w okolicy jest sieć z polską literą w nazwie – nazwa ma wyglądać normalnie (wcześniej „\xc5\xbc” zamiast „ż”).
@@ -26,7 +26,7 @@ Rzeczy, których nie da się zrobić zdalnie. Dopisywać na bieżąco, zrobione 
 - [ ] **Włączanie po zamknięciu systemu** (nowe ustawienia EEPROM): `sudo poweroff`, zielona dioda przestaje mrugać, 2× przycisk, włączyć ponownie.
   Przy okazji: co robi ekran, czy moduł zasilania sam się wyłączy, ile baterii ubywa przez kilka godzin.
 - [x] **Prędkość 1 Gb/s**: laptop z iperf3 na kablu – 2026-12-15 zdalnie: 934 / 941 Mb/s, 0 retransmisji. Zostaje: powtórzyć na ekranie (LAN → T).
-- [x] **TDR (długość kabla)** – 2026-12-16: kafelek „Kabel”, kabel 8,1 m z wolnym końcem; mnożnik poprawiony z 7,7–7,8 m na ok. 8,1 m. Z urządzeniem na końcu wyniku nie ma (tylko bez linku). Zostaje: kabel wyjęty z testera (pusty port) – co pokaże.
+- [x] **TDR (długość kabla)** – 2026-12-16: kafelek „Kabel”, kabel 8,1 m z wolnym końcem; mnożnik poprawiony z 7,7–7,8 m na ok. 8,1 m. Z urządzeniem na końcu wyniku nie ma (tylko bez linku). Pusty port (2026-12-16): Piotr widział „kabel wolny” zamiast „nic nie jest wpięte” – sprawdzić w `events.log` zmierzoną długość i poprawić próg 1 m.
 - [ ] **Wi-Fi**: porównanie Twojej sieci głównej i sieci smart home.
 
 ## Lutowanie (odcięcie zasilania)
