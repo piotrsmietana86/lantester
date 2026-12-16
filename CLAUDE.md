@@ -206,7 +206,7 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
 - **Następne funkcje** (do uzgodnienia): test w wybranym VLAN-ie. IPv6 w teście Wi-Fi zrobione 2026-12-15 (sieć Piotra: „sieć bez IPv6”, test 23 s).
   Zrobione: szczegóły DHCP, zewnętrzny IP/operator, traceroute, nazwy gniazd, długi ping z wykresem, prędkość (internet, iperf3), IPv6, nagrywanie ruchu (PCAP), raport PDF, wybrane urządzenia z listy sąsiadów.
 - **TDR**: narzędzie uLAN-Cable-Tester (github gali-master) przez MDIO, na testerze w `~/uLAN-Cable-Tester` (poza repo); `ULAN_PHY_ADDR=1`,
-  kalibracja 97,4 jedn./m. Pomiar resetuje PHY i zostawia ogłaszanie tylko 10 Mb/s – po nim `ethtool -s eth0 autoneg on advertise 0x03f`.
+  kalibracja 93,8 jedn./m (z 97,4 z uLAN aplikacja pokazała 7,8 m na kablu 8,1 m – poprawione 2026-12-16). Pomiar resetuje PHY i zostawia ogłaszanie tylko 10 Mb/s – po nim `ethtool -s eth0 autoneg on advertise 0x03f`.
   Kabel 8,1 m (2026-12-16): koniec wolny → 4 pary OPEN, 738 / 820 jedn. = 7,6 / 8,4 m (krok ok. 0,84 m, czyli ±0,5 m; kalibracja dobra),
   powtarzalne. Koniec w switchu 100 Mb/s: pary 1,2 i 3,6 OPEN bez długości (0xFFFF), 4,5 i 7,8 INVALID – z urządzeniem na końcu wynik
   bezużyteczny; w porcie 1 Gb/s wszystkie pary INVALID bez długości (raz „OK” na jednej). Czyli TDR tylko bez linku (wolny albo przerwany

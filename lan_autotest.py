@@ -266,7 +266,7 @@ class Mii:
 # Sekwencja rejestrów BCM54213PE z uLAN-Cable-Tester (gali-master, MIT), sprawdzona na testerze 2026-12-16:
 # kabel 8,1 m z wolnym końcem → 7,6 / 8,4 m (krok ok. 0,84 m). Z włączonym urządzeniem na końcu wynik bezużyteczny,
 # dlatego tylko bez linku.
-TDR_PER_M = 97.4
+TDR_PER_M = 93.8                                       # 97,4 z uLAN dawało 7,8 m na kablu 8,1 m (2026-12-16)
 TDR_ROUNDS = 5
 TDR_PAIRS = ("1,2", "3,6", "4,5", "7,8")
 TDR_CODES = {0x1: "ok", 0x2: "open", 0x3: "short", 0x4: "cross", 0x9: "busy"}
