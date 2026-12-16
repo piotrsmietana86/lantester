@@ -175,6 +175,9 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
   (`_nm`, `_nm_error`) – idą do jawnego `events.log`. `install.sh` usuwa z karty profil zapisany przez starsze wersje.
 - **Kabel wypięty po silniku** (2026-12-16): gdy silnik skończył, a trwa szukanie nazw i wybranych urządzeń (`targets_busy`), wynik 12 testów zostaje
   (`cut_after`), odpadają tylko wybrane urządzenia („bez wybranych urządzeń”) – wcześniej cały wynik ginął. Sieć dla spisu ustalana przed zadaniem w tle.
+- **Komputer z kablem i Wi-Fi w jednej podsieci** (Linux, `arp_ignore=0`) odpowiada każdą kartą na oba adresy: `multi_homed` = adresy połączone
+  wspólnymi MAC-ami, 2 ≤ kart ≤ adresów ≤ 4 → „dwie karty jednego urządzenia”, nie konflikt – także gdy jedna odpowiedź zginęła (2026-12-16: fałszywy
+  konflikt na adresie Wi-Fi laptopa). Spis trzyma dla takiej karty zapisany adres (`_fixed`), żeby nie liczyć zmiany adresu.
 - **Gest „wstecz”** (prośba Piotra 2026-12-14): przesunięcie w poziomie ≥ 90 px w dowolną stronę = Esc (`track_swipe`), także z kafelka lub wiersza listy; cofa
   też dotknięcie tytułu w pasku. Dotyk dochodzi jako mysz (labwc `mouseEmulation`).
 - **GUI da się obejrzeć na laptopie** bez testera: `QT_QPA_PLATFORM=offscreen` + PySide6 (koło z PyPI) i `w.grab().save()`.

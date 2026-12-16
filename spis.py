@@ -30,9 +30,17 @@ def virtual_gw(mac):
     return m.startswith(("00:00:5e:00:01:", "00:00:5e:00:02:", "00:00:0c:07:ac:", "00:00:0c:9f:f"))
 
 
-def _fixed(hosts):
-    """{MAC: host} bez testera i losowych MAC-ów."""
-    return {h["mac"]: h for h in hosts if h.get("mac") and "ten tester" not in (h.get("vendor") or "") and not random_mac(h["mac"])}
+def _fixed(hosts, known=None):
+    """{MAC: host} bez testera i losowych MAC-ów. Karta komputera z kablem i Wi-Fi odpowiada na oba jego adresy –
+    zostaje adres zapisany w spisie (`known`: {MAC: dane}), a bez niego pierwszy, żeby nie liczyć „zmiany adresu”."""
+    out = {}
+    for h in hosts:
+        m = h.get("mac")
+        if not m or "ten tester" in (h.get("vendor") or "") or random_mac(m):
+            continue
+        if m not in out or h["ip"] == ((known or {}).get(m) or {}).get("ip"):
+            out[m] = h
+    return out
 
 
 def _load_all():
@@ -89,9 +97,9 @@ def update(hosts, net, switch=None, now=None):
     if not net or not net.get("sub") or hosts is None:
         return None
     now = now or time.time()
-    cur = _fixed(hosts)
     rnd = sum(1 for h in hosts if random_mac(h.get("mac") or ""))
-    rec, router_changed = find(net, switch, set(cur), _load_all())
+    rec, router_changed = find(net, switch, set(_fixed(hosts)), _load_all())
+    cur = _fixed(hosts, rec and rec.get("devices"))
     if rec is None:
         key = f"{net.get('gw')}|{net['sub']}|{now}"
         rec = {"id": hashlib.sha1(key.encode()).hexdigest()[:16], "gw": net.get("gw") or "", "sub": net["sub"],

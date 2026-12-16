@@ -989,6 +989,31 @@ def oui_vendor(mac):
     return ""
 
 
+def multi_homed(macs_by_ip):
+    """Adresy jednego komputera z kilkoma kartami w tej samej podsieci (kabel i Wi-Fi; Linux domyślnie, arp_ignore=0):
+    odpowiada każdą kartą na każdy swój adres (laptop Piotra, 2026-12-15). Grupa = adresy połączone wspólnymi MAC-ami;
+    jedno urządzenie, gdy ma co najmniej tyle adresów co kart (2–4) – także gdy jedna odpowiedź zginęła i na jednym
+    adresie widać obie karty, a na drugim jedną (wtedy wcześniej wychodził fałszywy konflikt, 2026-12-16).
+    Prawdziwy konflikt to więcej kart niż adresów: dwa urządzenia na jednym adresie."""
+    macs = {ip: {m for m, _ in v} for ip, v in macs_by_ip.items()}
+    out, done = set(), set()
+    for start in macs:
+        if start in done or len(macs[start]) < 2:
+            continue
+        ips, ms, todo = set(), set(), [start]
+        while todo:
+            ip = todo.pop()
+            if ip in ips:
+                continue
+            ips.add(ip)
+            ms |= macs[ip]
+            todo += [o for o in macs if o not in ips and macs[o] & ms]
+        done |= ips
+        if 2 <= len(ms) <= len(ips) <= 4:
+            out |= ips
+    return out
+
+
 def t_arp(ctx):
     if not have("arp-scan"):
         return Result("L2", "Sąsiedzi (ARP)", SKIP, "brak arp-scan")
@@ -1010,14 +1035,7 @@ def t_arp(ctx):
         seen.add((h[0], mac))
         macs_by_ip.setdefault(h[0], []).append((mac, h))
     conflict_ips = {ip for ip, m in macs_by_ip.items() if len(m) > 1}
-    # Komputer z kablem i Wi-Fi w tej samej podsieci (Linux domyślnie, arp_ignore=0) odpowiada obiema
-    # kartami na oba swoje adresy: ten sam zestaw MAC-ów na ≥ 2 adresach = jedno urządzenie, nie konflikt
-    # (laptop Piotra, 2026-12-15). Prawdziwy konflikt to dwa urządzenia na jednym adresie.
-    sets = {}
-    for ip in conflict_ips:
-        sets.setdefault(frozenset(m for m, _ in macs_by_ip[ip]), []).append(ip)
-    multi = {ip for ips in sets.values() if len(ips) > 1 for ip in ips}
-    conflict_ips -= multi
+    conflict_ips -= (multi := multi_homed(macs_by_ip))
     lst = []
     for ip, entries in macs_by_ip.items():
         for mac, h in entries:
