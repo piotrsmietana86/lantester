@@ -2335,14 +2335,22 @@ class PasswordPage(QWidget):
         self.edit.setStyleSheet(f"font:18px '{MONO}'; padding:8px; background:{PANEL2};"
                                 f" color:{TEXT}; border:1px solid {ACCENT}; border-radius:6px;")
         self.edit.returnPressed.connect(app.wifi_password_entered)
-        box.addWidget(self.edit)
+        self.show_btn = QPushButton("Pokaż")       # dotykiem, bez szukania Tab na małej klawiaturze (prośba Piotra 2026-12-16)
+        self.show_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)    # pisanie idzie dalej do pola hasła
+        self.show_btn.setMinimumWidth(96)
+        self.show_btn.clicked.connect(self.toggle_echo)
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        row.addWidget(self.edit, 1)
+        row.addWidget(self.show_btn)
+        box.addLayout(row)
         self.note = QLabel(self.NOTE)
         self.note.setWordWrap(True)
         self.note.setStyleSheet(f"color:{MUTED}; font-size:12px;")
         box.addWidget(self.note)
         box.addStretch()
         lay.addLayout(box, 1)
-        lay.addWidget(Footer("Enter: połącz i testuj · Tab: pokaż/ukryj · Esc: wstecz"))
+        lay.addWidget(Footer("Enter: połącz i testuj · Tab albo „Pokaż”: hasło widoczne · Esc: wstecz"))
 
     def ask(self, net):
         self.label.setText(f"Sieć: <b>{html.escape(net['ssid'])}</b> · {net['security']}<br>"
@@ -2350,11 +2358,15 @@ class PasswordPage(QWidget):
         self.note.setText(self.NOTE)              # po poprzedniej próbie mógł tu zostać błąd
         self.edit.clear()
         self.edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self.show_btn.setText("Pokaż")
         self.edit.setFocus()
 
     def toggle_echo(self):
         pw = QLineEdit.EchoMode.Password
-        self.edit.setEchoMode(QLineEdit.EchoMode.Normal if self.edit.echoMode() == pw else pw)
+        hidden = self.edit.echoMode() == pw
+        self.edit.setEchoMode(QLineEdit.EchoMode.Normal if hidden else pw)
+        self.show_btn.setText("Ukryj" if hidden else "Pokaż")
+        self.edit.setFocus()
 
 
 class Bg(QObject):
