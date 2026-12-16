@@ -66,6 +66,8 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
    - `sudo -n /usr/bin/python3 /opt/lantester/radio_autotest.py --wifi-scan`
    - zrzut ekranu: `XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-0 grim /tmp/ekran.png` i `scp`
    - aplikacja po aktualizacji musi być uruchomiona ponownie (stara instancja trzyma stary kod).
+   - uruchomiona przez SSH nie ma zgody polkit (sesja SSH, nie ekranu): Wi-Fi z łączeniem („Insufficient privileges”) i pendrive nie działają –
+     do takich prób Piotr zamyka ją Ctrl+Q i uruchamia z menu (Internet → Tester sieci) (2026-12-16).
 5. **Uwaga na SSH przez Wi-Fi:** `lan-tester.local` może wskazywać adres Wi-Fi testera. Test Wi-Fi
    z łączeniem do innej sieci (tymczasowy profil `lantester-tmp`) zrywa wtedy sesję SSH na czas testu –
    uruchamiaj go w tle (`nohup`/`setsid`) i odczytuj wynik po powrocie połączenia, albo pracuj po kablu.
