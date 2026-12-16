@@ -16,6 +16,10 @@ Rzeczy, których nie da się zrobić zdalnie. Dopisywać na bieżąco, zrobione 
 - [ ] **Raport PDF z 1–2 gniazd**: zapisać 1–2 gniazda, G → P – raport ma mieć jedną stronę; obejrzeć na telefonie (W wysyła na GitHub).
 - [ ] **Gest „wstecz”**: przesunąć palcem w lewo lub w prawo w szczegółach, na liście i na kafelkach; przewijanie w pionie ma dalej działać.
 - [ ] **Wi-Fi z wyborem sieci**: skan, połączenie z hasłem, test; po wyjściu Wi-Fi ma się wyłączyć.
+  W trakcie testu sprawdzę przez SSH, że profil z hasłem jest tylko w pamięci, nie na karcie (poprawka 2026-12-16).
+  Jeśli w okolicy jest sieć z polską literą w nazwie – nazwa ma wyglądać normalnie (wcześniej „\xc5\xbc” zamiast „ż”).
+- [ ] **Wypięcie kabla zaraz po teście** (poprawka 2026-12-16): gdy wszystkie 12 kafelków jest już kolorowych, a sekundy jeszcze lecą,
+  wypiąć kabel – wynik ma zostać na kafelku LAN i dać się zapisać (S). Z wybranymi urządzeniami: dopisek „bez wybranych urządzeń”.
 
 ## Dłuższe
 - [x] ~~**Aktualizacje systemu**~~ – 2026-12-14: 51 pakietów, restart, test LAN 12×OK. Bootloadera nie zmieniano (jest nowszy; mógłby ruszyć ustawienia EEPROM).

@@ -35,8 +35,8 @@ from PySide6.QtCore import QEvent, QLockFile, QObject, QProcess, QSize, QSocketN
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QKeyEvent, QKeySequence, QPainter, QPen, QShortcut
 from PySide6.QtWidgets import (
     QAbstractButton,
-    QApplication, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
-    QListWidgetItem, QMainWindow, QPushButton, QScrollArea, QScroller,
+    QApplication, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
+    QMainWindow, QPushButton, QScrollArea, QScroller,
     QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
 )
 
@@ -631,6 +631,7 @@ class LanHomeTile(QPushButton):
         for w in (self.key, self.title, self.big, self.text):
             w.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
             w.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+            w.setTextFormat(Qt.TextFormat.PlainText)          # nazwa switcha z LLDP to tekst, nie HTML
         self._last = None
         self.set_view("…", "", [])
 
@@ -731,6 +732,7 @@ class Tile(QPushButton):
         lay.addWidget(self.value)
         for w in (self.layer, self.status, self.name, self.value):
             w.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            w.setTextFormat(Qt.TextFormat.PlainText)          # opis z sieci (nazwy LLDP, DHCP) to tekst, nie HTML
         self.set_state("…", "trwa…")
 
     def set_state(self, status, short):
@@ -903,9 +905,11 @@ class DetailPage(QWidget):
             if k.startswith("_"):
                 continue                          # pola pomocnicze silnika
             kl = QLabel(LABELS.get(k, k))
+            kl.setTextFormat(Qt.TextFormat.PlainText)
             kl.setStyleSheet(f"color:{MUTED};")
             kl.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
             vl = QLabel(fmt_value(v))
+            vl.setTextFormat(Qt.TextFormat.PlainText)             # nazwy z sieci to tekst, nie HTML
             vl.setWordWrap(True)
             vl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             vl.setStyleSheet(f"font:13px '{MONO}';")
@@ -941,6 +945,7 @@ class BigButtonsPage(QWidget):
         self.bar = TopBar(title, on_back=app.go_home)
         lay.addWidget(self.bar)
         self.state = QLabel("")
+        self.state.setTextFormat(Qt.TextFormat.PlainText)
         self.state.setWordWrap(True)
         self.state.setStyleSheet(f"color:{MUTED}; font-size:13px; padding:8px 16px 0 16px;")
         lay.addWidget(self.state)
@@ -991,6 +996,7 @@ class Row(QPushButton):
         sb.setStyleSheet(f"color:{MUTED}; font-size:11px; background:transparent;")
         for w in (t, r, sb):
             w.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            w.setTextFormat(Qt.TextFormat.PlainText)              # nazwa sieci / urządzenia to tekst, nie HTML
         g.addWidget(t, 0, 0)
         g.addWidget(r, 0, 1, Qt.AlignmentFlag.AlignRight)
         g.addWidget(sb, 1, 0, 1, 2)
@@ -1296,7 +1302,7 @@ class NeighborsPage(ListPage):
         for t in cele.load():
             if not cele.here(t, self.net):
                 continue
-            r, host = res.get(t["name"]), cele.parse(t["addr"])["host"]
+            r = res.get(t["name"])
             addr = r["addr"] if r else t["addr"]
             now = cele.parse(addr)["host"]
             h = next((h for h in hosts if h["ip"] == now and t["mac"] in ("", h["mac"])), None)
@@ -2303,6 +2309,8 @@ class RecordingsPage(ListPage):
 
 
 class PasswordPage(QWidget):
+    NOTE = "Hasło zostaje tylko w pamięci, w tymczasowym profilu sieci – nie trafia na kartę, a tester usuwa je po teście."
+
     def __init__(self, app):
         super().__init__()
         self.app = app
@@ -2325,8 +2333,7 @@ class PasswordPage(QWidget):
                                 f" color:{TEXT}; border:1px solid {ACCENT}; border-radius:6px;")
         self.edit.returnPressed.connect(app.wifi_password_entered)
         box.addWidget(self.edit)
-        self.note = QLabel("Hasło trafia tylko do tymczasowego profilu sieci, który tester "
-                           "usuwa po teście.")
+        self.note = QLabel(self.NOTE)
         self.note.setWordWrap(True)
         self.note.setStyleSheet(f"color:{MUTED}; font-size:12px;")
         box.addWidget(self.note)
@@ -2335,8 +2342,9 @@ class PasswordPage(QWidget):
         lay.addWidget(Footer("Enter: połącz i testuj · Tab: pokaż/ukryj · Esc: wstecz"))
 
     def ask(self, net):
-        self.label.setText(f"Sieć: <b>{net['ssid']}</b> · {net['security']}<br>"
+        self.label.setText(f"Sieć: <b>{html.escape(net['ssid'])}</b> · {net['security']}<br>"
                            f"AP {net['bssid']} · kanał {net['channel']} · {net['signal']} dBm")
+        self.note.setText(self.NOTE)              # po poprzedniej próbie mógł tu zostać błąd
         self.edit.clear()
         self.edit.setEchoMode(QLineEdit.EchoMode.Password)
         self.edit.setFocus()
@@ -2366,6 +2374,7 @@ class MessagePage(QWidget):
         self.bar = TopBar("", on_back=app.go_home)
         lay.addWidget(self.bar)
         self.text = QLabel()
+        self.text.setTextFormat(Qt.TextFormat.PlainText)   # błędy z poleceń i nazwy sieci – tekst, nie HTML
         self.text.setWordWrap(True)
         self.text.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.text.setStyleSheet(f"color:{MUTED}; font-size:15px; padding:30px;")
@@ -2431,6 +2440,7 @@ class App(QMainWindow):
         self.plan, self.results = [], {}
         self.proc, self.t0, self.done_s = None, 0.0, None
         self.aborted = False
+        self.cut_after = False            # kabel wypięty po silniku, w trakcie szukania nazw i wybranych urządzeń
         self.buf = ""
         self.ticker = QTimer(self)
         self.ticker.timeout.connect(self.update_state)
@@ -2451,6 +2461,7 @@ class App(QMainWindow):
         self.overlay = QLabel(self)
         self.overlay.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.overlay.setWordWrap(True)
+        self.overlay.setTextFormat(Qt.TextFormat.PlainText)   # w komunikatach bywają nazwy sieci – nie jako HTML
         self.overlay.hide()
         self.overlay_timer = QTimer(self)
         self.overlay_timer.setSingleShot(True)
@@ -2658,8 +2669,10 @@ class App(QMainWindow):
                 ["sh", "-c", f"{wait}; wlopm --on '*'"], start_new_session=True,
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             if subprocess.run(["wlopm", "--off", "*"], capture_output=True, timeout=5).returncode:
+                self._drop_guard()
                 return
         except (OSError, subprocess.SubprocessError):
+            self._drop_guard()
             return                                 # bez wygaszania skan też działa, tylko słabiej
         self.dark = True
         self.listen_touch()
@@ -2699,6 +2712,16 @@ class App(QMainWindow):
             self.dark_v = b["v"]
             self.screen_off()
             self.active_at = now                   # gdyby wygaszenie się nie udało, następna próba dopiero za 3 min
+
+    def _drop_guard(self):
+        """Ekran nie zgasł: bezpiecznik zbędny – inaczej każda nieudana próba zostawiałaby proces w tle."""
+        g, self.dark_guard = getattr(self, "dark_guard", None), None
+        if g and g.poll() is None:
+            try:
+                os.killpg(g.pid, signal.SIGTERM)
+                g.wait(timeout=2)
+            except (OSError, subprocess.SubprocessError):
+                pass
 
     def screen_on(self):
         self.dark_timer.stop()
@@ -2876,12 +2899,15 @@ class App(QMainWindow):
                 QProcess.startDetached("sudo", ["-n", "/usr/bin/python3", ADDR, "--clear"])
                 log_event("stały adres: zdjęty po odłączeniu kabla")
             lan_test = self._running() and self.kind == "lan"
-            if lan_test:
+            engine = self.proc is not None and self.proc.state() != QProcess.ProcessState.NotRunning
+            if lan_test and engine:
                 self.aborted = True
                 self.lan_note = "test przerwany"
                 self.proc.terminate()          # SIGTERM – sudo przekaże go do silnika
+            elif lan_test:                     # silnik skończył: 12 wyników zostaje, odpada tylko sprawdzanie wybranych urządzeń
+                self.cut_after = True
             if not quiet:
-                self.show_overlay("Kabel odłączony – test przerwany" if lan_test else
+                self.show_overlay("Kabel odłączony – test przerwany" if lan_test and engine else
                                   "Kabel odłączony\npodłącz kolejne gniazdo", 3000)
         self.link_up = up
         if self.wait_ip_until and (self._has_ipv4() or time.monotonic() > self.wait_ip_until):
@@ -3113,6 +3139,7 @@ class App(QMainWindow):
         self.kind = kind
         if kind == "lan":
             self.lan_due, self.lan_saved, self.lan_note = False, None, ""
+        self.cut_after = False
         self.targets = [t for t in cele.load() if t["on"]] if kind == "lan" else []
         self.results_page.bar.title.setText("LAN" if kind == "lan" else "Wi-Fi")
         self.results_page.blink_btn.setVisible(kind == "lan")
@@ -3183,6 +3210,10 @@ class App(QMainWindow):
 
         addr = next(((r.get("details") or {}) for r in self.results.values() if r.get("name") == "Adres IP"), {})
         swd = next(((r.get("details") or {}) for r in self.results.values() if r.get("name") == "Switch (LLDP)"), {})
+        try:                                        # teraz, póki jest kabel: po wypięciu adres i brama znikają
+            net = cele.network(IFNAME) if use_spis else None
+        except (OSError, ValueError):
+            net = None
 
         def job():
             names = {}
@@ -3201,18 +3232,21 @@ class App(QMainWindow):
             ch = None
             if use_spis:
                 try:
-                    ch = spis.update(named, cele.network(IFNAME), sw)
+                    ch = spis.update(named, net, sw)
                 except (OSError, ValueError, KeyError, TypeError) as e:
                     log_event(f"spis urządzeń: {type(e).__name__}")
             return res, ch, names
 
         def done(out):
             self.targets_busy = False
+            cut, self.cut_after = self.cut_after, False
             if isinstance(out, Exception):
                 log_event(f"wybrane urządzenia: {type(out).__name__}")
                 out = ({"targets": [{"name": t["name"], "addr": t["addr"], "status": "BŁĄD", "text": f"błąd: {out}"} for t in targets],
                         "duration_s": 0} if targets else None, None, {})
             res, ch, names = out
+            if cut and res:                # bez kabla wybrane urządzenia „nie odpowiadają” – taki wynik byłby fałszywy
+                res, self.lan_note = None, "bez wybranych urządzeń"
             for h in ((self.results.get(ARP_IDX) or {}).get("details") or {}).get("hosts") or []:
                 if names.get(h["ip"]):
                     h["name"] = names[h["ip"]]
@@ -3849,7 +3883,11 @@ class App(QMainWindow):
 
     def wifi_password_entered(self):
         pw = self.pw_page.edit.text()
-        if len(pw) < 8 and not self.pending_net["security"].startswith("WEP"):
+        wep = self.pending_net["security"].startswith("WEP")
+        if wep and len(pw) not in (5, 10, 13, 26):
+            self.pw_page.note.setText("Klucz WEP ma 5 lub 13 znaków albo 10 lub 26 cyfr szesnastkowych.")
+            return
+        if len(pw) < 8 and not wep:
             self.pw_page.note.setText("Hasło WPA ma co najmniej 8 znaków.")
             return
         self.pw_page.edit.clear()
@@ -3865,7 +3903,8 @@ class App(QMainWindow):
         self.wifi_connecting = False
         self.overlay.hide()
         if isinstance(res, Exception) or not res.get("ok"):
-            err = str(res) if isinstance(res, Exception) else res.get("error", "?")
+            # opis wyjątku bywa długi i zawiera polecenie – do dziennika i na ekran tylko jego rodzaj
+            err = f"błąd programu ({type(res).__name__})" if isinstance(res, Exception) else res.get("error", "?")
             log_event(f"Wi-Fi: nie połączono: {err}")
             self.msg.bar.title.setText("Wi-Fi · nie połączono")
             self.msg.text.setText(f"Nie udało się połączyć.\n\n{err}\n\n"
@@ -4303,8 +4342,29 @@ class App(QMainWindow):
 
 # ------------------------------------------------------------------ NetworkManager
 def _nm(*args, timeout=40):
-    p = subprocess.run(["nmcli", *args], capture_output=True, text=True, timeout=timeout)
+    """Błąd jako krótki tekst, nigdy z poleceniem: w poleceniu bywa hasło Wi-Fi (opis wyjątku TimeoutExpired go zawiera)."""
+    try:
+        p = subprocess.run(["nmcli", *args], capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return 1, f"NetworkManager nie odpowiedział w {timeout} s"
+    except OSError as e:
+        return 1, f"nmcli: {e.strerror}"
     return p.returncode, (p.stdout + p.stderr).strip()
+
+
+def _nm_error(out, pw="", ssid=""):
+    """Właściwy błąd z odpowiedzi nmcli: bez dopisku „Hint: use journalctl…” i bez hasła oraz nazwy sieci
+    (komunikat trafia do jawnego dziennika; nmcli potrafi powtórzyć w nim odrzuconą wartość)."""
+    lines = [ln.strip() for ln in out.splitlines() if ln.strip() and not ln.strip().startswith("Hint:")]
+    text = lines[-1] if lines else "?"
+    if pw:                                     # co najmniej 5 znaków (WEP), WPA 8
+        text = text.replace(pw, "…")
+    if len(ssid) >= 5:
+        text = text.replace(ssid, "…")
+    elif ssid:                                 # krótka nazwa („net”) tylko w cudzysłowie – inaczej psułaby słowa komunikatu
+        for q in ("'%s'", '"%s"', "„%s”"):
+            text = text.replace(q % ssid, q % "…")
+    return text[-200:]
 
 
 def nm_active_wifi():
@@ -4318,7 +4378,8 @@ def nm_connect(n, pw):
     """Tymczasowy profil przypięty do wybranego AP (BSSID). Zwraca czas połączenia."""
     prev = nm_active_wifi()
     _nm("connection", "delete", TMP_CON, timeout=10)
-    args = ["connection", "add", "type", "wifi", "ifname", WIFI_IF, "con-name", TMP_CON,
+    # save no: profil (z hasłem) tylko w pamięci, nie na karcie – po zaniku prądu nic po nim nie zostaje
+    args = ["connection", "add", "save", "no", "type", "wifi", "ifname", WIFI_IF, "con-name", TMP_CON,
             "ssid", n["ssid"], "802-11-wireless.bssid", n["bssid"],
             "connection.autoconnect", "no", "ipv4.may-fail", "no", "ipv6.method", "auto", "ipv6.may-fail", "yes"]
     sec = n["security"]
@@ -4332,7 +4393,8 @@ def nm_connect(n, pw):
         args += ["wifi-sec.key-mgmt", "owe"]
     rc, out = _nm(*args, timeout=10)
     if rc != 0:
-        return {"ok": False, "error": out[-200:], "prev": prev}
+        _nm("connection", "delete", TMP_CON, timeout=10)     # po przekroczeniu czasu profil mógł jednak powstać
+        return {"ok": False, "error": _nm_error(out, pw, n["ssid"]), "prev": prev}
     t0 = time.monotonic()
     rc, out = _nm("--wait", "30", "connection", "up", TMP_CON)
     dt = time.monotonic() - t0
@@ -4340,7 +4402,7 @@ def nm_connect(n, pw):
         _nm("connection", "delete", TMP_CON, timeout=10)
         if prev:
             _nm("connection", "up", prev)
-        return {"ok": False, "error": out.splitlines()[-1][-200:] if out else "?", "prev": prev}
+        return {"ok": False, "error": _nm_error(out, pw, n["ssid"]), "prev": prev}
     return {"ok": True, "connect_s": dt, "prev": prev}
 
 

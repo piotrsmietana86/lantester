@@ -12,6 +12,7 @@ Wypisuje jedną linię JSON: {"ok": true/false, "msg": "..."}.
 import ipaddress
 import json
 import os
+import stat
 import subprocess
 import sys
 
@@ -32,10 +33,11 @@ def nm(*args, timeout=30):
 def request():
     uid = int(os.environ.get("SUDO_UID") or os.getuid())
     path = f"/run/user/{uid}/lantester-adres.json"
-    st = os.lstat(path)
-    if st.st_uid != uid or not os.path.isfile(path) or st.st_size > 2000:
-        raise ValueError("zły plik z prośbą")
-    with open(path) as f:
+    # O_NOFOLLOW + sprawdzenie otwartego pliku: root nie pójdzie za dowiązaniem ani za podmienionym w międzyczasie plikiem
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)) as f:
+        st = os.fstat(f.fileno())
+        if st.st_uid != uid or not stat.S_ISREG(st.st_mode) or st.st_size > 2000:
+            raise ValueError("zły plik z prośbą")
         req = json.load(f)
     iface = ipaddress.IPv4Interface(f"{req['ip']}/{int(req['prefix'])}")
     net = iface.network

@@ -21,6 +21,7 @@ sudo install -d -o root -g root -m 755 "$DEST"
 sudo install -o root -g root -m 644 lan_autotest.py lan_gui.py radio_autotest.py battery_log.py pomiary.py dlugi_ping.py predkosc.py nagrywanie.py raport_pdf.py cele.py sejf.py adres.py spis.py nazwy.py "$DEST/"
 
 echo "== 3/6 Zgoda sudo tylko na silnik testów, bez hasła"
+SUDO_TMP=$(mktemp)
 RULE="$USR ALL=(root) NOPASSWD: /usr/bin/python3 $DEST/lan_autotest.py --stream"
 RULE2="$USR ALL=(root) NOPASSWD: /usr/bin/systemctl poweroff"     # wyłączenie przy pustej baterii
 R="$USR ALL=(root) NOPASSWD: /usr/bin/python3 $DEST/radio_autotest.py"
@@ -29,9 +30,17 @@ printf '%s\n' "$RULE" "$RULE2" "$RULE3" "$R --wifi-scan" "$R --wifi-stream" "$R 
   "$USR ALL=(root) NOPASSWD: /usr/bin/nmcli radio wifi on" "$USR ALL=(root) NOPASSWD: /usr/bin/nmcli radio wifi off" \
   "$USR ALL=(root) NOPASSWD: /usr/bin/tcpdump -i eth0 -Z $USR -B 65536 -n -U -w -" \
   "$USR ALL=(root) NOPASSWD: /usr/bin/python3 $DEST/adres.py --apply" "$USR ALL=(root) NOPASSWD: /usr/bin/python3 $DEST/adres.py --clear" \
-  | sudo tee /etc/sudoers.d/lantester >/dev/null
-sudo chmod 440 /etc/sudoers.d/lantester
-sudo visudo -cf /etc/sudoers.d/lantester
+  > "$SUDO_TMP"
+# Sprawdzenie PRZED podmianą: plik z błędem w /etc/sudoers.d wyłącza całe sudo, a Pi nie ma hasła roota
+if ! sudo visudo -cf "$SUDO_TMP" >/dev/null; then
+  rm -f "$SUDO_TMP"
+  echo "BŁĄD: nowe reguły sudo są niepoprawne – zostają poprzednie."
+  exit 1
+fi
+# nazwa z kropką: sudo pomija taki plik, dopóki mv go nie podmieni w całości
+sudo install -o root -g root -m 440 "$SUDO_TMP" /etc/sudoers.d/lantester.nowy
+sudo mv /etc/sudoers.d/lantester.nowy /etc/sudoers.d/lantester
+rm -f "$SUDO_TMP"
 
 echo "== 4/6 Bazy producentów kart sieciowych (IEEE + Wireshark, odświeżane co 7 dni)"
 UA="Mozilla/5.0 (X11; Linux aarch64) lantester/1.0"
@@ -84,7 +93,7 @@ if [ -f "$BOOTCFG" ] && grep -q '^dtparam=eee=off' "$BOOTCFG" && ! grep -q '^dtp
   fi
   rm -f "$NEWCFG"
 fi
-[ -w /sys/class/leds/ACT/trigger ] || echo heartbeat | sudo tee /sys/class/leds/ACT/trigger >/dev/null 2>&1 || true
+echo heartbeat | sudo tee /sys/class/leds/ACT/trigger >/dev/null 2>&1 || true
 if sudo ethtool --show-eee eth0 2>/dev/null | grep -q "EEE status: enabled"; then
   echo "   wyłączam EEE na eth0 (łącze przez chwilę się rozłączy)"
   sudo ethtool --set-eee eth0 eee off || true
@@ -104,6 +113,15 @@ fi
 # Oszczędzanie energii karty Wi-Fi daje skoki opóźnień do ~300 ms – wyłączone na stałe
 printf '[connection]\nwifi.powersave=2\n' | sudo tee /etc/NetworkManager/conf.d/lantester-wifi-powersave.conf >/dev/null
 sudo iw dev wlan0 set power_save off 2>/dev/null || true
+
+# Tymczasowy profil Wi-Fi (hasło klienta) jest teraz tylko w pamięci. Starsze wersje zapisywały go
+# na kartę i zostawał tam po zaniku prądu w trakcie testu – taką pozostałość usuwamy.
+OLD_TMP=$(sudo grep -rlx --include='*.nmconnection' 'id=lantester-tmp' /etc/NetworkManager/system-connections/ 2>/dev/null || true)
+if [ -n "$OLD_TMP" ]; then
+  printf '%s\n' "$OLD_TMP" | while IFS= read -r f; do sudo rm -f "$f"; done
+  sudo nmcli connection reload || true
+  echo "   usunięto z karty stary tymczasowy profil Wi-Fi z hasłem"
+fi
 
 # Tester bywa w tej samej podsieci po kablu i po Wi-Fi naraz. Domyślnie Linux odpowiada
 # na ARP o adres jednej karty także przez drugą („ARP flux”) – brama gubi wtedy, którędy

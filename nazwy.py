@@ -93,10 +93,10 @@ def by_ptr(ips, servers, ifname):
         return out
     s = lan.bound_socket(ifname)
     try:
-        ids = {}
+        ids, qid = {}, random.randint(0, 0xFFFF)
         for ip in ips:
             for srv in servers:
-                qid = random.randint(0, 0xFFFF)
+                qid = (qid + 1) & 0xFFFF            # kolejne numery: losowe potrafiły się powtórzyć i nazwa szła do złego adresu
                 ids[qid] = ip
                 s.sendto(struct.pack("!HHHHHH", qid, 0x0100, 1, 0, 0, 0) + _qname(_rev(ip)) + struct.pack("!HH", 12, 1), (srv, 53))
         end = time.monotonic() + WAIT_S
@@ -105,13 +105,19 @@ def by_ptr(ips, servers, ifname):
             if not r:
                 break
             data, _ = s.recvfrom(4096)
-            ip = ids.get(struct.unpack("!H", data[:2])[0])
-            if ip and ip not in out and data[3] & 0x0F == 0:
+            try:
+                ip = ids.get(struct.unpack("!H", data[:2])[0])
+                if not ip or ip in out or data[3] & 0x0F or struct.unpack("!H", data[4:6])[0] < 1:
+                    continue
+                if _name(data, 12)[0].lower() != _rev(ip):     # odpowiedź na inne pytanie niż to o ten adres
+                    continue
                 for _, target in _answers(data):
                     if clean(target):
                         out[ip] = clean(target)
                         break
-    except (OSError, struct.error, IndexError, UnicodeError):
+            except (struct.error, IndexError, UnicodeError):
+                continue                                   # uszkodzona odpowiedź nie przerywa pozostałych
+    except OSError:
         pass
     finally:
         s.close()

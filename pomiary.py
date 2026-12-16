@@ -221,9 +221,25 @@ def _git(*args, ssh="", timeout=60):
     return p.returncode, (p.stdout + p.stderr).strip()
 
 
+def _mtime(path):
+    try:
+        return os.stat(path).st_mtime_ns
+    except OSError:
+        return None
+
+
+def _has_ipv4(ifname):
+    try:
+        out = subprocess.run(["ip", "-4", "-o", "addr", "show", "dev", ifname], capture_output=True, text=True, timeout=3).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return " inet " in out
+
+
 def send():
     """Zwraca (kod, komunikat): 0 = wysłane."""
     recs = load(100000)
+    copied = {}                                       # plik → czas zmiany w chwili kopiowania
     todo = [r for r in recs if not r["sent"]]
     pdfs = unsent_pdfs()
     if not todo and not pdfs:
@@ -240,6 +256,7 @@ def send():
             if old.endswith(".json") and old not in names and old.split("_")[0] in idents:
                 os.remove(os.path.join(dst, old))
         for r in mine:
+            copied[r["path"]] = _mtime(r["path"])
             shutil.copyfile(r["path"], os.path.join(dst, os.path.basename(r["path"])))
         for p in pdfs:
             if p[:10] == day:
@@ -252,8 +269,8 @@ def send():
                        f"Pomiary gniazd: {len(todo)}, raporty PDF: {len(pdfs)}", "--", "pomiary")
         if rc:
             return 1, "Nie udało się przygotować wysyłki: " + out[-150:]
-    # Kabel może być w sieci bez internetu – wtedy druga próba idzie przez Wi-Fi.
-    for ssh in ("", "-B wlan0"):
+    # Kabel może być w sieci bez internetu – wtedy druga próba idzie przez Wi-Fi, o ile jest połączone (zwykle radio jest wyłączone).
+    for ssh in [""] + (["-B wlan0"] if _has_ipv4("wlan0") else []):
         try:
             rc, out = _git("-c", "user.name=lan-tester", "-c", "user.email=lan-tester@localhost",
                            "pull", "-q", "--rebase", "--autostash", ssh=ssh)
@@ -262,7 +279,9 @@ def send():
         except subprocess.TimeoutExpired:
             rc = 1
         if rc == 0:
-            _write_sent(sent_set() | {os.path.relpath(r["path"], BASE) for r in recs} | set(pdfs))
+            # gniazdo zmienione w trakcie wysyłki (np. dopisany ping) poszło w starej wersji – zostaje do wysłania
+            done = {os.path.relpath(p, BASE) for p, t in copied.items() if t is not None and _mtime(p) == t}
+            _write_sent(sent_set() | done | set(pdfs))
             return 0, "Wysłano na GitHub\n" + ", ".join(x for x in (f"gniazda: {len(todo)}" if todo else "", f"raporty PDF: {len(pdfs)}" if pdfs else "") if x)
     return 1, "Nie udało się połączyć z GitHubem\nwepnij kabel z internetem – wyniki czekają"
 

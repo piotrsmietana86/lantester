@@ -14,7 +14,8 @@ NOTE="${1:-}"
 if [ ! -d "$DIR/.git" ]; then
   git clone -q "git@github-raporty:$REPO.git" "$DIR" || { echo "Nie mogę sklonować $REPO – czy klucz jest dodany z prawem zapisu?"; exit 1; }
 fi
-cd "$DIR"
+# bez wejścia do repo raportów dalsze „git add/commit/push” poszłyby w bieżącym folderze (np. w kopii publicznego repo)
+cd "$DIR" || { echo "Nie mogę wejść do $DIR"; exit 1; }
 git pull -q --rebase 2>/dev/null || true
 
 STAMP=$(date +%Y%m%d_%H%M%S)

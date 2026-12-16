@@ -81,6 +81,13 @@ def _security(block):
     return sec, mfp, tkip, ft
 
 
+def iw_ssid(s):
+    """iw zapisuje bajty spoza ASCII (polskie litery), „\\” i spacje na brzegach jako \\xNN – z powrotem na tekst.
+    Bez tego „Garaż” byłby „Gara\\xc5\\xbc”, a połączenie z taką siecią szłoby pod złą nazwę."""
+    b = re.sub(rb"\\x([0-9a-fA-F]{2})", lambda m: bytes([int(m.group(1), 16)]), s.encode("utf-8", "surrogateescape"))
+    return b.decode("utf-8", "replace")
+
+
 def parse_iw_scan(text):
     nets = []
     for block in re.split(r"\n(?=BSS [0-9a-f:]{17})", text):
@@ -95,8 +102,8 @@ def parse_iw_scan(text):
         s = re.search(r"\tsignal:\s*(-?[\d.]+) dBm", block)
         d["signal"] = round(float(s.group(1))) if s else None
         ss = re.search(r"\tSSID: ?(.*)", block)
-        ssid = ss.group(1).strip() if ss else ""
-        d["ssid"] = "" if (not ssid or set(ssid) <= {"\\", "x", "0"}) else ssid
+        ssid = iw_ssid(ss.group(1).strip()) if ss else ""
+        d["ssid"] = ssid if ssid.strip("\0") else ""      # ukryta sieć: nazwa pusta albo same bajty zerowe
         d["hidden"] = not d["ssid"]
         # szerokość kanału
         width = 20
@@ -245,6 +252,8 @@ def iw_link(ifname):
                     ("dtim", r"dtim period: (\d+)")):
         m = re.search(rx, out)
         d[key] = m.group(1).strip() if m else None
+    if d["ssid"]:
+        d["ssid"] = iw_ssid(d["ssid"])
     if d["freq"]:
         d["freq"] = int(float(d["freq"]))
     if d["signal"]:
@@ -435,39 +444,41 @@ def wifi_autotest(emit, ifname=WIFI_IF):
     if bt_was_on:
         run(["rfkill", "block", "bluetooth"])
         time.sleep(0.5)
-    # skan (do kanałów, zabezpieczeń i roamingu) – przed pomiarami opóźnień,
-    # bo karta podczas skanu na chwilę opuszcza swój kanał
-    nets = parse_iw_scan(iw_scan(ifname))
-    ctx = L.Ctx(ifname)
-    radio = [(t_wifi_signal, link), (t_wifi_rate, link), (t_wifi_channel, link, nets),
-             (t_wifi_security, link, nets), (t_wifi_roaming, link, nets)]
-    for i, (fn, *a) in enumerate(radio):
-        emit(i, timed(fn, *a))
-    time.sleep(1.5)        # karta wraca na swój kanał po skanie
-    latency = [(7, L.t_address), (8, L.t_gateway), (9, L.t_internet), (10, L.t_ipv6), (11, L.t_dns_tcp)]
-    noisy = [(5, L.t_dhcp_servers), (6, L.t_arp)]
     try:
-        bi = float(link.get("beacon_int") or 100) * 1.024        # TU → ms
-        dtim_ms = bi * float(link.get("dtim") or 1)
-    except ValueError:
-        dtim_ms = None
+        # skan (do kanałów, zabezpieczeń i roamingu) – przed pomiarami opóźnień,
+        # bo karta podczas skanu na chwilę opuszcza swój kanał
+        nets = parse_iw_scan(iw_scan(ifname))
+        ctx = L.Ctx(ifname)
+        radio = [(t_wifi_signal, link), (t_wifi_rate, link), (t_wifi_channel, link, nets),
+                 (t_wifi_security, link, nets), (t_wifi_roaming, link, nets)]
+        for i, (fn, *a) in enumerate(radio):
+            emit(i, timed(fn, *a))
+        time.sleep(1.5)        # karta wraca na swój kanał po skanie
+        latency = [(7, L.t_address), (8, L.t_gateway), (9, L.t_internet), (10, L.t_ipv6), (11, L.t_dns_tcp)]
+        noisy = [(5, L.t_dhcp_servers), (6, L.t_arp)]
+        try:
+            bi = float(link.get("beacon_int") or 100) * 1.024        # TU → ms
+            dtim_ms = bi * float(link.get("dtim") or 1)
+        except ValueError:
+            dtim_ms = None
 
-    def dtim_note(r):
-        mx = (r.details or {}).get("max_ms")
-        if dtim_ms and mx and abs(mx - dtim_ms) < 0.12 * dtim_ms and dtim_ms > 150:
-            r.details["note"] = (f"skoki ≈ {dtim_ms:.0f} ms = okres DTIM ({link.get('dtim')} × beacon): "
-                                 "punkt dostępowy przetrzymuje ramki dla testera do najbliższego DTIM, "
-                                 "jak dla urządzenia w trybie uśpienia")
-        return r
-    with cf.ThreadPoolExecutor(max_workers=6) as ex:
-        futs = {ex.submit(timed, fn, ctx): i for i, fn in latency}
-        for f in cf.as_completed(futs):
-            emit(futs[f], dtim_note(f.result()))
-        futs = {ex.submit(timed, fn, ctx): i for i, fn in noisy}
-        for f in cf.as_completed(futs):
-            emit(futs[f], f.result())
-    if bt_was_on:
-        run(["rfkill", "unblock", "bluetooth"])
+        def dtim_note(r):
+            mx = (r.details or {}).get("max_ms")
+            if dtim_ms and mx and abs(mx - dtim_ms) < 0.12 * dtim_ms and dtim_ms > 150:
+                r.details["note"] = (f"skoki ≈ {dtim_ms:.0f} ms = okres DTIM ({link.get('dtim')} × beacon): "
+                                     "punkt dostępowy przetrzymuje ramki dla testera do najbliższego DTIM, "
+                                     "jak dla urządzenia w trybie uśpienia")
+            return r
+        with cf.ThreadPoolExecutor(max_workers=6) as ex:
+            futs = {ex.submit(timed, fn, ctx): i for i, fn in latency}
+            for f in cf.as_completed(futs):
+                emit(futs[f], dtim_note(f.result()))
+            futs = {ex.submit(timed, fn, ctx): i for i, fn in noisy}
+            for f in cf.as_completed(futs):
+                emit(futs[f], f.result())
+    finally:                 # także po błędzie w trakcie: Bluetooth nie może zostać wyłączony
+        if bt_was_on:
+            run(["rfkill", "unblock", "bluetooth"])
     return time.monotonic() - t_start
 
 
