@@ -191,8 +191,8 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
 ## Otwarte tematy (stan na 2026-12-14)
 - **Zabezpieczenie włączonego testera** (przegląd 2026-12-16): sejf chroni wyłączony tester i wyjętą kartę; włączony jest otwarty (budzenie bez PIN-u,
   Ctrl+Q → pulpit, pełne sudo bez hasła z Raspberry Pi OS). Piotr myśli o **czytniku linii papilarnych**: odcisk nie zastąpi PIN-u przy włączeniu
-  (szyfrowanie potrzebuje tajnego klucza, czytnik mówi tylko „pasuje”), ale może odblokowywać ekran po bezczynności i Ctrl+Q. Kandydat: moduł UART
-  z dopasowaniem w module (np. R503, 3,3 V); wtedy też skróty labwc (terminal) do usunięcia.
+  (szyfrowanie potrzebuje tajnego klucza, czytnik mówi tylko „pasuje”), ale może odblokowywać ekran po bezczynności i Ctrl+Q. Wybrany (2026-12-16): moduł UART
+  z dopasowaniem w module **R503** (3,3 V) – czytniki USB „nano” działają w Linuksie tylko z łatanym libfprint; wtedy też skróty labwc (terminal) do usunięcia.
 - **Lista dla Piotra do zrobienia przy sprzęcie: `PRZY_SPRZECIE.md`** – dopisywać na bieżąco wszystko, czego nie da się sprawdzić zdalnie (prośba Piotra).
 - **Porównanie z testerami fabrycznymi** (Fluke i 4 inne), lista „możemy / wymaga elektroniki / nie da się”: `POROWNANIE.md` – nie szukać ponownie.
 - **Następne funkcje** (do uzgodnienia): test w wybranym VLAN-ie. IPv6 w teście Wi-Fi zrobione 2026-12-15 (sieć Piotra: „sieć bez IPv6”, test 23 s).

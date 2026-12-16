@@ -42,7 +42,8 @@ Rzeczy, których nie da się zrobić zdalnie. Dopisywać na bieżąco, zrobione 
 - [ ] Czy **R503** wejdzie do obudowy: otwór ok. 25 mm, kołnierz ok. 28 mm, za ścianką ok. 25–30 mm miejsca (z wtyczką),
   grubość ścianki pod nakrętkę; najlepiej blisko złącza GPIO. Wymiary z pamięci – porównać z rysunkiem sprzedawcy.
   Zdjęcie wnętrza z zaznaczonym miejscem → rozpiszę podłączenie (3,3 V, masa, TX, RX).
-- [ ] Gdy R503 się nie zmieści: czytnik USB „nano” – przed zakupem link do sprawdzenia (musi być na liście libfprint).
+- [ ] Zakup R503 (decyzja 2026-12-16). Czytniki USB „nano” działają w Linuksie tylko z łatanym sterownikiem; jedyny pewny na USB
+  to używany DigitalPersona U.are.U 4500 (05ba:000a, 65 × 36 mm na kablu) – tylko gdy R503 się nie zmieści.
 
 ## W toku
 - [x] **Próba baterii** (2026-12-14/15): zgaszony ekran, test LAN co 10 min – 91 → 33% w 3 h 10 min, 19/19 testów OK;
