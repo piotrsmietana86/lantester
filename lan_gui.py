@@ -1294,7 +1294,8 @@ class NeighborsPage(ListPage):
         self.net, self.del_at, self.keep = None, (None, 0.0), None
 
     def entries(self):
-        """Wiersze: wybrane, pozostałe ze skanu, wpisane z ręki, „Wpisz adres”."""
+        """Wiersze: najpierw problemy (konflikt IP, inny MAC, brak stałego, nowe), potem wybrane, pozostałe ze skanu
+        po adresach, wpisane z ręki, „Wpisz adres”."""
         arp = self.app.results.get(ARP_IDX) or {}
         hosts = [dict(h) for h in (arp.get("details") or {}).get("hosts") or []]
         gw = ((self.app.results.get(ARP_IDX + 1) or {}).get("details") or {}).get("gateway")
@@ -1328,14 +1329,16 @@ class NeighborsPage(ListPage):
             out.append({"key": h["ip"] + h["mac"], "addr": h["ip"], "name": h.get("name") or v or "producent nieznany", "mac": h["mac"], "own": own,
                         "right": h["ip"], "sub": " · ".join(x for x in (mark, v if h.get("name") else "", h["mac"],
                                                                          "router (brama)" if h["ip"] == gw else "") if x),
+                        "rank": 0 if clash else 1 if h["mac"] in repl else 3 if h["mac"] in new else 9,
                         "color": TILE_EDGE["BŁĄD"] if clash else TILE_EDGE["UWAGA"] if h["mac"] in repl else
                         ACCENT if h["mac"] in new else TILE_EDGE["POMINIĘTO"] if own else "#8b98a5"})
         for x in ch.get("missing", []):
             out.append({"key": "x" + x["mac"], "addr": x["ip"] or "", "name": x.get("name") or x["vendor"] or "producent nieznany", "mac": x["mac"],
-                        "right": x["ip"] or "", "missing": True,
+                        "right": x["ip"] or "", "missing": True, "rank": 2 if x["stable"] else 9,
                         "sub": " · ".join(("✗ brak – stałe urządzenie" if x["stable"] else "brak od poprzedniej wizyty",
                                            f"ostatnio {spis.date_text(x.get('last'))}", x["mac"])),
                         "color": TILE_EDGE["UWAGA"] if x["stable"] else TILE_EDGE["POMINIĘTO"]})
+        out.sort(key=lambda x: x.get("rank", 9))    # sortowanie stabilne: w grupie zostaje kolejność adresów
         for m in self.app.manual:
             out.append({"key": "m" + m["addr"], "addr": m["addr"], "name": m["addr"], "right": m.get("status", ""),
                         "sub": " · ".join(x for x in ("wpisane ręcznie", m.get("text")) if x),
