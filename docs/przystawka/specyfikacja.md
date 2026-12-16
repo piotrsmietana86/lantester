@@ -114,7 +114,7 @@ Najpierw wszystko na gotowych modułach i płytce stykowej, własna płytka dopi
 1. Końcówki ID i mapa: moduł RP2040 + ADS1115 + kilka końcówek na płytce uniwersalnej. Sprawdzenie rozróżniania 8 wartości na kablu 1 m, 10 m i najdłuższym dostępnym.
 2. Pasywny pomiar PoE: dzielnik + ADC, próby na Twoich switchach z PoE (UniFi) i na zasilaczu PoE pasywnym, jeśli jest pod ręką.
 3. Udawanie odbiornika PoE: płytka ewaluacyjna TPS2372-4 albo gotowy moduł PD + INA228. Sprawdzenie, co przydziela switch (af/at/bt).
-4. Obciążenie: źródło prądowe na MOSFET-cie, pomiar spadku napięcia i temperatury przy 10 W i impulsie 20 W.
+4. Obciążenie: bank 5 rezystorów cementowych kluczowanych MOSFET-ami, 90% przydziału przez ok. 1 s; pomiar spadku napięcia i nagrzewania (projekt elektryczny, blok 3).
 5. Złącze: taśma z GPIO + gniazdo pogo w pleckach, próby wpinania na gorąco.
 6. Izolacja: izolator danych + izolowana przetwornica, połączenie z silnikiem na Pi.
 7. Własna płytka (KiCad, produkcja z montażem np. JLCPCB) i obudowa przystawki.
@@ -123,11 +123,11 @@ Najpierw wszystko na gotowych modułach i płytce stykowej, własna płytka dopi
 ## Otwarte pytania i pomiary do zrobienia
 
 - [ ] Zmierzyć suwmiarką miejsce nad złączem GPIO do wewnętrznej strony plecków.
-- [ ] Potwierdzić na żywo wolne piny GPIO (`pinctrl` przez SSH).
-- [ ] Magistrala do przystawki: wybrany UART.
+- [x] Wolne piny GPIO: wszystkie poza GPIO2/3/4 (dotyk, I²C); ekran idzie przez HDMI.
+- [x] Magistrala do przystawki: UART5 (GPIO12/13).
 - [ ] Wybrać złącze pogo w pleckach (magnetyczne czy z zatrzaskiem).
 - [ ] Przystawka: osobne pudełko na krótkim przewodzie czy „plecak” przykręcany do testera.
-- [ ] Czy test pod obciążeniem 15–20 W impulsowo wystarczy.
+- [x] Test pod obciążeniem: pełny, 90% przydziału przez ok. 1 s (decyzja Piotra; test ciągły niepotrzebny).
 - [ ] Ile końcówek ID w pierwszej serii.
 
 Projekt elektryczny, blok po bloku: Projekt elektryczny

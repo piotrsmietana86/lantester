@@ -442,7 +442,7 @@ Dwa multipleksery analogowe („przełączniki obrotowe” na 16 pozycji) wybier
 **Pomiar długości kabla**
 
 - Bez końcówki para jest otwarta na końcu i działa jak kondensator (ok. 50 pF na metr). Pico włącza źródło na jednej żyle i odbiór na drugiej, a moduł PIO mierzy czas naładowania do progu z rozdzielczością 8 ns.
-- Kanał z kondensatorem 1 nF kalibruje pomiar; Twój kabel 10 m posłuży do ustalenia pF na metr.
+- Kanał z kondensatorem 1 nF kalibruje pomiar; kabel 8,1 m (ten sam co do kalibracji TDR) posłuży do ustalenia pF na metr.
 
 ## 4.3 Końcówki ID – poprawione wartości
 
@@ -507,8 +507,8 @@ Przystawka łączy się z Raspberry Pi ośmioma liniami; żadna z nich nie dotyk
 | PWR\_EN | 15 | GPIO22 | włączenie zasilania przystawki; domyślnie wyłączone |
 | PRESENT | 16 | GPIO23 | przystawka zwiera do masy = jest wpięta |
 
-- UART5 włącza wpis `dtoverlay=uart5` w config.txt. GPIO4 (UART3) odpada, bo zajmuje go przerwanie dotyku. Przed schematem trzeba sprawdzić, czy GPIO12/13 nie służą w PocketTermie do dźwięku; zapasowo UART4 (GPIO8/9, piny 24 i 21).
-- Piny 1, 3, 5 i 6 zajmują już dotyk i miernik baterii, więc przystawka nie może użyć pełnej taśmy 40-pinowej; połączenie tylko wybranych pinów. Wolne piny laptopowy Claude potwierdzi poleceniem `pinctrl`.
+- UART5 włącza wpis `dtoverlay=uart5` w config.txt. GPIO4 (UART3) odpada, bo zajmuje go przerwanie dotyku. GPIO12/13 są wolne (ekran przez HDMI, wolne wszystkie piny poza GPIO2/3/4). UART4 (GPIO8/9) albo UART0 (GPIO14/15) zostaje dla planowanego czytnika linii papilarnych R503; GPIO17 (pin 11) dla wyłączania transoptorem.
+- Piny 1, 3, 5 i 6 zajmują już dotyk i miernik baterii, więc przystawka nie może użyć pełnej taśmy 40-pinowej; połączenie tylko wybranych pinów. Piny 1/3/5/6 wymagają w złączu pojedynczych wtyków obok złącza przystawki.
 - Na liniach TX i RX po stronie Pi rezystory 100 Ω (ochrona przy wpinaniu).
 
 ## 5.2 Bariera izolacji i zasilanie
@@ -601,11 +601,11 @@ Przystawka jest wyłączona, dopóki tester jej nie potrzebuje, a każdy restart
 | J2 | Złącze do testera, 8 styków | do wyboru (pogo / magnetyczne) | – | 1 |
 
 - [ ] Typ złącza w pleckach: zgodnie z Twoją decyzją wybierzemy później.
-- [ ] Przegląd całości: ok. 165 elementów w pięciu blokach; warto przejrzeć projekt jeszcze raz przed schematem.
+- [x] Przegląd całości zrobiony (rozdział „Przegląd projektu”); po dodaniu bloku 1A ok. 200 elementów.
 
 **Co dalej**
 
-1. Omówienie projektu i ewentualne poprawki.
+1. ~~Omówienie projektu i ewentualne poprawki.~~ Zrobione 2026-12-16.
 2. Wybór konkretnych modeli z magazynu JLCPCB tam, gdzie podany jest tylko typ (tranzystory 100 V, przetwornica, rezystory cementowe z kartą przeciążeń).
 3. Schemat w KiCadzie (laptopowy Claude) i sprawdzenie ERC.
 4. Projekt płytki: rozmieszczenie z barierą izolacji, ścieżki prądowe, DRC.
