@@ -47,13 +47,14 @@ Pi łączy się z przystawką tylko przez izolator danych i izolowaną przetworn
 
 ## Złącze do testera
 
-Przystawki nie wpinamy wprost w GPIO przez otwór: przy wpinaniu na gorąco styki łączą się w przypadkowej kolejności (np. 5 V przed masą), co grozi uszkodzeniem Pi.
+Decyzja Piotra (2026-12-16): przystawka wpina się wprost w złącze GPIO 2×20 przez prostokątny otwór w pleckach i wystaje poza obudowę. W razie potrzeby można ją odsunąć gotowym przedłużaczem GPIO 40-żyłowym (gniazdo–wtyk).
 
-- Wewnątrz testera: stała, krótka taśma z GPIO do gniazda zamocowanego w pleckach.
-- W pleckach: złącze pogo-pin (najlepiej magnetyczne) z dłuższym stykiem masy, który łączy się pierwszy.
+- Na przystawce: gniazdo 2×20 (2,54 mm), łączone są tylko potrzebne piny; I²C-1 (piny 3 i 5) zostaje niepodłączone.
+- Miernik baterii nie może przeszkadzać: jego 4 przewody (piny 1/3/5/6) lutujemy od spodu płytki Pi do lutów złącza GPIO, więc z wierzchu złącze jest wolne. Bez lutowania zapas: niskie podwyższenie GPIO 2×20 (gniazdo–wtyk) na stałe w testerze, przewody miernika przylutowane do jego nóżek z boku.
+- Wpinanie: w pierwszej wersji przy wyłączonym testerze. Ryzyko to wpięcie przesunięte o jeden rząd (5 V na pinie GPIO), dlatego obudowa przystawki ma prowadnicę pasującą do otworu, a zasilanie przystawki startuje wyłączone (PWR\_EN) i ma mały kondensator na wejściu.
 - Linie (ok. 8): 3,3 V, 5 V, 2× masa, magistrala danych (2 linie), przerwanie, wykrycie obecności przystawki.
 - Magistrala: osobna, nie I²C-1. Decyzja: UART (dodatkowy port Pi 4, np. UART3/4 na wolnych pinach) – prosty izolator, odporność na wpinanie na gorąco, możliwość testów przystawki z laptopa przez przejściówkę USB–UART. Usterka przystawki nie może wyłączyć dotyku ani miernika baterii.
-- Wysokość: Waveshare dopuszcza ok. 2,5 mm ponad najwyższy element Pi. Gniazda USB i RJ45 są wyższe od złącza GPIO, więc nad GPIO powinno być miejsce na wtyk taśmy – do sprawdzenia suwmiarką.
+- Wymiary do zmierzenia suwmiarką: otwór w pleckach (szerokość, wysokość, położenie względem złącza GPIO) i głębokość od zewnętrznej strony plecków do wierzchu plastiku złącza; od tego zależy długość styków gniazda i kształt prowadnicy.
 
 ## Końcówki ID: kodowanie i budowa
 
@@ -115,19 +116,20 @@ Najpierw wszystko na gotowych modułach i płytce stykowej, własna płytka dopi
 2. Pasywny pomiar PoE: dzielnik + ADC, próby na Twoich switchach z PoE (UniFi) i na zasilaczu PoE pasywnym, jeśli jest pod ręką.
 3. Udawanie odbiornika PoE: płytka ewaluacyjna TPS2372-4 albo gotowy moduł PD + INA228. Sprawdzenie, co przydziela switch (af/at/bt).
 4. Obciążenie: bank 5 rezystorów cementowych kluczowanych MOSFET-ami, 90% przydziału przez ok. 1 s; pomiar spadku napięcia i nagrzewania (projekt elektryczny, blok 3).
-5. Złącze: taśma z GPIO + gniazdo pogo w pleckach, próby wpinania na gorąco.
+5. Złącze: gniazdo 2×20 wpinane przez otwór w pleckach; próba pasowania i prowadnicy.
 6. Izolacja: izolator danych + izolowana przetwornica, połączenie z silnikiem na Pi.
 7. Własna płytka (KiCad, produkcja z montażem np. JLCPCB) i obudowa przystawki.
-8. Seria końcówek ID (np. 48 sztuk) z numerami.
+8. Seria 24 końcówek ID z numerami (typowy switch 24-portowy, decyzja Piotra 2026-12-16).
 
 ## Otwarte pytania i pomiary do zrobienia
 
-- [ ] Zmierzyć suwmiarką miejsce nad złączem GPIO do wewnętrznej strony plecków.
+- [ ] Zmierzyć suwmiarką otwór w pleckach i głębokość do złącza GPIO (patrz „Złącze do testera”).
 - [x] Wolne piny GPIO: wszystkie poza GPIO2/3/4 (dotyk, I²C); ekran idzie przez HDMI.
 - [x] Magistrala do przystawki: UART5 (GPIO12/13).
-- [ ] Wybrać złącze pogo w pleckach (magnetyczne czy z zatrzaskiem).
-- [ ] Przystawka: osobne pudełko na krótkim przewodzie czy „plecak” przykręcany do testera.
+- [x] Złącze: gniazdo 2×20 wprost na GPIO przez otwór w pleckach.
+- [x] Przystawka dopinana z tyłu, wystaje poza obudowę; opcjonalnie na przedłużaczu GPIO.
 - [x] Test pod obciążeniem: pełny, 90% przydziału przez ok. 1 s (decyzja Piotra; test ciągły niepotrzebny).
-- [ ] Ile końcówek ID w pierwszej serii.
+- [x] Pierwsza seria: 24 końcówki ID.
+- [ ] Przełożyć przewody miernika baterii na luty od spodu Pi (przed pierwszym wpięciem przystawki).
 
 Projekt elektryczny, blok po bloku: Projekt elektryczny

@@ -60,3 +60,5 @@ Rzeczy, których nie da się zrobić zdalnie. Dopisywać na bieżąco, zrobione 
 
 ## Do ogarnięcia w aplikacji (zdalnie, gdy Piotr wróci do tematu)
 - [x] ~~**Raport PDF przy 1–2 gniazdach** na jednej stronie~~ – 2026-12-15: gdy całość się mieści, jedna strona z mniejszymi odstępami (1–2 gniazda), inaczej jak dawniej.
+
+- **Przystawka:** zmierzyć suwmiarką otwór w pleckach (szer., wys., położenie względem GPIO) i głębokość od plecków do wierzchu złącza GPIO; przelutować przewody miernika baterii (piny 1/3/5/6) od spodu płytki Pi.

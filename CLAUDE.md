@@ -204,7 +204,9 @@ Pełny opis: `docs/przystawka/specyfikacja.md` i `docs/przystawka/projekt-elektr
 - Piotr nie jest elektronikiem: decyzje techniczne podejmujesz sam i tłumaczysz je prosto; od niego tylko kierunek.
 - Przystawka zewnętrzna, dopinana z tyłu: J2 (8 linii ze złącza GPIO: 5 V pin 2, 3,3 V pin 17, GND 30/34, UART5 GPIO12/13 piny 32/33,
   PWR_EN GPIO22 pin 15, PRESENT GPIO23 pin 16) i osobno J4 na 4-pinowe złącze PoE Pi (odczepy TR0–TR3, do 57 V, strona kabla).
-  Piny 1/3/5/6 zajmuje miernik baterii – w Pi tylko pojedyncze wtyki. Radiator P165-B ma wycięcie nad GPIO i złączem PoE.
+  J2 = gniazdo 2×20 wpinane wprost w GPIO przez prostokątny otwór w pleckach, przystawka wystaje z tyłu; opcjonalnie przedłużacz GPIO 40-żyłowy
+  (decyzja Piotra 2026-12-16). Miernik baterii (piny 1/3/5/6) do przelutowania od spodu Pi, żeby złącze było wolne. Pierwsza seria: 24 końcówki ID.
+  Radiator P165-B ma wycięcie nad GPIO i złączem PoE.
 - **UART**: przystawka zajmuje UART5 (GPIO12/13). Planowany czytnik R503 musi dostać inny UART (np. UART0 GPIO14/15 albo UART4 GPIO8/9).
   GPIO17 (pin 11) zostaje dla wyłączania transoptorem.
 - Główne decyzje (nie cofać bez powodu): Pico (RP2040) jako moduł za barierą izolacji (ISO7721 + przetwornica 2 W); dwa gniazda WEJŚCIE/WYJŚCIE

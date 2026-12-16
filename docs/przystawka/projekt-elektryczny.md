@@ -216,7 +216,7 @@ Raspberry Pi 4 ma przy gnieździe Ethernet 4-pinowe złącze z odczepami środko
 | R96 | Ściąganie bramki Q11 | 100 kΩ | 0603 | 1 |
 | R97, R98 | Dzielnik VDD na ADC2 | 1 MΩ i 51 kΩ 1% | 1206 / 0603 | 2 |
 
-**Podłączenie do Pi a miernik baterii:** MAX17048 zajmuje piny 1, 3, 5 i 6 (3,3 V, SDA, SCL, masa; I²C-1, adres 0x36). Złącze J2 przystawki używa pinów 2 (5 V), 15, 16, 17, 30, 32, 33 i 34. Pin 2 leży między pinami miernika, więc w Pi wtyki pojedyncze (nie listwa 2×N), żeby nie przeszkadzać przewodom miernika. Przystawka ma własną magistralę I²C za barierą i nie dotyka I²C-1.
+**Podłączenie do Pi a miernik baterii:** MAX17048 zajmuje piny 1, 3, 5 i 6 (3,3 V, SDA, SCL, masa; I²C-1, adres 0x36). Złącze J2 przystawki używa pinów 2 (5 V), 15, 16, 17, 30, 32, 33 i 34. Przystawka ma pełne gniazdo 2×20 wpinane przez otwór w pleckach (decyzja 2026-12-16), dlatego przewody miernika przechodzą na luty od spodu płytki Pi; piny 3 i 5 na przystawce zostają niepodłączone. Przystawka ma własną magistralę I²C za barierą i nie dotyka I²C-1.
 
 # Blok 2 – odbiornik PoE
 
@@ -508,7 +508,7 @@ Przystawka łączy się z Raspberry Pi ośmioma liniami; żadna z nich nie dotyk
 | PRESENT | 16 | GPIO23 | przystawka zwiera do masy = jest wpięta |
 
 - UART5 włącza wpis `dtoverlay=uart5` w config.txt. GPIO4 (UART3) odpada, bo zajmuje go przerwanie dotyku. GPIO12/13 są wolne (ekran przez HDMI, wolne wszystkie piny poza GPIO2/3/4). UART4 (GPIO8/9) albo UART0 (GPIO14/15) zostaje dla planowanego czytnika linii papilarnych R503; GPIO17 (pin 11) dla wyłączania transoptorem.
-- Piny 1, 3, 5 i 6 zajmują już dotyk i miernik baterii, więc przystawka nie może użyć pełnej taśmy 40-pinowej; połączenie tylko wybranych pinów. Piny 1/3/5/6 wymagają w złączu pojedynczych wtyków obok złącza przystawki.
+- Gniazdo 2×20 na przystawce, podłączone tylko wybrane piny; I²C-1 (piny 3, 5) niepodłączone. Miernik baterii przylutowany od spodu Pi. Kondensator na wejściu 5 V przed TPS22918 najwyżej 1 µF (mały udar przy wpinaniu).
 - Na liniach TX i RX po stronie Pi rezystory 100 Ω (ochrona przy wpinaniu).
 
 ## 5.2 Bariera izolacji i zasilanie
@@ -598,9 +598,9 @@ Przystawka jest wyłączona, dopóki tester jej nie potrzebuje, a każdy restart
 | R85, R86 | Szeregowe UART po stronie Pi | 100 Ω | 0603 | 2 |
 | C14–C17 | Kondensatory przetwornicy | 10 µF | 0805 | 4 |
 | C18–C20 | Odsprzęganie U14, U16, U17 | 100 nF | 0603 | 3 |
-| J2 | Złącze do testera, 8 styków | do wyboru (pogo / magnetyczne) | – | 1 |
+| J2 | Złącze do testera | gniazdo 2×20, raster 2,54 mm, długość styków wg pomiaru | THT | 1 |
 
-- [ ] Typ złącza w pleckach: zgodnie z Twoją decyzją wybierzemy później.
+- [x] Złącze: gniazdo 2×20 wprost na GPIO przez otwór w pleckach (2026-12-16).
 - [x] Przegląd całości zrobiony (rozdział „Przegląd projektu”); po dodaniu bloku 1A ok. 200 elementów.
 
 **Co dalej**
