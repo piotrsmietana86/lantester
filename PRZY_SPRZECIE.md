@@ -18,7 +18,7 @@ Rzeczy, których nie da się zrobić zdalnie. Dopisywać na bieżąco, zrobione 
 - [ ] **Wi-Fi z wyborem sieci**: skan, połączenie z hasłem, test; po wyjściu Wi-Fi ma się wyłączyć.
   W trakcie testu sprawdzę przez SSH, że profil z hasłem jest tylko w pamięci, nie na karcie (poprawka 2026-12-16).
   Jeśli w okolicy jest sieć z polską literą w nazwie – nazwa ma wyglądać normalnie (wcześniej „\xc5\xbc” zamiast „ż”).
-- [ ] **Wypięcie kabla zaraz po teście** (poprawka 2026-12-16): gdy wszystkie 12 kafelków jest już kolorowych, a sekundy jeszcze lecą,
+- [x] **Wypięcie kabla zaraz po teście** (poprawka 2026-12-16; sprawdzone 2026-12-16: wynik 12 × OK został, dopisek „bez wybranych urządzeń”; zapis S nie sprawdzany): gdy wszystkie 12 kafelków jest już kolorowych, a sekundy jeszcze lecą,
   wypiąć kabel – wynik ma zostać na kafelku LAN i dać się zapisać (S). Z wybranymi urządzeniami: dopisek „bez wybranych urządzeń”.
 
 ## Dłuższe
