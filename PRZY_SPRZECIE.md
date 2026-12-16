@@ -38,6 +38,12 @@ Rzeczy, których nie da się zrobić zdalnie. Dopisywać na bieżąco, zrobione 
   do MAX17048 (piny 1, 3, 5, 6). Adres 0x40. Opis na płytce tego nie mówi – VIN+/VIN− wyglądają jak wejście pomiarowe,
   a to są dwa końce przerwanego przewodu. Potem napiszę odczyt (W, mA, mAh, czas do końca, prąd ładowania).
 
+## Czytnik linii papilarnych (odblokowanie ekranu i Ctrl+Q)
+- [ ] Czy **R503** wejdzie do obudowy: otwór ok. 25 mm, kołnierz ok. 28 mm, za ścianką ok. 25–30 mm miejsca (z wtyczką),
+  grubość ścianki pod nakrętkę; najlepiej blisko złącza GPIO. Wymiary z pamięci – porównać z rysunkiem sprzedawcy.
+  Zdjęcie wnętrza z zaznaczonym miejscem → rozpiszę podłączenie (3,3 V, masa, TX, RX).
+- [ ] Gdy R503 się nie zmieści: czytnik USB „nano” – przed zakupem link do sprawdzenia (musi być na liście libfprint).
+
 ## W toku
 - [x] **Próba baterii** (2026-12-14/15): zgaszony ekran, test LAN co 10 min – 91 → 33% w 3 h 10 min, 19/19 testów OK;
   urwana przy 33% (zasilanie odcięte bez zamknięcia systemu, ok. 2:32). Szacunek całości ok. 4 h 15 min.
