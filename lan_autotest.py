@@ -261,6 +261,89 @@ class Mii:
         return self._io(0x8948 if val is None else 0x8949, reg, val or 0)[3]
 
 
+
+# ---------------------------------------------------------------- TDR (długość kabla, przerwy, zwarcia)
+# Sekwencja rejestrów BCM54213PE z uLAN-Cable-Tester (gali-master, MIT), sprawdzona na testerze 2026-12-16:
+# kabel 8,1 m z wolnym końcem → 7,6 / 8,4 m (krok ok. 0,84 m). Z włączonym urządzeniem na końcu wynik bezużyteczny,
+# dlatego tylko bez linku.
+TDR_PER_M = 97.4
+TDR_ROUNDS = 5
+TDR_PAIRS = ("1,2", "3,6", "4,5", "7,8")
+TDR_CODES = {0x1: "ok", 0x2: "open", 0x3: "short", 0x4: "cross", 0x9: "busy"}
+
+
+def tdr_round(mii, wait=0.5):
+    """Jeden pomiar: (kody 4 par, surowe długości 4 par)."""
+    mii(0, 0x8000)                                     # reset PHY
+    time.sleep(0.2)
+    for reg, val in ((0, 0x1140), (4, 0x0001), (9, 0x0000), (0x1E, 0x0087), (0x1F, 0x8000), (0x17, 0x0FC0), (0x15, 0x9000)):
+        mii(reg, val)
+    time.sleep(wait)
+
+    def exp(reg):
+        mii(0x17, reg)
+        return mii(0x15)
+    fault = exp(0x0FC1)
+    return [(fault >> (4 * i)) & 0xF for i in range(4)], [exp(0x0FC2 + i) for i in range(4)]
+
+
+def tdr_summary(rounds):
+    """Wynik z kilku pomiarów: pary (stan, długość w m) i jedno zdanie dla człowieka."""
+    pairs = []
+    for i, name in enumerate(TDR_PAIRS):
+        codes = [r[0][i] for r in rounds]
+        code = max(set(codes), key=codes.count)
+        st = TDR_CODES.get(code, "invalid")
+        raw = [r[1][i] for r in rounds if r[0][i] == code and r[1][i] not in (0, 0xFFFF)]
+        m = round(sum(raw) / len(raw) / TDR_PER_M, 1) if raw and st in ("open", "short", "cross") else None
+        pairs.append({"pair": name, "status": st, "length_m": m, "sure": codes.count(code) * 2 > len(codes)})
+    fmt = lambda v: f"{v:.1f}".replace(".", ",")          # noqa: E731
+    lens = [p["length_m"] for p in pairs if p["status"] == "open" and p["length_m"] is not None]
+    longest = max(lens) if lens else None
+    faults = [p for p in pairs if p["status"] in ("short", "cross") or
+              (p["status"] == "open" and p["length_m"] is not None and longest - p["length_m"] > 1.5)]
+    for p in faults:
+        p["fault"] = True
+    if all(p["status"] == "ok" for p in pairs):
+        text, status = "Na końcu kabla jest włączone urządzenie – długości nie da się zmierzyć", "POMINIĘTO"
+    elif not lens and not faults:
+        text, status = "Brak wyniku – na końcu może być włączone urządzenie albo nic nie jest wpięte w tester", "POMINIĘTO"
+    elif longest is not None and longest < 1.0 and not faults:
+        text, status = "Nic nie jest wpięte w tester albo kabel jest przerwany tuż przy gnieździe", "UWAGA"
+    elif faults:
+        what = {"short": "zwarcie w parze", "cross": "zwarcie z inną parą", "open": "przerwana"}
+        p = faults[0]
+        text = f"Para {p['pair']}: {what[p['status']]} po ok. {fmt(p['length_m'] or 0)} m"
+        if len(faults) > 1:
+            text += f" (i {len(faults) - 1} więcej)"
+        if longest:
+            text += f" · kabel ok. {fmt(longest)} m"
+        status = "BŁĄD"
+    else:
+        text, status = f"Kabel ok. {fmt(sum(lens) / len(lens))} m, na końcu nic nie jest wpięte", "OK"
+        if len(lens) < 4:
+            text += f" · zmierzone pary: {len(lens)} z 4"
+    return {"pairs": pairs, "text": text, "status": status}
+
+
+def tdr(ifname, emit, rounds=TDR_ROUNDS):
+    """Pomiar kabla bez linku. Zawsze przywraca zwykłe uzgadnianie 10/100/1000."""
+    if sysfs(f"/sys/class/net/{ifname}/carrier", "0") == "1":
+        emit({"type": "tdr_done", "error": "link jest – pomiar kabla tylko bez linku (wolny albo przerwany kabel)"})
+        return
+    got = []
+    try:
+        mii = Mii(ifname)
+        for n in range(rounds):
+            got.append(tdr_round(mii))
+            emit({"type": "tdr_progress", "n": n + 1, "of": rounds})
+    except OSError as e:
+        emit({"type": "tdr_done", "error": f"rejestry karty niedostępne ({e.strerror})"})
+        return
+    finally:
+        restore_speed(ifname)
+    emit({"type": "tdr_done", **tdr_summary(got), "raw": got})
+
 def stable_link(ifname, limit, hold=2.5):
     """Czeka, aż link będzie trwał nieprzerwanie `hold` sekund. Po ponownym uzgodnieniu potrafi
     wstać, zniknąć po ok. 1 s i wrócić – bez tego test trafia w przerwę i widzi „brak linku”."""
@@ -1931,6 +2014,7 @@ def main():
                     help="wyniki na bieżąco, jedna linia JSON na test (dla interfejsu)")
     ap.add_argument("--blink", action="store_true",
                     help="mrugaj diodą portu w switchu (link wł./wył.), Enter po „stop” kończy")
+    ap.add_argument("--tdr", action="store_true", help="pomiar kabla bez linku (długość, przerwy, zwarcia)")
     ap.add_argument("--lldp-wait", type=int, default=LLDP_WAIT_S,
                     help=f"ile sekund czekać na LLDP (domyślnie {LLDP_WAIT_S})")
     args = ap.parse_args()
@@ -1945,6 +2029,9 @@ def main():
 
     if args.blink:
         blink(args.interface, out)
+        return
+    if args.tdr:
+        tdr(args.interface, out)
         return
 
     if args.stream:

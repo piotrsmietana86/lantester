@@ -35,7 +35,7 @@ Właściciel: Piotr (inżynier, elektronik-hobbysta; **nie programuje** – rozm
 ## Pliki
 | plik | rola |
 |---|---|
-| `lan_autotest.py` | silnik LAN (root). `--stream` = JSON Lines: `plan` → `result` (z `idx`) → `done`. 12 testów: Link, Autonegocjacja, Błędy karty, Switch (LLDP+STP), VLAN, Serwery DHCP, Sąsiedzi (ARP), Adres IP, Brama, Internet, IPv6, DNS i porty (DNS + TCP razem, żeby zostało 12 kafelków). `shorten()` = tekst na kafelek (≤5 linii po ~18 znaków). |
+| `lan_autotest.py` | silnik LAN (root). `--stream` = JSON Lines: `plan` → `result` (z `idx`) → `done`. `--tdr` = pomiar kabla bez linku (`tdr_summary`, 5 pomiarów). 12 testów: Link, Autonegocjacja, Błędy karty, Switch (LLDP+STP), VLAN, Serwery DHCP, Sąsiedzi (ARP), Adres IP, Brama, Internet, IPv6, DNS i porty (DNS + TCP razem, żeby zostało 12 kafelków). `shorten()` = tekst na kafelek (≤5 linii po ~18 znaków). |
 | `radio_autotest.py` | silnik Wi-Fi/BT (root): `--wifi-scan`, `--wifi-stream`, `--bt-scan`. Importuje `lan_autotest` (L2–L4 na `wlan0`); kafelki 7–11 jak w LAN: Adres IP, Brama, Internet, IPv6, DNS i porty (IPv6 od 2026-12-15; profil `lantester-tmp` z `ipv6.method auto`, `ipv4.may-fail no`, `save no` – tylko w pamięci, hasło klienta nie trafia na kartę; zapisany profil sieci Piotra ma `ignore`, ale jądro i tak przyjmuje RA). `iw` zapisuje bajty spoza ASCII w SSID jako `\xNN` – `iw_ssid` dekoduje (polskie litery). |
 | `lan_gui.py` | aplikacja PySide6, pełny ekran 640×480 (`--window` w oknie). Kafelki 4×3, szczegóły, listy skanów, pasek CPU/RAM/temp/BAT, autotest po wpięciu kabla, ostrzeżenie i bezpieczne wyłączenie przy pustej baterii, dziennik zdarzeń `~/.local/state/lantester/events.log`. |
 | `pomiary.py` | zapis wyników pod nazwą gniazda (`~/.local/share/lantester/gniazda/RRRR-MM-DD/`), lista, wysyłka do **prywatnego** repo: `pomiary/RRRR-MM-DD/` + README.md z tabelą dnia (bez roota) |
@@ -49,7 +49,7 @@ Właściciel: Piotr (inżynier, elektronik-hobbysta; **nie programuje** – rozm
 | `predkosc.py` | pomiar prędkości na żądanie (klawisz T, bez roota, JSON Lines): `--internet` (Cloudflare, 4 połączenia TLS, 2 s rozpędu + 6 s pomiaru, ping pod obciążeniem), `--lan` (iperf3 do urządzenia znalezionego po porcie 5201); ekran `SpeedPage`, wyniki `~/raporty/predkosc_*.json` |
 | `nagrywanie.py` | nagrywanie ruchu z kabla (klawisz N) do `~/nagrania/*.pcap` + podsumowanie `.json`, lista, kopia na pendrive (`udisksctl`); bez roota, sam `tcpdump` przez sudo; ekrany `RecordPage`, `RecordingsPage` |
 | `battery_log.py` | cron co 5 min → `~/.local/state/lantester/battery.csv` |
-| `install.sh` | pakiety, kopiuje pliki do `/opt/lantester` (root:root 644), **sudoers tylko na dokładne polecenia**, sprawdzany `visudo -c` przed podmianą (`lan_autotest.py --stream/--blink`, `radio_autotest.py --wifi-scan/--wifi-stream/--bt-scan`, `systemctl poweroff`), EEE off, Wi-Fi powersave off, arp_ignore/announce, trwały journal, cron baterii, baza OUI (IEEE + Wireshark). Idempotentny. |
+| `install.sh` | pakiety, kopiuje pliki do `/opt/lantester` (root:root 644), **sudoers tylko na dokładne polecenia**, sprawdzany `visudo -c` przed podmianą (`lan_autotest.py --stream/--blink/--tdr`, `radio_autotest.py --wifi-scan/--wifi-stream/--bt-scan`, `systemctl poweroff`), EEE off, Wi-Fi powersave off, arp_ignore/announce, trwały journal, cron baterii, baza OUI (IEEE + Wireshark). Idempotentny. |
 | `update.sh` | `git pull` + `install.sh` + automatyczny raport |
 | `report.sh` / `report_setup.sh` | raport (system, bateria, autotest LAN i Wi-Fi, skany, zrzut ekranu `grim`) → prywatne repo raportów |
 | `fix_touch.sh`, `system/goodix-5d.dts` | naprawa adresu dotyku |
@@ -96,7 +96,10 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
   klawisz/dotyk budzi). Wi-Fi 5 GHz (5240 MHz), 6 par po 100 pingów: straty 2–5% → 0–1%, średni RTT 11,3 → 6,4 ms,
   poziom sygnału bez zmian. Powtórka 12×150 pingów: 3–7% → 0%, po kablu bez różnicy.
   Test Wi-Fi w aplikacji też gasi ekran (do końca pomiarów L3/L4); `report.sh` uruchamia silnik bez gaszenia. Wi-Fi nie wpływa wyraźnie na skan BT.
-- **Ekran główny (LAN / Wi-Fi / Bluetooth) jest domyślny** (decyzja Piotra): po wpięciu kabla test LAN idzie w tle, a wynik
+- **Ekran główny: 6 kafelków w 3 kolumnach** (decyzja Piotra 2026-12-16): LAN / Kabel (TDR), Wi-Fi skan / Wi-Fi test, Bluetooth / Ustawienia;
+  klawisze 1–3 górny rząd, 4–6 dolny, K = pomiar kabla. Kafelek LAN ma pół wysokości – najwyżej 4 wiersze, problemy przed switchem.
+  Ustawienia (`~/.config/lantester/ustawienia.json`, jawne): na razie czas wygaszania ekranu na baterii (1/3/5/10 min/nigdy).
+- **Ekran główny jest domyślny** (decyzja Piotra): po wpięciu kabla test LAN idzie w tle, a wynik
   (kolor, „12 × OK” lub lista problemów, czas, prędkość, switch, port) jest na kafelku LAN; 12 kafelków dopiero po wejściu w LAN,
   bez ponownego testu. Wpięcie kabla w innym trybie (Wi-Fi/BT) → test czeka na powrót na ekran główny (`lan_due`).
   Do testów wypięcia kabla nie używać `ip link set eth0 down` – włącza z powrotem EEE; uśpić PHY (BMCR 0x0800).

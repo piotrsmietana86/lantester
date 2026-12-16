@@ -76,6 +76,28 @@ WIFI_OFF_DELAY_S = 10                  # tyle po wyjściu z trybu Wi-Fi radio je
 # Do tego czasu dotyk i klawisze tylko budzą – inaczej klika się w niewidoczny ekran.
 WAKE_IGNORE_S = 4.0
 IDLE_DARK_S = 180                      # na baterii ekran gaśnie po tylu sekundach bez dotykania (21% poboru)
+SETTINGS = os.path.expanduser("~/.config/lantester/ustawienia.json")   # jawne: tylko ustawienia testera, bez danych klienta
+DARK_CHOICES = (60, 180, 300, 600, 0)  # wygaszanie na baterii; 0 = nigdy
+
+
+def load_settings():
+    try:
+        with open(SETTINGS) as f:
+            d = json.load(f)
+        return {"dark_s": d["dark_s"] if d.get("dark_s") in DARK_CHOICES else IDLE_DARK_S}
+    except (OSError, ValueError, AttributeError, KeyError, TypeError):
+        return {"dark_s": IDLE_DARK_S}
+
+
+def save_settings(d):
+    os.makedirs(os.path.dirname(SETTINGS), exist_ok=True)
+    with open(SETTINGS + ".tmp", "w") as f:
+        json.dump(d, f)
+    os.replace(SETTINGS + ".tmp", SETTINGS)
+
+
+def dark_text(sec):
+    return "nigdy" if not sec else f"{sec // 60} min"
 DARK_NOTICE_S, DARK_S = 4, 30          # komunikat, potem wygaszony ekran (skan Bluetooth)
 DARK_WIFI_S = 60                       # test Wi-Fi: ekran wraca po pomiarach, najpóźniej po tym czasie
 WIFI_L34 = range(7, 12)                # testy Wi-Fi czułe na zakłócenia: Adres IP … DNS i porty
@@ -612,19 +634,21 @@ SWIPE_PX = 90                                       # tyle w poziomie (i najwyż
 class LanHomeTile(QPushButton):
     """Duży kafelek LAN na ekranie głównym: stan kabla i wynik autotestu bez wchodzenia w LAN."""
 
+    MAX_LINES = 4                          # pół wysokości ekranu (pod nim kafelek „Kabel”)
+
     def __init__(self):
         super().__init__()
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(12, 10, 12, 12)
-        lay.setSpacing(4)
+        lay.setContentsMargins(10, 6, 10, 8)
+        lay.setSpacing(2)
         self.key, self.title, self.big, self.text = QLabel("1"), QLabel("LAN"), QLabel(""), QLabel("")
         lay.addWidget(self.key)
         lay.addStretch(1)
         for w in (self.title, self.big):
             w.setAlignment(Qt.AlignmentFlag.AlignCenter)
             lay.addWidget(w)
-        lay.addSpacing(8)
+        lay.addSpacing(4)
         self.text.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lay.addWidget(self.text)
         lay.addStretch(2)
@@ -646,10 +670,13 @@ class LanHomeTile(QPushButton):
             f"QPushButton:focus {{ border:3px solid {ACCENT if calm else '#ffffff'}; }}"
             f"QPushButton:pressed {{ background:{edge}; }}"
             "QLabel { background: transparent; border: none; }")
-        self.key.setStyleSheet(f"color:{MUTED if calm else '#c9d4df'}; font:13px '{MONO}';")
-        self.title.setStyleSheet("font-size:26px; font-weight:600;")
-        self.big.setStyleSheet("font-size:22px; font-weight:700;")
+        self.key.setStyleSheet(f"color:{MUTED if calm else '#c9d4df'}; font:12px '{MONO}';")
+        self.title.setStyleSheet("font-size:19px; font-weight:600;")
+        self.big.setStyleSheet("font-size:17px; font-weight:700;")
         self.big.setText(big)
+        lines = [x for x in lines if x]                       # puste wiersze to odstępy – na pół kafelka brak miejsca
+        bad = [x for x in lines if x.startswith(("✗ ", "! "))]  # problemy ważniejsze niż switch i port
+        lines = (lines[:1] + bad + [x for x in lines[1:] if x not in bad])[:self.MAX_LINES]
         f = QFont(MONO)
         f.setPixelSize(12)
         fm, w = QFontMetrics(f), HOME_TEXT_W
@@ -657,7 +684,55 @@ class LanHomeTile(QPushButton):
         self.text.setText("\n".join(fm.elidedText(x, Qt.TextElideMode.ElideRight, w) for x in lines))
 
 
+class HalfTile(QPushButton):
+    """Pół kafelka na ekranie głównym: klawisz, nazwa, opis; kolor = stan (np. ostatni pomiar kabla)."""
+
+    def __init__(self, key, title, sub):
+        super().__init__()
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(10, 6, 10, 8)
+        lay.setSpacing(2)
+        self.key, self.title, self.sub = QLabel(key), QLabel(title), QLabel(sub)
+        lay.addWidget(self.key, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        lay.addStretch(1)
+        for w in (self.title, self.sub):
+            w.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            w.setWordWrap(True)
+            w.setTextFormat(Qt.TextFormat.PlainText)
+            w.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+            w.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            lay.addWidget(w)
+        self.key.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        lay.addStretch(2)
+        self._last = None
+        self.set_view(None, sub)
+
+    def set_view(self, status, sub, dim=False):
+        """status None = zwykły kafelek; dim = teraz nieczynny (np. pomiar kabla przy linku)."""
+        if (status, sub, dim) == self._last:
+            return
+        self._last = (status, sub, dim)
+        self.sub.setText(sub)
+        if status and not dim:
+            bg, edge, fg = TILE_BG[status], TILE_EDGE[status], "#ffffff"
+        else:
+            bg, edge, fg = PANEL, LINE, MUTED
+        style = "dashed" if dim else "solid"
+        self.setStyleSheet(
+            f"QPushButton {{ background:{bg}; border:1px {style} {edge}; border-radius:12px; }}"
+            f"QPushButton:focus {{ border:3px solid {ACCENT if not status or dim else '#ffffff'}; }}"
+            f"QPushButton:pressed {{ background:{edge}; }}"
+            "QLabel { background: transparent; border: none; }")
+        self.key.setStyleSheet(f"color:{MUTED}; font:12px '{MONO}';")
+        self.title.setStyleSheet(f"font-size:18px; font-weight:600; color:{'#4a5561' if dim else TEXT};")
+        self.sub.setStyleSheet(f"font-size:11px; color:{'#4a5561' if dim else fg};")
+
+
 class HomePage(QWidget):
+    """Ekran główny: 3 kolumny po 2 kafelki (prośba Piotra 2026-12-16):
+    LAN / Kabel (TDR), Wi-Fi skan / Wi-Fi test, Bluetooth / Ustawienia. Klawisze 1–3 górny rząd, 4–6 dolny."""
+
     def __init__(self, app):
         super().__init__()
         self.setObjectName("page")
@@ -666,30 +741,29 @@ class HomePage(QWidget):
         lay.setSpacing(0)
         self.bar = TopBar("Tester sieci")
         lay.addWidget(self.bar)
-        grid = QHBoxLayout()
-        grid.setContentsMargins(16, 18, 16, 18)
-        grid.setSpacing(14)
+        grid = QGridLayout()
+        grid.setContentsMargins(14, 12, 14, 12)
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(10)
         self.lan = LanHomeTile()
         self.lan.clicked.connect(app.open_lan)
-        grid.addWidget(self.lan, 1)
-        self.tiles = [self.lan]
-        for key, name, sub, cb in (("2", "Wi-Fi", "skan · autotest", app.open_wifi),
-                                   ("3", "Bluetooth", "skan urządzeń", app.start_bt_scan)):
-            b = QPushButton(f"{name}\n")
-            b.setObjectName("tile")
-            b.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-            b.clicked.connect(cb)
-            inner = QVBoxLayout(b)
-            k = QLabel(key)
-            k.setStyleSheet(f"color:{MUTED}; font:13px '{MONO}'; background:transparent;")
-            inner.addWidget(k, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
-            inner.addStretch()
-            s = QLabel(sub)
-            s.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            s.setStyleSheet(f"color:{MUTED}; font-size:12px; background:transparent;")
-            inner.addWidget(s)
-            grid.addWidget(b, 1)
-            self.tiles.append(b)
+        self.tdr = HalfTile("4  K", "Kabel (TDR)", "")
+        self.tdr.clicked.connect(app.start_tdr)
+        self.wifi_scan = HalfTile("2", "Wi-Fi skan", "sieci w okolicy, kanały,\nsygnał · połącz i testuj")
+        self.wifi_scan.clicked.connect(app.home_wifi_scan)
+        self.wifi_test = HalfTile("5", "Wi-Fi test", "bieżące połączenie:\nradio, adres, brama, internet")
+        self.wifi_test.clicked.connect(app.home_wifi_test)
+        self.bt = HalfTile("3", "Bluetooth", "skan urządzeń")
+        self.bt.clicked.connect(app.start_bt_scan)
+        self.settings = HalfTile("6", "Ustawienia", "")
+        self.settings.clicked.connect(app.open_settings)
+        self.tiles = [self.lan, self.wifi_scan, self.bt, self.tdr, self.wifi_test, self.settings]   # kolejność = klawisze 1–6
+        for i, t in enumerate(self.tiles):
+            grid.addWidget(t, i // 3, i % 3)
+        for c in range(3):
+            grid.setColumnStretch(c, 1)
+        for r in range(2):
+            grid.setRowStretch(r, 1)
         lay.addLayout(grid, 1)
         foot, (_, _, _, self.save_btn, _) = button_footer(
             "R: LAN  B: PIN\nW: wyślij", ("Ping (P)", app.open_ping), ("Prędkość (T)", app.open_speed),
@@ -2369,6 +2443,70 @@ class PasswordPage(QWidget):
         self.edit.setFocus()
 
 
+class TdrPage(QWidget):
+    """Wynik pomiaru kabla: zdanie podsumowania i 4 pary (stan, długość)."""
+    WHAT = {"open": "koniec wolny", "short": "zwarcie w parze", "cross": "zwarcie z inną parą",
+            "ok": "urządzenie na końcu", "busy": "zajęta – sygnał z drugiej strony", "invalid": "brak wyniku"}
+
+    def __init__(self, app):
+        super().__init__()
+        self.setObjectName("page")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        lay.addWidget(TopBar("Kabel (TDR)", on_back=app.go_home))
+        body = QVBoxLayout()
+        body.setContentsMargins(18, 12, 18, 8)
+        body.setSpacing(8)
+        self.head = QLabel("")
+        self.head.setWordWrap(True)
+        self.head.setTextFormat(Qt.TextFormat.PlainText)
+        self.head.setStyleSheet("font-size:17px; font-weight:700;")
+        body.addWidget(self.head)
+        self.note = QLabel("")
+        self.note.setWordWrap(True)
+        self.note.setTextFormat(Qt.TextFormat.PlainText)
+        self.note.setStyleSheet(f"color:{MUTED}; font-size:12px;")
+        body.addWidget(self.note)
+        self.rows = []
+        for _ in range(4):
+            fr = QFrame()
+            hl = QHBoxLayout(fr)
+            hl.setContentsMargins(14, 8, 14, 8)
+            labs = [QLabel(""), QLabel(""), QLabel("")]
+            labs[0].setStyleSheet(f"font:15px '{MONO}'; font-weight:600;")
+            labs[1].setStyleSheet("font-size:14px;")
+            labs[2].setStyleSheet("font-size:16px; font-weight:700;")
+            labs[2].setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            for lab, st in zip(labs, (2, 4, 2)):
+                lab.setTextFormat(Qt.TextFormat.PlainText)
+                hl.addWidget(lab, st)
+            body.addWidget(fr)
+            self.rows.append((fr, labs))
+        body.addStretch()
+        lay.addLayout(body, 1)
+        foot, _ = button_footer("Esc: wstecz", ("Zmierz ponownie (K)", app.start_tdr))
+        lay.addWidget(foot)
+
+    def show_result(self, r):
+        self.head.setText(r.get("text") or r.get("error") or "")
+        self.note.setText(f"{r.get('time', '')[11:16]} · średnia z {TDR_ROUNDS_GUI} pomiarów · dokładność ok. ±0,5 m · "
+                          "pomarańczowy = koniec kabla bez urządzenia, czerwony = przerwa wcześniej albo zwarcie")
+        for (fr, labs), p in zip(self.rows, r.get("pairs") or [{}] * 4):
+            st = p.get("status", "invalid")
+            col = TILE_EDGE["BŁĄD"] if p.get("fault") else {"open": TILE_EDGE["UWAGA"], "ok": TILE_EDGE["OK"]}.get(st, TILE_EDGE["POMINIĘTO"])
+            fr.setStyleSheet(f"QFrame {{ background:{PANEL2}; border-left:5px solid {col}; border-radius:6px; }}"
+                             " QLabel { background:transparent; border:none; }")
+            labs[0].setText(f"para {p.get('pair', '')}")
+            what = "przerwa" if p.get("fault") and st == "open" else self.WHAT.get(st, st)
+            labs[1].setText(what + ("" if p.get("sure", True) else " (niepewne)"))
+            m = p.get("length_m")
+            labs[2].setText(f"{m:.1f} m".replace(".", ",") if m is not None else "–")
+
+
+TDR_ROUNDS_GUI = 5                         # tyle pomiarów robi silnik (lan_autotest.TDR_ROUNDS)
+
+
 class Bg(QObject):
     """Przekazuje wynik zadania z wątku w tle do wątku interfejsu."""
     done = Signal(object, object)
@@ -2422,11 +2560,14 @@ class App(QMainWindow):
         self.form_page, self.pdf_rec = FormPage(self), None      # pdf_rec: ostatni raport, do skopiowania na pendrive
         self.ping_page, self.speed_page, self.ping_back = PingPage(self), SpeedPage(self), None
         self.record_page, self.recordings_page = RecordPage(self), RecordingsPage(self)
+        self.tdr_page, self.settings_page = TdrPage(self), ListPage(self, "Ustawienia")
+        self.tdr_proc, self.tdr_last, self.settings = None, None, load_settings()
         self.name_for = self.name_back = None      # zapisywany wynik i strona, na którą wrócić
         self.sending = False
         for p in (self.home, self.results_page, self.detail, self.msg, self.wifi_menu,
                   self.list_page, self.pw_page, self.name_page, self.sockets_page, self.ping_page, self.speed_page,
-                  self.record_page, self.recordings_page, self.form_page, self.targets_page, self.neighbors_page):
+                  self.record_page, self.recordings_page, self.form_page, self.targets_page, self.neighbors_page,
+                  self.tdr_page, self.settings_page):
             self.stack.addWidget(p)
         self.kind = "lan"
         self.bg = Bg()
@@ -2623,6 +2764,16 @@ class App(QMainWindow):
 
     def update_home(self):
         self.home.lan.set_view(*self.lan_view())
+        t = self.tdr_last
+        if self.tdr_proc:
+            self.home.tdr.set_view("…", "mierzę…")
+        elif self.link_up:
+            self.home.tdr.set_view(None, "pomiar tylko bez linku", dim=True)
+        elif t and not t.get("error"):
+            self.home.tdr.set_view(t["status"], f"{t['time'][11:16]} · {t['text']}")
+        else:
+            self.home.tdr.set_view(None, "długość kabla, przerwy,\nzwarcia · bez linku")
+        self.home.settings.set_view(None, f"wygaszanie ekranu: {dark_text(self.settings['dark_s'])}")
         self.home.save_btn.setEnabled(self.can_save_socket())
         locked = sejf.locked()
         self.home.bar.title.setText("Tester sieci · bez zapisu" if locked else "Tester sieci")
@@ -2720,13 +2871,14 @@ class App(QMainWindow):
     def check_idle(self, busy):
         """Na baterii, bez dotykania i bez trwającego testu ekran gaśnie. Długi ping może iść dalej po ciemku."""
         now, b = time.monotonic(), SysStats._bat
-        if busy or self.blink_proc or self.speed_page.running():
+        dark_s = self.settings["dark_s"]
+        if busy or self.blink_proc or self.tdr_proc or self.speed_page.running():
             self.active_at = now
-        elif not self.dark and now - self.active_at >= IDLE_DARK_S and b and b["rate"] < -10:
+        elif dark_s and not self.dark and now - self.active_at >= dark_s and b and b["rate"] < -10:
             self.overlay.hide()
             self.dark_v = b["v"]
             self.screen_off()
-            self.active_at = now                   # gdyby wygaszenie się nie udało, następna próba dopiero za 3 min
+            self.active_at = now                   # gdyby wygaszenie się nie udało, następna próba dopiero po tym samym czasie
 
     def _drop_guard(self):
         """Ekran nie zgasł: bezpiecznik zbędny – inaczej każda nieudana próba zostawiałaby proces w tle."""
@@ -2885,7 +3037,7 @@ class App(QMainWindow):
         self.show_overlay("Kończę mruganie…\nczekam na powrót linku", 0)
 
     def check_link(self):
-        if self.blink_proc or self.probing:
+        if self.blink_proc or self.probing or self.tdr_proc:   # pomiar kabla resetuje kartę
             return
         up, at_home = self._carrier(), self.stack.currentWidget() is self.home
         quiet = at_home or self.record_page.running() or self.ping_page.running() or self.speed_page.running()            # długi ping sam pokazuje wypięty kabel
@@ -3822,6 +3974,83 @@ class App(QMainWindow):
         self.show_overlay("Włączam Wi-Fi…\n" + ("czekam na połączenie ze znaną siecią (ok. 12 s)" if need_net else "za chwilę skan (ok. 12 s)"), 0)
         QTimer.singleShot(700, lambda: self.when_wifi_ready(need_net, go))
 
+    def home_wifi_scan(self):
+        self.wifi_mode = True
+        self.set_radio(True)
+        self.start_wifi_scan()
+
+    def home_wifi_test(self):
+        self.wifi_mode = True
+        self.set_radio(True)
+        self.when_wifi_ready(True, lambda: self.start_test("wifi"))
+
+    # --- pomiar kabla (TDR)
+    def start_tdr(self):
+        if self.tdr_proc or self.blink_proc or self._running() or self.dark_pending or self.shutdown_left is not None:
+            return
+        if self._carrier():
+            self.show_overlay("Kabel ma link\npomiar tylko bez linku: wolny koniec\nalbo przerwany kabel", 3500)
+            return
+        p = QProcess(self)
+        self.tdr_proc, st = p, {"buf": b"", "last": None}
+        self.show_overlay("Mierzę kabel…\nok. 5 s", 0)
+        self.update_home()
+
+        def on_out():
+            st["buf"] += bytes(p.readAllStandardOutput())
+            *lines, st["buf"] = st["buf"].split(b"\n")
+            for ln in lines:
+                try:
+                    m = json.loads(ln)
+                except json.JSONDecodeError:
+                    continue
+                st["last"] = m
+                if m.get("type") == "tdr_progress":
+                    self.show_overlay(f"Mierzę kabel…\n{m['n']} z {m['of']}", 0)
+
+        def done(_code, _st):
+            on_out()
+            err = bytes(p.readAllStandardError()).decode(errors="replace").strip()
+            self.tdr_proc = None
+            self.overlay.hide()
+            r = dict(st["last"] or {})
+            if r.get("type") != "tdr_done":
+                r = {"error": "Pomiar kabla nie zadziałał\n" + ("uruchom ponownie install.sh" if not err or "sudo" in err.lower()
+                                                                  or "password" in err.lower() else err[-80:])}
+            r.pop("raw", None)
+            r["time"] = time.strftime("%Y-%m-%d %H:%M:%S")
+            self.tdr_last = r
+            log_event("pomiar kabla: " + (r.get("text") or r.get("error") or "?"))   # bez nazw i adresów
+            self.update_home()
+            if r.get("error") and not r.get("pairs"):
+                self.show_overlay(r["error"], 5000, danger=True)
+                return
+            self.tdr_page.show_result(r)
+            self.stack.setCurrentWidget(self.tdr_page)
+        p.readyReadStandardOutput.connect(on_out)
+        p.finished.connect(done)
+        p.start("sudo", ["-n", "/usr/bin/python3", ENGINE, "--tdr"])
+
+    # --- ustawienia
+    def open_settings(self):
+        sp = self.settings_page
+        items = [{"title": "Wygaszanie ekranu na baterii", "right": dark_text(self.settings["dark_s"]),
+                  "sub": "po tylu minutach bez dotykania; z ładowarką ekran nie gaśnie · Enter: zmień",
+                  "color": ACCENT, "payload": {"key": "dark_s"}}]
+        sp.set_items("Ustawienia testera. Kolejne dopiszemy tutaj.", items, self.change_setting,
+                     "↑↓ wybór · Enter: zmień · Esc: wstecz")
+        self.stack.setCurrentWidget(sp)
+
+    def change_setting(self, item):
+        if item["key"] == "dark_s":
+            ch = DARK_CHOICES
+            self.settings["dark_s"] = ch[(ch.index(self.settings["dark_s"]) + 1) % len(ch)]
+        try:
+            save_settings(self.settings)
+        except OSError as e:
+            self.show_overlay(f"Nie udało się zapisać\n{e.strerror}", 3000)
+        self.open_settings()
+
     def open_wifi(self):
         self.wifi_mode = True
         self.set_radio(True)
@@ -3856,7 +4085,7 @@ class App(QMainWindow):
                           "right": f"{n['signal']} dBm" if n["signal"] is not None else "?",
                           "sub": sub, "color": sig_color(n["signal"]), "payload": n})
         self.list_page.bar.title.setText("Wi-Fi · skan")
-        self.list_page.back_cb = self.open_wifi
+        self.list_page.back_cb = self.go_home
         self.list_page.set_items(summ, items, self.open_wifi_net,
                                  "↑↓ wybór · Enter: szczegóły · R: skanuj ponownie · S: zapisz · Esc: wstecz",
                                  data)
@@ -4249,6 +4478,25 @@ class App(QMainWindow):
             else:
                 return False
             return True
+        if cur is self.tdr_page:
+            if k in (Qt.Key.Key_Escape, Qt.Key.Key_Backspace, Qt.Key.Key_Left):
+                self.go_home()
+            elif k in (Qt.Key.Key_K, Qt.Key.Key_R, Qt.Key.Key_Return, Qt.Key.Key_Enter):
+                self.start_tdr()
+            else:
+                return False
+            return True
+        if cur is self.settings_page:
+            sp = self.settings_page
+            if k in (Qt.Key.Key_Down, Qt.Key.Key_Up):
+                sp.move(1 if k == Qt.Key.Key_Down else -1)
+            elif k in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space, Qt.Key.Key_Right):
+                sp.open_current()
+            elif k in (Qt.Key.Key_Escape, Qt.Key.Key_Backspace, Qt.Key.Key_Left):
+                self.go_home()
+            else:
+                return False
+            return True
         if cur is self.list_page:
             lp = self.list_page
             if k == Qt.Key.Key_Down:
@@ -4267,13 +4515,20 @@ class App(QMainWindow):
                 return False
             return True
         if cur is self.home:
-            idx = {Qt.Key.Key_1: 0, Qt.Key.Key_2: 1, Qt.Key.Key_3: 2}.get(k)
+            idx = {Qt.Key.Key_1: 0, Qt.Key.Key_2: 1, Qt.Key.Key_3: 2, Qt.Key.Key_4: 3, Qt.Key.Key_5: 4, Qt.Key.Key_6: 5}.get(k)
             if idx is not None:
                 self.home.tiles[idx].click()
-            elif k in (Qt.Key.Key_Left, Qt.Key.Key_Right):
+            elif k in (Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Up, Qt.Key.Key_Down):
                 tiles = self.home.tiles
                 i = next((n for n, t in enumerate(tiles) if t.hasFocus()), 0)
-                tiles[(i + (1 if k == Qt.Key.Key_Right else -1)) % 3].setFocus()
+                r, c = divmod(i, 3)
+                if k in (Qt.Key.Key_Left, Qt.Key.Key_Right):
+                    c = (c + (1 if k == Qt.Key.Key_Right else -1)) % 3
+                else:
+                    r = 1 - r
+                tiles[r * 3 + c].setFocus()
+            elif k == Qt.Key.Key_K:
+                self.start_tdr()
             elif k in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
                 next((t for t in self.home.tiles if t.hasFocus()), self.home.tiles[0]).click()
             elif k == Qt.Key.Key_S:

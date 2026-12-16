@@ -26,7 +26,8 @@ RULE="$USR ALL=(root) NOPASSWD: /usr/bin/python3 $DEST/lan_autotest.py --stream"
 RULE2="$USR ALL=(root) NOPASSWD: /usr/bin/systemctl poweroff"     # wyłączenie przy pustej baterii
 R="$USR ALL=(root) NOPASSWD: /usr/bin/python3 $DEST/radio_autotest.py"
 RULE3="$USR ALL=(root) NOPASSWD: /usr/bin/python3 $DEST/lan_autotest.py --blink"   # dioda portu w switchu
-printf '%s\n' "$RULE" "$RULE2" "$RULE3" "$R --wifi-scan" "$R --wifi-stream" "$R --bt-scan" \
+RULE4="$USR ALL=(root) NOPASSWD: /usr/bin/python3 $DEST/lan_autotest.py --tdr"     # pomiar kabla bez linku
+printf '%s\n' "$RULE" "$RULE2" "$RULE3" "$RULE4" "$R --wifi-scan" "$R --wifi-stream" "$R --bt-scan" \
   "$USR ALL=(root) NOPASSWD: /usr/bin/nmcli radio wifi on" "$USR ALL=(root) NOPASSWD: /usr/bin/nmcli radio wifi off" \
   "$USR ALL=(root) NOPASSWD: /usr/bin/tcpdump -i eth0 -Z $USR -B 65536 -n -U -w -" \
   "$USR ALL=(root) NOPASSWD: /usr/bin/python3 $DEST/adres.py --apply" "$USR ALL=(root) NOPASSWD: /usr/bin/python3 $DEST/adres.py --clear" \
