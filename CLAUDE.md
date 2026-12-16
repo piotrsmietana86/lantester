@@ -196,6 +196,24 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
 - „drop rx” to zwykle nieobsługiwane protokoły, nie błędy łącza.
 - Raspberry Pi nie ma zegara RTC – czas startu pochodzi z ostatniego zapisu (fake-hwclock).
 
+## Przystawka PoE i mapa gniazd (sprzęt, od 2026-12-16)
+Projekt elektryczny gotowy, następny etap: dobór elementów z magazynu JLCPCB → schemat w KiCadzie → płytka.
+Pełny opis: `docs/przystawka/specyfikacja.md` i `docs/przystawka/projekt-elektryczny.md` (przeczytać przed pracą).
+- **Osobna rozmowa i osobny folder**: sprzętem zajmuje się rozmowa w `~/projekty/lantester-hw` (druga kopia repo), oprogramowaniem
+  ta w `~/projekty/lantester`. Rozmowa sprzętowa zmienia tylko `hardware/` (projekt KiCad), `docs/przystawka/` i ten rozdział.
+- Piotr nie jest elektronikiem: decyzje techniczne podejmujesz sam i tłumaczysz je prosto; od niego tylko kierunek.
+- Przystawka zewnętrzna, dopinana z tyłu: J2 (8 linii ze złącza GPIO: 5 V pin 2, 3,3 V pin 17, GND 30/34, UART5 GPIO12/13 piny 32/33,
+  PWR_EN GPIO22 pin 15, PRESENT GPIO23 pin 16) i osobno J4 na 4-pinowe złącze PoE Pi (odczepy TR0–TR3, do 57 V, strona kabla).
+  Piny 1/3/5/6 zajmuje miernik baterii – w Pi tylko pojedyncze wtyki. Radiator P165-B ma wycięcie nad GPIO i złączem PoE.
+- **UART**: przystawka zajmuje UART5 (GPIO12/13). Planowany czytnik R503 musi dostać inny UART (np. UART0 GPIO14/15 albo UART4 GPIO8/9).
+  GPIO17 (pin 11) zostaje dla wyłączania transoptorem.
+- Główne decyzje (nie cofać bez powodu): Pico (RP2040) jako moduł za barierą izolacji (ISO7721 + przetwornica 2 W); dwa gniazda WEJŚCIE/WYJŚCIE
+  z przekaźnikami przelotowymi (styki spoczynkowe = zwykły kabel); boczniki w żyłach 1,2,4,5 + 2× INA228 wspólne dla trybu miernika i testu PoE;
+  TPS2372-4 zawsze prosi o klasę 8 i odczytuje przydział z TPH/TPL/BT; obciążenie 5 stopni rezystorów cementowych (800/400/200/100/50 Ω),
+  do 90% przydziału przez ok. 1 s; mapa żył przez 2× 74HC4067 i 2× ADS1115, końcówki ID 10–300 kΩ (512 numerów z sumą kontrolną);
+  rzeczy niebezpieczne po zawieszeniu programu tylko na nóżkach Pico; płytka 4-warstwowa, tory par 100 Ω, pas izolacji ≥ 4 mm.
+- Do sprawdzenia na prototypie: nagrzewanie i przeciążenie rezystorów cementowych (karta katalogowa), kalibracja długości kablem 8,1 m.
+
 ## Otwarte tematy (stan na 2026-12-14)
 - **Zabezpieczenie włączonego testera** (przegląd 2026-12-16): sejf chroni wyłączony tester i wyjętą kartę; włączony jest otwarty (budzenie bez PIN-u,
   Ctrl+Q → pulpit, pełne sudo bez hasła z Raspberry Pi OS). Piotr myśli o **czytniku linii papilarnych**: odcisk nie zastąpi PIN-u przy włączeniu
@@ -228,4 +246,4 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
   po zamknięciu, zachowanie ekranu, czy moduł sam się wyłączy przy małym poborze, ile baterii ubywa przez kilka godzin.
   Zmieniać z podaniem obrazu tej samej wersji, bo samo `--apply PLIK` przy okazji aktualizuje bootloader.
 - System tylko do odczytu (overlay) na koniec – wtedy journal i logi do RAM, raporty w osobnym miejscu.
-- Nakładka PoE – odłożona.
+- Nakładka PoE – odłożona (złącze PoE Pi używa teraz przystawka, J4).
