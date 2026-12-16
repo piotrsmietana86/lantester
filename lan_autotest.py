@@ -296,7 +296,8 @@ def tdr_summary(rounds):
         st = TDR_CODES.get(code, "invalid")
         raw = [r[1][i] for r in rounds if r[0][i] == code and r[1][i] not in (0, 0xFFFF)]
         m = round(sum(raw) / len(raw) / TDR_PER_M, 1) if raw and st in ("open", "short", "cross") else None
-        pairs.append({"pair": name, "status": st, "length_m": m, "sure": codes.count(code) * 2 > len(codes)})
+        zero = st == "open" and sum(1 for r in rounds if r[0][i] == code and r[1][i] == 0) * 2 > len(rounds)
+        pairs.append({"pair": name, "status": st, "length_m": m, "sure": codes.count(code) * 2 > len(codes), "zero": zero})
     fmt = lambda v: f"{v:.1f}".replace(".", ",")          # noqa: E731
     lens = [p["length_m"] for p in pairs if p["status"] == "open" and p["length_m"] is not None]
     longest = max(lens) if lens else None
@@ -306,8 +307,10 @@ def tdr_summary(rounds):
         p["fault"] = True
     if all(p["status"] == "ok" for p in pairs):
         text, status = "Na końcu kabla jest włączone urządzenie – długości nie da się zmierzyć", "POMINIĘTO"
+    elif all(p.get("zero") for p in pairs):            # pusty port (2026-12-16): 4 × OPEN, długość 0 w każdym pomiarze
+        text, status = "Nic nie jest wpięte w tester (albo kabel przerwany tuż przy gnieździe)", "UWAGA"
     elif not lens and not faults:
-        text, status = "Brak wyniku – na końcu może być włączone urządzenie albo nic nie jest wpięte w tester", "POMINIĘTO"
+        text, status = "Brak wyniku – na końcu kabla jest pewnie włączone urządzenie; wypnij je i zmierz jeszcze raz", "POMINIĘTO"
     elif longest is not None and longest < 1.0 and not faults:
         text, status = "Nic nie jest wpięte w tester albo kabel jest przerwany tuż przy gnieździe", "UWAGA"
     elif faults:

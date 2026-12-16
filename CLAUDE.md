@@ -210,7 +210,7 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
   Kabel 8,1 m (2026-12-16): koniec wolny → 4 pary OPEN, 738 / 820 jedn. = 7,6 / 8,4 m (krok ok. 0,84 m, czyli ±0,5 m; kalibracja dobra),
   powtarzalne. Koniec w switchu 100 Mb/s: pary 1,2 i 3,6 OPEN bez długości (0xFFFF), 4,5 i 7,8 INVALID – z urządzeniem na końcu wynik
   bezużyteczny; w porcie 1 Gb/s wszystkie pary INVALID bez długości (raz „OK” na jednej). Czyli TDR tylko bez linku (wolny albo przerwany
-  kabel). Do zrobienia: kafelek „Kabel (TDR)”, gdy nie ma linku (średnia z kilku pomiarów, „ok. 8 m”).
+  kabel). Pusty port testera: 4 × OPEN z długością 0 w każdym pomiarze → „Nic nie jest wpięte w tester” (2026-12-16).
 - **Wi-Fi**: test porównawczy między dwiema sieciami Piotra: główną (WPA3, nie wirtualny AP) i tą dla urządzeń smart home.
 - **Pendrive**: sprawdzić kopiowanie nagrania na prawdziwy pendrive (dotąd tylko wykrywanie na sucho i zgoda polkit).
 - **IPv6 na żywo**: sprawdzić test przy okazji w cudzej sieci z IPv6 (dotąd tylko symulacja w `ip netns`); Piotr zapisze tam gniazdo.

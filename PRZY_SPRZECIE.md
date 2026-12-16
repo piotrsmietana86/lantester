@@ -26,7 +26,7 @@ Rzeczy, których nie da się zrobić zdalnie. Dopisywać na bieżąco, zrobione 
 - [ ] **Włączanie po zamknięciu systemu** (nowe ustawienia EEPROM): `sudo poweroff`, zielona dioda przestaje mrugać, 2× przycisk, włączyć ponownie.
   Przy okazji: co robi ekran, czy moduł zasilania sam się wyłączy, ile baterii ubywa przez kilka godzin.
 - [x] **Prędkość 1 Gb/s**: laptop z iperf3 na kablu – 2026-12-15 zdalnie: 934 / 941 Mb/s, 0 retransmisji. Zostaje: powtórzyć na ekranie (LAN → T).
-- [x] **TDR (długość kabla)** – 2026-12-16: kafelek „Kabel”, kabel 8,1 m z wolnym końcem; mnożnik poprawiony z 7,7–7,8 m na ok. 8,1 m. Z urządzeniem na końcu wyniku nie ma (tylko bez linku). Pusty port (2026-12-16): Piotr widział „kabel wolny” zamiast „nic nie jest wpięte” – sprawdzić w `events.log` zmierzoną długość i poprawić próg 1 m.
+- [x] **TDR (długość kabla)** – 2026-12-16: kafelek „Kabel”, kabel 8,1 m z wolnym końcem; mnożnik poprawiony z 7,7–7,8 m na ok. 8,1 m. Z urządzeniem na końcu wyniku nie ma (tylko bez linku). Pusty port: 4 × OPEN z długością 0 → „Nic nie jest wpięte w tester” (poprawione 2026-12-16).
 - [ ] **Wi-Fi**: porównanie Twojej sieci głównej i sieci smart home.
 
 ## Lutowanie (odcięcie zasilania)
