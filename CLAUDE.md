@@ -202,9 +202,11 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
 - **Porównanie z testerami fabrycznymi** (Fluke i 4 inne), lista „możemy / wymaga elektroniki / nie da się”: `POROWNANIE.md` – nie szukać ponownie.
 - **Następne funkcje** (do uzgodnienia): test w wybranym VLAN-ie. IPv6 w teście Wi-Fi zrobione 2026-12-15 (sieć Piotra: „sieć bez IPv6”, test 23 s).
   Zrobione: szczegóły DHCP, zewnętrzny IP/operator, traceroute, nazwy gniazd, długi ping z wykresem, prędkość (internet, iperf3), IPv6, nagrywanie ruchu (PCAP), raport PDF, wybrane urządzenia z listy sąsiadów.
-- **TDR**: narzędzie uLAN-Cable-Tester (github gali-master) przez MDIO; `ULAN_PHY_ADDR=1`,
-  kalibracja 97,4 jedn./m. Piotr robi kabel 10 m → pomiary: koniec wolny, koniec w switchu,
-  powtórka; potem kafelek „Kabel (TDR)” uruchamiany, gdy nie ma linku.
+- **TDR**: narzędzie uLAN-Cable-Tester (github gali-master) przez MDIO, na testerze w `~/uLAN-Cable-Tester` (poza repo); `ULAN_PHY_ADDR=1`,
+  kalibracja 97,4 jedn./m. Pomiar resetuje PHY i zostawia ogłaszanie tylko 10 Mb/s – po nim `ethtool -s eth0 autoneg on advertise 0x03f`.
+  Kabel 8,1 m (2026-12-16): koniec wolny → 4 pary OPEN, 738 / 820 jedn. = 7,6 / 8,4 m (krok ok. 0,84 m, czyli ±0,5 m; kalibracja dobra),
+  powtarzalne. Koniec w switchu 100 Mb/s: pary 1,2 i 3,6 OPEN bez długości (0xFFFF), 4,5 i 7,8 INVALID – z urządzeniem na końcu wynik
+  bezużyteczny. Do zrobienia: koniec w switchu 1 Gb/s, kafelek „Kabel (TDR)”, gdy nie ma linku (średnia z kilku pomiarów, „ok. 8 m”).
 - **Wi-Fi**: test porównawczy między dwiema sieciami Piotra: główną (WPA3, nie wirtualny AP) i tą dla urządzeń smart home.
 - **Pendrive**: sprawdzić kopiowanie nagrania na prawdziwy pendrive (dotąd tylko wykrywanie na sucho i zgoda polkit).
 - **IPv6 na żywo**: sprawdzić test przy okazji w cudzej sieci z IPv6 (dotąd tylko symulacja w `ip netns`); Piotr zapisze tam gniazdo.
