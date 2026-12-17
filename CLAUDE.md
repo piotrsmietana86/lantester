@@ -217,6 +217,8 @@ Pełny opis: `docs/przystawka/specyfikacja.md` i `docs/przystawka/projekt-elektr
 - **Elementy z JLCPCB dobrane** (2026-12-18): `docs/przystawka/elementy-jlcpcb.md` – lista z kodami LCSC i zmiany wymuszone magazynem: TPS2373-4
   (TPS2372-4 brak; VC_IN z VDD przez 22 kΩ + Zener 12 V, inaczej TPH/TPL/BT migają), INA237 (INA228 brak), FQD13N10L + bufor 74AHCT541 na 5 V
   (brak tranzystora 100 V sterowanego 3,3 V), stopnie 750/390/200/100/50 Ω. Stan magazynu sprawdzać API JLCPCB
+  Przegląd założeń 2026-12-18 (`przeglad-2026-12-18.md`): końcówka ID + 3 rezystory łączące pary (inaczej skrzyżowanie T568A/B = poprawny kabel z innym numerem),
+  grupa Mapa na GAQY210S, 4 × INA237, wybór klasy 8/6/4, BAV199, ochrona ESD żył do doboru.
   (`POST jlcpcb.com/api/overseas-pcb-order/v1/shoppingCart/smtGood/selectSmtComponentList`, `{"keyword":…}`); jlcsearch.tscircuit.com gubi części.
 - Do sprawdzenia na prototypie: nagrzewanie i przeciążenie rezystorów cementowych (karta katalogowa), kalibracja długości kablem 8,1 m.
 - **Ładowanie testera z PoE – odrzucone** (decyzja Piotra 2026-12-17): moduł PD (np. Ag5405) na złączu PoE Pi + luty do VBUS USB-C dawałby tylko

@@ -2,7 +2,8 @@
 
 Stan magazynu sprawdzony 2026-12-17/18 (wyszukiwarka JLCPCB). Ceny w USD za sztukę przy 1–9 szt., bez montażu.
 „Podst.” = element podstawowy JLCPCB (bez opłaty za załadowanie), „rozsz.” = rozszerzony (ok. 3 USD za każdy
-rodzaj przy zamówieniu z montażem). Numeracja jak w `projekt-elektryczny.md`; nowe elementy mają oznaczenia od U18, R99, C23, D48.
+rodzaj przy zamówieniu z montażem). Numeracja jak w `projekt-elektryczny.md`; nowe elementy mają oznaczenia od U18, R99, C23, D48, Q12.
+Lista uwzględnia decyzje z przeglądu `przeglad-2026-12-18.md` (grupa Mapa półprzewodnikowa, 4 × INA237, wybór klasy, BAV199, końcówka z rezystorami łączącymi pary).
 
 ## Zmiany w projekcie wynikające z doboru
 
@@ -26,7 +27,7 @@ rodzaj przy zamówieniu z montażem). Numeracja jak w `projekt-elektryczny.md`; 
 | U1, U9, U10 | ADS1115IDGSR | C37593 | VSSOP-10 | 3 | 50 120 | rozsz. | 1,23 |
 | U2 | MCP6001T-I/OT | C116490 | SOT-23-5 | 1 | 89 265 | rozsz. | 0,32 |
 | U3 | TPS2373-4RGWR | C470963 | VQFN-20 | 1 | 3 159 | rozsz. | 4,65 |
-| U4A, U4B | INA237AIDGSR | C2864837 | VSSOP-10 | 2 | 11 246 | rozsz. | 1,84 |
+| U4A–U4D | INA237AIDGSR (żyły 1, 2, 4, 5; 0x40–0x43) | C2864837 | VSSOP-10 | 4 | 11 246 | rozsz. | 1,84 |
 | U5–U8 | EL357N(C)(TA)-G | C42379244 | SOP-4 | 4 | 524 565 | rozsz. | 0,05 |
 | U11, U12 | 74HC4067PW-Q100J | C547039 | TSSOP-24 | 2 | 1 665 | rozsz. | 1,20 |
 | U13 | LM4040AIM3X-2.5 (0,1%) | C111866 | SOT-23 | 1 | 21 633 | rozsz. | 0,87 |
@@ -35,18 +36,20 @@ rodzaj przy zamówieniu z montażem). Numeracja jak w `projekt-elektryczny.md`; 
 | U16 | TPS22918DBVR | C131941 | SOT-23-6 | 1 | 13 701 | rozsz. | 0,35 |
 | U17 | TCA9535PWR | C130204 | TSSOP-24 | 1 | 15 057 | rozsz. | 1,33 |
 | U18 | SN74AHCT541PWR (nowy) | C50989 | TSSOP-20 | 1 | 100 005 | rozsz. | 0,32 |
+| U19–U26 | GAQY210S – przekaźnik półprzewodnikowy 350 V, grupa Mapa (zamiast K5–K8) | C7435113 | SOP-4 | 8 | 2 911 | rozsz. | 0,66 |
 
 ### Przekaźniki, tranzystory, diody
 
 | Oznaczenie | Element | Kod LCSC | Obudowa | Szt. | W magazynie | Typ | Cena |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| K1–K14 | Omron G6K-2F-Y DC5 | C326376 | SMD 10×6,5 | 14 | 3 504 | rozsz. | 2,08 |
-| Q1, Q2, Q10, Q11 | AO3400A | C20917 | SOT-23 | 4 | 1 347 381 | podst. | 0,08 |
+| K1–K4, K9–K14 | Omron G6K-2F-Y DC5 (K5–K8 odpadają) | C326376 | SMD 10×6,5 | 10 | 3 504 | rozsz. | 2,08 |
+| Q1, Q2, Q10, Q11, Q12, Q13 | AO3400A (Q12, Q13 = wybór klasy) | C20917 | SOT-23 | 6 | 1 347 381 | podst. | 0,08 |
 | Q3 | 2N7002 | C8545 | SOT-23 | 1 | 4 756 188 | podst. | 0,02 |
 | Q4 | BSS123LT1G (100 V) | C78755 | SOT-23 | 1 | 111 522 | rozsz. | 0,05 |
 | Q5–Q9 | FQD13N10LTM (100 V, 10 A) | C37552 | DPAK | 5 | 5 670 | rozsz. | 0,44 |
-| D1–D4, D27–D35 | BAT54S | C8592 | SOT-23 | 13 | 234 572 | rozsz. | 0,02 |
-| D5–D12, D38–D41, D46, D47 | 1N4148W | C81598 | SOD-123 | 14 | 2 962 913 | podst. | 0,01 |
+| D1–D4 | BAT54S | C8592 | SOT-23 | 4 | 234 572 | rozsz. | 0,02 |
+| D27–D35 | BAV199 (przeciek 5 nA) | C12740 | SOT-23 | 9 | 124 709 | rozsz. | 0,04 |
+| D5–D8 (grupa PoE), D38–D41, D46, D47 | 1N4148W | C81598 | SOD-123 | 10 | 2 962 913 | podst. | 0,01 |
 | D13–D20 | SS310B (100 V, 3 A Schottky) | C14281 | SMB | 8 | 72 140 | rozsz. | 0,06 |
 | D21 | SMAJ58A | C10762 | SMA | 1 | 6 801 | rozsz. | 0,08 |
 | D22–D26, D48 | BZT52C12 (Zener 12 V) | C43491 | SOD-123 | 6 | 168 015 | rozsz. | 0,02 |
@@ -76,7 +79,7 @@ Nasze ≤ 3,3 × przez ≤ 1 s mieści się z zapasem, ale karta katalogowa tych
 | R17–R20 | 27 kΩ 1% | C22967 | 0603 | 4 | podst. |
 | R21–R24, R27–R29 (bramki), R80 | 1 kΩ 1% | C21190 | 0603 | 8 | podst. |
 | R25, R26, R62 | 10 kΩ 1% | C25804 | 0603 | 3 | podst. |
-| R27–R29 (ściągające), R36, R52–R56, R84, R87, R96, R100–R104 (nowe, wejścia U18) | 100 kΩ 1% | C25803 | 0603 | 17 | podst. |
+| R27–R29 (ściągające), R36, R52–R56, R84, R87, R96, R100–R104 (wejścia U18), R107, R108 (bramki Q12, Q13) | 100 kΩ 1% | C25803 | 0603 | 19 | podst. |
 | R30 (2 szt.) | 4,7 kΩ 1% | C17936 | 1206 | 2 | podst. |
 | R_SH1–R_SH4 | 50 mΩ 1% 1 W | C601088 | 1206 | 4 | rozsz. |
 | R88–R95 | 200 kΩ 1% | C17954 | 1206 | 8 | rozsz. |
@@ -84,7 +87,9 @@ Nasze ≤ 3,3 × przez ≤ 1 s mieści się z zapasem, ale karta katalogowa tych
 | R98 | 51 kΩ 1% | C23196 | 0603 | 1 | podst. |
 | R31 | 24,9 kΩ 1% | C25962 | 0603 | 1 | rozsz. |
 | R32 | 63,4 Ω 1% | C23223 | 0603 | 1 | rozsz. |
-| R33 | 90,9 Ω 1% | C23130 | 0603 | 1 | rozsz. |
+| R33 | 249 Ω 1% (CLSB, klasa 6) | C22919 | 0603 | 1 | rozsz. |
+| R105 | 143 Ω 1% (z Q12 → klasa 8) | C22802 | 0603 | 1 | rozsz. |
+| R106 | 86,6 Ω 1% (z Q13 → klasa 4) | C23122 | 0603 | 1 | rozsz. |
 | R34 | 49,9 kΩ 1% | C23184 | 0603 | 1 | podst. |
 | R35 | 1,3 kΩ 1% | C17384 | 0805 | 1 | rozsz. |
 | R37–R40, R99 | 22 kΩ 1% | C25830 | 1206 | 5 | rozsz. |
@@ -102,7 +107,7 @@ Nasze ≤ 3,3 × przez ≤ 1 s mieści się z zapasem, ale karta katalogowa tych
 | --- | --- | --- | --- | --- | --- |
 | C1–C4 | 10 nF 50 V X7R | C57112 | 0603 | 4 | podst. |
 | C5, C24 (VC_OUT), C25 (wejście 5 V przed U16) | 1 µF 50 V X5R | C15849 | 0603 | 3 | podst. |
-| C6, C10–C13, C18–C22, C23 (VC_IN), C26 (U18) | 100 nF 50 V X7R | C14663 | 0603 | 12 | podst. |
+| C6, C10–C13, C18–C22, C23 (VC_IN), C26 (U18), C27, C28 (U4C, U4D) | 100 nF 50 V X7R | C14663 | 0603 | 14 | podst. |
 | C7 | 100 nF 100 V X7R | C1945 | 1206 | 1 | rozsz. |
 | C9 | 1 nF 50 V C0G 1% (wzorzec) | C309468 | 0603 | 1 | rozsz. |
 | C14–C17 | 10 µF 25 V X5R | C15850 | 0805 | 4 | podst. |
@@ -117,13 +122,21 @@ Przy schemacie dojdą jeszcze kondensatory odsprzęgające przy każdym układzi
 | J2 | Gniazdo 2×20, 2,54 mm, przewlekane | C25503128 | 1 | 2 279 | długość styków do potwierdzenia po pomiarze plecków |
 | J4 | Listwa kołkowa 2×2, 2,54 mm | C66690 | 1 | 18 784 | przewód do złącza PoE Pi: gotowy kabel żeński 2×2 (Dupont) |
 
+## Końcówka ID (na sztukę, seria 24 szt.)
+
+| Element | Wartość | Kod LCSC | Szt. |
+| --- | --- | --- | --- |
+| Diody par | 1N4148WS (SOD-323) | C2128 (podst.) | 4 |
+| Rezystory ID, wg cyfr numeru | 10 / 16 / 27 / 43 / 68 / 110 / 180 / 300 kΩ 1% 0603 | C25804, C4210, C22967, C23172, C23231, C25805, C22827, C23024 | 4 |
+| Rezystory łączące pary (żyły 2–3, 6–4, 5–7) | 220 kΩ, 470 kΩ, 1 MΩ 1% 0603 | C22961, C23178, C22935 | 3 |
+
 ## Podsumowanie
 
-- 63 rodzaje elementów, ok. 232 sztuki na przystawkę. Wszystkie są w magazynie JLCPCB w ilości wystarczającej na kilka sztuk.
-- Części jednej przystawki: ok. **68 USD**, z czego 29 USD to 14 przekaźników, 7 USD Pico.
-- Elementów rozszerzonych ok. 46 rodzajów → przy montażu w JLCPCB jednorazowo ok. 140 USD opłat za załadowanie (niezależnie od liczby płytek w zamówieniu).
+- ok. 67 rodzajów elementów, ok. 243 sztuki na przystawkę. Wszystkie są w magazynie JLCPCB w ilości wystarczającej na kilka sztuk.
+- Części jednej przystawki: ok. **69 USD**, z czego 21 USD to 10 przekaźników G6K, 7 USD Pico.
+- Elementów rozszerzonych ok. 50 rodzajów → przy montażu w JLCPCB jednorazowo ok. 150 USD opłat za załadowanie (niezależnie od liczby płytek w zamówieniu).
 - Ręcznie: 6 rezystorów cementowych i ewentualnie Pico (montowany w listwach albo lutowany krawędziami).
-- Mało w magazynie (kupić od razu z zapasem): BAS70-06 (2 312), CR-L5W 390 Ω (259) i 750 Ω (448), Pico (947), F0505S-2WR3 (1 420), 74HC4067 (1 665).
+- Mało w magazynie (kupić od razu z zapasem): BAS70-06 (2 312), GAQY210S (2 911), CR-L5W 390 Ω (259) i 750 Ω (448), Pico (947), F0505S-2WR3 (1 420), 74HC4067 (1 665).
 
 ## Do sprawdzenia przy schemacie
 

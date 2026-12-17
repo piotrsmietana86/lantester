@@ -606,7 +606,7 @@ Przystawka jest wyłączona, dopóki tester jej nie potrzebuje, a każdy restart
 **Co dalej**
 
 1. ~~Omówienie projektu i ewentualne poprawki.~~ Zrobione 2026-12-16.
-2. ~~Wybór konkretnych modeli z magazynu JLCPCB.~~ Zrobione 2026-12-18: `elementy-jlcpcb.md`. Zmiany względem tego opisu (TPS2373-4 zamiast TPS2372-4, INA237 zamiast INA228, bufor 74AHCT541 przed tranzystorami obciążenia, stopnie 750/390/200/100/50 Ω, BAS70-06, przetwornica F0505S-2WR3) są tam w pierwszej tabeli i mają pierwszeństwo.
+2. ~~Wybór konkretnych modeli z magazynu JLCPCB.~~ Zrobione 2026-12-18: `elementy-jlcpcb.md`. Zmiany względem tego opisu (TPS2373-4 zamiast TPS2372-4, INA237 zamiast INA228, bufor 74AHCT541 przed tranzystorami obciążenia, stopnie 750/390/200/100/50 Ω, BAS70-06, przetwornica F0505S-2WR3) są tam w pierwszej tabeli i mają pierwszeństwo. Przegląd założeń z 2026-12-18 (`przeglad-2026-12-18.md`) zmienia dalej: końcówki ID, grupę Mapa, pomiar prądu i klasę – także ma pierwszeństwo.
 3. Schemat w KiCadzie (laptopowy Claude) i sprawdzenie ERC.
 4. Projekt płytki: rozmieszczenie z barierą izolacji, ścieżki prądowe, DRC.
 5. Zamówienie wersji A, uruchomienie blok po bloku.
