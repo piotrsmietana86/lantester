@@ -215,6 +215,9 @@ Pełny opis: `docs/przystawka/specyfikacja.md` i `docs/przystawka/projekt-elektr
   do 90% przydziału przez ok. 1 s; mapa żył przez 2× 74HC4067 i 2× ADS1115, końcówki ID 10–300 kΩ (512 numerów z sumą kontrolną);
   rzeczy niebezpieczne po zawieszeniu programu tylko na nóżkach Pico; płytka 4-warstwowa, tory par 100 Ω, pas izolacji ≥ 4 mm.
 - Do sprawdzenia na prototypie: nagrzewanie i przeciążenie rezystorów cementowych (karta katalogowa), kalibracja długości kablem 8,1 m.
+- **Ładowanie testera z PoE – odrzucone** (decyzja Piotra 2026-12-17): moduł PD (np. Ag5405) na złączu PoE Pi + luty do VBUS USB-C dawałby tylko
+  „jest PoE / nie ma”, a zabrałby J4. Zostaje pełna przystawka: kabel w WEJŚCIE, patchcord z WYJŚCIA do portu testera = wszystkie testy bez przepinania
+  (po kolei; pełny test PoE na kilka sekund zrywa link), J4 = test PoE do 25,5 W bez zrywania linku.
 
 ## Otwarte tematy (stan na 2026-12-14)
 - **Zabezpieczenie włączonego testera** (przegląd 2026-12-16): sejf chroni wyłączony tester i wyjętą kartę; włączony jest otwarty (budzenie bez PIN-u,
