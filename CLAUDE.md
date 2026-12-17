@@ -214,6 +214,10 @@ Pełny opis: `docs/przystawka/specyfikacja.md` i `docs/przystawka/projekt-elektr
   TPS2372-4 zawsze prosi o klasę 8 i odczytuje przydział z TPH/TPL/BT; obciążenie 5 stopni rezystorów cementowych (800/400/200/100/50 Ω),
   do 90% przydziału przez ok. 1 s; mapa żył przez 2× 74HC4067 i 2× ADS1115, końcówki ID 10–300 kΩ (512 numerów z sumą kontrolną);
   rzeczy niebezpieczne po zawieszeniu programu tylko na nóżkach Pico; płytka 4-warstwowa, tory par 100 Ω, pas izolacji ≥ 4 mm.
+- **Elementy z JLCPCB dobrane** (2026-12-18): `docs/przystawka/elementy-jlcpcb.md` – lista z kodami LCSC i zmiany wymuszone magazynem: TPS2373-4
+  (TPS2372-4 brak; VC_IN z VDD przez 22 kΩ + Zener 12 V, inaczej TPH/TPL/BT migają), INA237 (INA228 brak), FQD13N10L + bufor 74AHCT541 na 5 V
+  (brak tranzystora 100 V sterowanego 3,3 V), stopnie 750/390/200/100/50 Ω. Stan magazynu sprawdzać API JLCPCB
+  (`POST jlcpcb.com/api/overseas-pcb-order/v1/shoppingCart/smtGood/selectSmtComponentList`, `{"keyword":…}`); jlcsearch.tscircuit.com gubi części.
 - Do sprawdzenia na prototypie: nagrzewanie i przeciążenie rezystorów cementowych (karta katalogowa), kalibracja długości kablem 8,1 m.
 - **Ładowanie testera z PoE – odrzucone** (decyzja Piotra 2026-12-17): moduł PD (np. Ag5405) na złączu PoE Pi + luty do VBUS USB-C dawałby tylko
   „jest PoE / nie ma”, a zabrałby J4. Zostaje pełna przystawka: kabel w WEJŚCIE, patchcord z WYJŚCIA do portu testera = wszystkie testy bez przepinania

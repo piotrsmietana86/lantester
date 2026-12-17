@@ -1,0 +1,132 @@
+# Elementy z magazynu JLCPCB – wersja A
+
+Stan magazynu sprawdzony 2026-12-17/18 (wyszukiwarka JLCPCB). Ceny w USD za sztukę przy 1–9 szt., bez montażu.
+„Podst.” = element podstawowy JLCPCB (bez opłaty za załadowanie), „rozsz.” = rozszerzony (ok. 3 USD za każdy
+rodzaj przy zamówieniu z montażem). Numeracja jak w `projekt-elektryczny.md`; nowe elementy mają oznaczenia od U18, R99, C23, D48.
+
+## Zmiany w projekcie wynikające z doboru
+
+| Było | Jest | Dlaczego | Co to zmienia |
+| --- | --- | --- | --- |
+| TPS2372-4 | **TPS2373-4** (C470963) | TPS2372-4 i TPS2372-3: brak w magazynie (0 / 251 szt., a -3 to tylko do klasy 6) | Ta sama obudowa VQFN-20, te same nóżki VDD, DEN, CLSA, CLSB, REF, AMPS_CTL, MPS_DUTY, RTN, PG, TPH, TPL, BT; ten sam wewnętrzny tranzystor 0,1 Ω i ograniczenie 2,2 A; ta sama tabela klas (63,4 / 90,9 Ω = klasa 8) i ta sama tabela TPH/TPL/BT (nota TI SLUSCD1C, tab. 1 i 2). Inne nóżki: 10 = APD (łączymy z RTN), 14 = VC_OUT (1 µF do RTN), 15 = VC_IN, 16 = UVLO_SEL (wolna). |
+| – | VC_IN zasilane z VDD: R99 22 kΩ 1206 + D48 Zener 12 V do RTN, C23 100 nF i C24 1 µF | W TPS2373 wyjścia TPH/TPL/BT gasną, gdy VC_OUT spadnie poniżej progu; bez przetwornicy za odbiornikiem nic go nie podtrzymuje i odczyt przydziału by migał | Pobór ok. 2 mA z PoE, 0,1 W na rezystorze. Na prototypie sprawdzić, czy TPH/TPL/BT trzymają stan przez cały test |
+| INA228 | **INA237** (C2864837) | INA228: 0 szt. | Ta sama obudowa i nóżki, napięcie do 85 V, te same adresy (0x40, 0x41). Przetwornik 16 bit zamiast 20 bit: rozdzielczość 25 µA na boczniku 50 mΩ – wystarcza. Nie ma licznika energii (niepotrzebny) |
+| Tranzystory obciążenia sterowane wprost 3,3 V z Pico | **FQD13N10L** (100 V, DPAK) + bufor **74AHCT541** zasilany 5 V (U18) | W magazynie nie ma tranzystora 100 V z gwarantowaną rezystancją przy 3,3 V na bramce | Pico → rezystor 100 kΩ do masy → wejście bufora → wyjście 5 V → 100 kΩ → bramka (z 1 MΩ i Zenerem jak dotąd). Bufor tylko powtarza sygnał, więc zasada „niebezpieczne rzeczy tylko na nóżkach Pico” zostaje: po restarcie Pico rezystory ściągają wejścia i obciążenie się wyłącza |
+| Stopnie 800 / 400 / 200 / 100 / 50 Ω | **750 / 390 / 200 / 100 / 50 Ω** | Te wartości są w magazynie | Program i tak liczy moc z rzeczywistych rezystancji. Wszystkie naraz: 25,7 Ω. Patrz „Rezystory obciążenia” niżej |
+| 4 × BAS70 | 2 × **BAS70-06** (dwie diody ze wspólną anodą) | Dostępne i mniej elementów | Wspólna anoda = masa, katody do dwóch węzłów par; druga sztuka – dwa pozostałe węzły |
+| Izolowana przetwornica 2 W, ≥ 3 kV | **F0505S-2WR3** (C19724332) | 3 kV, 2 W, SIP-4 | Wersje B0505S mają tylko 1,5 kV |
+
+## Lista elementów (na jedną przystawkę)
+
+### Układy scalone i moduły
+
+| Oznaczenie | Element | Kod LCSC | Obudowa | Szt. | W magazynie | Typ | Cena |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| A1 | Raspberry Pi Pico | C7203002 | moduł | 1 | 947 | rozsz. | 7,11 |
+| U1, U9, U10 | ADS1115IDGSR | C37593 | VSSOP-10 | 3 | 50 120 | rozsz. | 1,23 |
+| U2 | MCP6001T-I/OT | C116490 | SOT-23-5 | 1 | 89 265 | rozsz. | 0,32 |
+| U3 | TPS2373-4RGWR | C470963 | VQFN-20 | 1 | 3 159 | rozsz. | 4,65 |
+| U4A, U4B | INA237AIDGSR | C2864837 | VSSOP-10 | 2 | 11 246 | rozsz. | 1,84 |
+| U5–U8 | EL357N(C)(TA)-G | C42379244 | SOP-4 | 4 | 524 565 | rozsz. | 0,05 |
+| U11, U12 | 74HC4067PW-Q100J | C547039 | TSSOP-24 | 2 | 1 665 | rozsz. | 1,20 |
+| U13 | LM4040AIM3X-2.5 (0,1%) | C111866 | SOT-23 | 1 | 21 633 | rozsz. | 0,87 |
+| U14 | ISO7721DR | C366164 | SOIC-8 | 1 | 20 882 | rozsz. | 0,82 |
+| U15 | F0505S-2WR3 (5→5 V, 2 W, 3 kV) | C19724332 | SIP-4 | 1 | 1 420 | rozsz. | 1,58 |
+| U16 | TPS22918DBVR | C131941 | SOT-23-6 | 1 | 13 701 | rozsz. | 0,35 |
+| U17 | TCA9535PWR | C130204 | TSSOP-24 | 1 | 15 057 | rozsz. | 1,33 |
+| U18 | SN74AHCT541PWR (nowy) | C50989 | TSSOP-20 | 1 | 100 005 | rozsz. | 0,32 |
+
+### Przekaźniki, tranzystory, diody
+
+| Oznaczenie | Element | Kod LCSC | Obudowa | Szt. | W magazynie | Typ | Cena |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| K1–K14 | Omron G6K-2F-Y DC5 | C326376 | SMD 10×6,5 | 14 | 3 504 | rozsz. | 2,08 |
+| Q1, Q2, Q10, Q11 | AO3400A | C20917 | SOT-23 | 4 | 1 347 381 | podst. | 0,08 |
+| Q3 | 2N7002 | C8545 | SOT-23 | 1 | 4 756 188 | podst. | 0,02 |
+| Q4 | BSS123LT1G (100 V) | C78755 | SOT-23 | 1 | 111 522 | rozsz. | 0,05 |
+| Q5–Q9 | FQD13N10LTM (100 V, 10 A) | C37552 | DPAK | 5 | 5 670 | rozsz. | 0,44 |
+| D1–D4, D27–D35 | BAT54S | C8592 | SOT-23 | 13 | 234 572 | rozsz. | 0,02 |
+| D5–D12, D38–D41, D46, D47 | 1N4148W | C81598 | SOD-123 | 14 | 2 962 913 | podst. | 0,01 |
+| D13–D20 | SS310B (100 V, 3 A Schottky) | C14281 | SMB | 8 | 72 140 | rozsz. | 0,06 |
+| D21 | SMAJ58A | C10762 | SMA | 1 | 6 801 | rozsz. | 0,08 |
+| D22–D26, D48 | BZT52C12 (Zener 12 V) | C43491 | SOD-123 | 6 | 168 015 | rozsz. | 0,02 |
+| D36 | SMF3.3A (TVS 3,3 V) | C283866 | SOD-123FL | 1 | 193 100 | rozsz. | 0,05 |
+| D37 | B5819W | C8598 | SOD-123 | 1 | 1 597 758 | podst. | 0,02 |
+| D42–D45 | BAS70-06 (podwójna) | C8651 | SOT-23 | 2 | 2 312 | rozsz. | 0,08 |
+| TH1 | NTC 10 kΩ 1% (NCP18XH103F03RB) | C13564 | 0603 | 1 | 417 049 | rozsz. | 0,04 |
+
+### Rezystory obciążenia (przewlekane, lutowane ręcznie)
+
+| Oznaczenie | Element | Kod LCSC | Szt. | W magazynie | Moc przy 57 V | Cena |
+| --- | --- | --- | --- | --- | --- | --- |
+| R46 | 750 Ω 5 W cementowy CR-L5W | C714751 | 1 | 448 | 4,3 W (może pracować stale) | 0,09 |
+| R47 | 390 Ω 5 W cementowy CR-L5W | C714784 | 1 | 259 | 8,3 W = 1,7 × przez ≤ 1 s | 0,10 |
+| R48 | 200 Ω 5 W cementowy CR-L5W | C334295 | 1 | 1 276 | 16,2 W = 3,2 × przez ≤ 1 s | 0,13 |
+| R49–R51 | 100 Ω 10 W cementowy CR-M10W (stojący) | C5110275 | 3 | 1 814 | 32,5 W = 3,3 × przez ≤ 1 s | 0,40 |
+
+Przeciążenie: typowa próba krótkotrwałego przeciążenia rezystorów cementowych to 2,5 × napięcie znamionowe (czyli 6,25 × moc) przez 5 s.
+Nasze ≤ 3,3 × przez ≤ 1 s mieści się z zapasem, ale karta katalogowa tych serii nie jest w JLCPCB – potwierdzić na prototypie
+(pomiar rezystancji przed i po 20 testach, temperatura termistorem). Energia jednego pełnego testu ok. 64 J rozkłada się na kilka rezystorów.
+
+### Rezystory SMD
+
+| Oznaczenie | Wartość | Kod LCSC | Obudowa | Szt. | Typ |
+| --- | --- | --- | --- | --- | --- |
+| R1–R16 | 1,1 MΩ 1% | C83722 | 1206 | 16 | rozsz. |
+| R17–R20 | 27 kΩ 1% | C22967 | 0603 | 4 | podst. |
+| R21–R24, R27–R29 (bramki), R80 | 1 kΩ 1% | C21190 | 0603 | 8 | podst. |
+| R25, R26, R62 | 10 kΩ 1% | C25804 | 0603 | 3 | podst. |
+| R27–R29 (ściągające), R36, R52–R56, R84, R87, R96, R100–R104 (nowe, wejścia U18) | 100 kΩ 1% | C25803 | 0603 | 17 | podst. |
+| R30 (2 szt.) | 4,7 kΩ 1% | C17936 | 1206 | 2 | podst. |
+| R_SH1–R_SH4 | 50 mΩ 1% 1 W | C601088 | 1206 | 4 | rozsz. |
+| R88–R95 | 200 kΩ 1% | C17954 | 1206 | 8 | rozsz. |
+| R97 | 1 MΩ 1% | C17927 | 1206 | 1 | podst. |
+| R98 | 51 kΩ 1% | C23196 | 0603 | 1 | podst. |
+| R31 | 24,9 kΩ 1% | C25962 | 0603 | 1 | rozsz. |
+| R32 | 63,4 Ω 1% | C23223 | 0603 | 1 | rozsz. |
+| R33 | 90,9 Ω 1% | C23130 | 0603 | 1 | rozsz. |
+| R34 | 49,9 kΩ 1% | C23184 | 0603 | 1 | podst. |
+| R35 | 1,3 kΩ 1% | C17384 | 0805 | 1 | rozsz. |
+| R37–R40, R99 | 22 kΩ 1% | C25830 | 1206 | 5 | rozsz. |
+| R41–R44 | 47 kΩ 1% | C25819 | 0603 | 4 | podst. |
+| R57–R61 | 1 MΩ 1% | C22935 | 0603 | 5 | podst. |
+| R63–R78 | 4,7 kΩ 0,1% 25 ppm | C351460 | 1206 | 16 | rozsz. |
+| R79 | 10 kΩ 0,1% | C95204 | 0603 | 1 | rozsz. |
+| R81 | 100 kΩ 0,1% (wzorzec) | C122538 | 0603 | 1 | rozsz. |
+| R82, R83 | 4,7 kΩ 1% | C23162 | 0603 | 2 | podst. |
+| R85, R86 | 100 Ω 1% | C22775 | 0603 | 2 | podst. |
+
+### Kondensatory
+
+| Oznaczenie | Wartość | Kod LCSC | Obudowa | Szt. | Typ |
+| --- | --- | --- | --- | --- | --- |
+| C1–C4 | 10 nF 50 V X7R | C57112 | 0603 | 4 | podst. |
+| C5, C24 (VC_OUT), C25 (wejście 5 V przed U16) | 1 µF 50 V X5R | C15849 | 0603 | 3 | podst. |
+| C6, C10–C13, C18–C22, C23 (VC_IN), C26 (U18) | 100 nF 50 V X7R | C14663 | 0603 | 12 | podst. |
+| C7 | 100 nF 100 V X7R | C1945 | 1206 | 1 | rozsz. |
+| C9 | 1 nF 50 V C0G 1% (wzorzec) | C309468 | 0603 | 1 | rozsz. |
+| C14–C17 | 10 µF 25 V X5R | C15850 | 0805 | 4 | podst. |
+
+Przy schemacie dojdą jeszcze kondensatory odsprzęgające przy każdym układzie, którego lista nie wymienia (MCP6001, druga strona ISO7721) – ten sam C14663.
+
+### Złącza
+
+| Oznaczenie | Element | Kod LCSC | Szt. | W magazynie | Uwagi |
+| --- | --- | --- | --- | --- | --- |
+| J1, J3 | RJ45 ekranowane, bez transformatorów i diod, kątowe, przewlekane | C386756 (R-RJ45R08P-B000) | 2 | 43 585 | zwykłe gniazdo 8P8C |
+| J2 | Gniazdo 2×20, 2,54 mm, przewlekane | C25503128 | 1 | 2 279 | długość styków do potwierdzenia po pomiarze plecków |
+| J4 | Listwa kołkowa 2×2, 2,54 mm | C66690 | 1 | 18 784 | przewód do złącza PoE Pi: gotowy kabel żeński 2×2 (Dupont) |
+
+## Podsumowanie
+
+- 63 rodzaje elementów, ok. 232 sztuki na przystawkę. Wszystkie są w magazynie JLCPCB w ilości wystarczającej na kilka sztuk.
+- Części jednej przystawki: ok. **68 USD**, z czego 29 USD to 14 przekaźników, 7 USD Pico.
+- Elementów rozszerzonych ok. 46 rodzajów → przy montażu w JLCPCB jednorazowo ok. 140 USD opłat za załadowanie (niezależnie od liczby płytek w zamówieniu).
+- Ręcznie: 6 rezystorów cementowych i ewentualnie Pico (montowany w listwach albo lutowany krawędziami).
+- Mało w magazynie (kupić od razu z zapasem): BAS70-06 (2 312), CR-L5W 390 Ω (259) i 750 Ω (448), Pico (947), F0505S-2WR3 (1 420), 74HC4067 (1 665).
+
+## Do sprawdzenia przy schemacie
+
+- TPS2373-4: VC_IN zasilane z VDD przez 22 kΩ i Zener 12 V (warunek z noty: VC_IN do RTN 0–15 V zalecane, 25 V maks.); APD do RTN; UVLO_SEL wolna.
+- FQD13N10L przy 4,5 V na bramce: ok. 0,2 Ω, przy 1,14 A to 0,26 W przez 1 s – bez radiatora.
+- Symbole i obudowy w KiCadzie: dla elementów bez biblioteki KiCad (G6K, F0505S, TPS2373, cementowe) – rysunek z karty katalogowej albo z LCSC (EasyEDA).

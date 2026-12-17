@@ -75,7 +75,7 @@ Osiem przekaźników dwustykowych Omron G6K-2F-Y 5 V tworzy dwie grupy po cztery
 - Styki: maks. 60 V DC i 1 A ([Omron, nota katalogowa](<https://sy-dep-epc-lpc.web.cern.ch/components/datasheets/epc-lpc%20(converters)/G6K%20-%20SMD%20Relay%20-%20OMRON.pdf>)). PoE ma do 57 V, a przy pełnym teście (ok. 1,5 A) na jeden styk przypada ok. 0,4 A (pkt 1A.3).
 - Cewka ok. 100 mW (5 V, 237 Ω, ok. 21 mA) ([dane](https://www.buerklin.com/en/p/29G8436)). Cztery naraz: ok. 0,4 W z izolowanej przetwornicy, tylko na czas pomiaru.
 - Wersja Y jest odporna na udary do 2500 V ([dane](https://uk.rs-online.com/web/p/signal-relays/3650355)).
-- Jest w magazynie JLCPCB ([C2982926](https://jlcpcb.com/partdetail/G6K-2F-Y-5V/C2982926)), więc fabryka go zamontuje.
+- Jest w magazynie JLCPCB (C326376, „G6K-2F-Y DC5”), więc fabryka go zamontuje.
 
 60 V to blisko 57 V PoE, dlatego obowiązuje zasada: styków nie przełączamy pod obciążeniem (pkt 1.3).
 
@@ -606,7 +606,7 @@ Przystawka jest wyłączona, dopóki tester jej nie potrzebuje, a każdy restart
 **Co dalej**
 
 1. ~~Omówienie projektu i ewentualne poprawki.~~ Zrobione 2026-12-16.
-2. Wybór konkretnych modeli z magazynu JLCPCB tam, gdzie podany jest tylko typ (tranzystory 100 V, przetwornica, rezystory cementowe z kartą przeciążeń).
+2. ~~Wybór konkretnych modeli z magazynu JLCPCB.~~ Zrobione 2026-12-18: `elementy-jlcpcb.md`. Zmiany względem tego opisu (TPS2373-4 zamiast TPS2372-4, INA237 zamiast INA228, bufor 74AHCT541 przed tranzystorami obciążenia, stopnie 750/390/200/100/50 Ω, BAS70-06, przetwornica F0505S-2WR3) są tam w pierwszej tabeli i mają pierwszeństwo.
 3. Schemat w KiCadzie (laptopowy Claude) i sprawdzenie ERC.
 4. Projekt płytki: rozmieszczenie z barierą izolacji, ścieżki prądowe, DRC.
 5. Zamówienie wersji A, uruchomienie blok po bloku.
