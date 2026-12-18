@@ -1499,6 +1499,9 @@ def discover_full(ifname, emit, stop_ev):
         _merge(found, discover(ifname, gen(), tail=1.0, calls=False, progress=prog, stop_ev=stop_ev))
         sweep_found(ifname, found, swept, limit=8)
         done_n += n
+        if stop_ev.is_set():
+            ended = "przerwane"
+            break
         if v6 and all(found[m]["ips"] for m in v6):
             ended = "każde urządzenie z IPv6 ma już adres IPv4"
             break
