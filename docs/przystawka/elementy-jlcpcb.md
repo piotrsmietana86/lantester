@@ -122,7 +122,9 @@ Przy schemacie dojdą jeszcze kondensatory odsprzęgające przy każdym układzi
 | Oznaczenie | Element | Kod LCSC | Szt. | W magazynie | Uwagi |
 | --- | --- | --- | --- | --- | --- |
 | J1, J3 | RJ45 ekranowane, bez transformatorów i diod, kątowe, przewlekane | C386756 (R-RJ45R08P-B000) | 2 | 43 585 | zwykłe gniazdo 8P8C |
-| J2 | Gniazdo 2×20, 2,54 mm, przewlekane | C25503128 | 1 | 2 279 | długość styków do potwierdzenia po pomiarze plecków |
+| J2 | USB-C 16 pin, kątowe SMD (zamiast gniazda 2×20 w GPIO – przegląd 8f) | C165948 | 1 | 265 826 | CC1/CC2 przez 5,1 kΩ (C23186) do masy |
+| U27 | CH340C – USB→UART po stronie Pi (DTR = włączenie strony pomiarowej przez U16) | C84681 | 1 | 57 226 | SOP-16, bez kwarcu |
+| D51 | USBLC6-2SC6 – ochrona ESD linii USB | C2687116 | 1 | 107 400 | |
 
 ## Końcówka ID (na sztukę, seria 24 szt.)
 

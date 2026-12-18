@@ -202,13 +202,14 @@ Pełny opis: `docs/przystawka/specyfikacja.md` i `docs/przystawka/projekt-elektr
 - **Osobna rozmowa i osobny folder**: sprzętem zajmuje się rozmowa w `~/projekty/lantester-hw` (druga kopia repo), oprogramowaniem
   ta w `~/projekty/lantester`. Rozmowa sprzętowa zmienia tylko `hardware/` (projekt KiCad), `docs/przystawka/` i ten rozdział.
 - Piotr nie jest elektronikiem: decyzje techniczne podejmujesz sam i tłumaczysz je prosto; od niego tylko kierunek.
-- Przystawka zewnętrzna, dopinana z tyłu: J2 (8 linii ze złącza GPIO: 5 V pin 2, 3,3 V pin 17, GND 30/34, UART5 GPIO12/13 piny 32/33,
-  PWR_EN GPIO22 pin 15, PRESENT GPIO23 pin 16). J4 (odczepy PoE Pi) usunięte 2026-12-18: zastąpił je transformator 802.3bt na płytce.
-  J2 = gniazdo 2×20 wpinane wprost w GPIO przez prostokątny otwór w pleckach, przystawka wystaje z tyłu; opcjonalnie przedłużacz GPIO 40-żyłowy
-  (decyzja Piotra 2026-12-16). Miernik baterii (piny 1/3/5/6) do przelutowania od spodu Pi, żeby złącze było wolne. Pierwsza seria: 24 końcówki ID.
-  Radiator P165-B ma wycięcie nad GPIO.
-- **UART**: przystawka zajmuje UART5 (GPIO12/13). Planowany czytnik R503 musi dostać inny UART (np. UART0 GPIO14/15 albo UART4 GPIO8/9).
-  GPIO17 (pin 11) zostaje dla wyłączania transoptorem.
+- **Przystawka = osobna płytka w osobnej obudowie, podłączana kablem USB** (decyzja Piotra 2026-12-18, `przeglad-2026-12-18.md` 8f; wcześniej J2
+  wpinane w GPIO – nieaktualne): USB-C + CH340C → ISO7721 → Pico, zasilanie 5 V z USB; Pi widzi `/dev/ttyUSB*`. Obudowa przy boku PocketTerma
+  z RJ45 i 4 portami USB (wszystkie wolne z zewnątrz; zajęte tylko USB-C zasilania i micro HDMI ekranu): krótki kabel USB + krótki patchcord do
+  portu testera. GPIO i UART-y Pi zostają wolne (R503, transoptor GPIO17), miernik baterii zostaje na pinach 1/3/5/6. J4 (odczepy PoE Pi) usunięte
+  2026-12-18: zastąpił je transformator 802.3bt na płytce. Pierwsza seria: 24 końcówki ID.
+- **Serie** (plan Piotra 2026-12-18): 2 szt. prototyp, 2 szt. poprawki, 10 szt.; szacunek razem ok. 10 tys. zł z VAT (ok. 1000 zł/szt. końcowej serii,
+  sama seria 10 szt. ok. 550–600 zł/szt.). Podsłuch ruchu w trybie miernika (switch RTL8367SC + 2. transformator + gniazdo MONITOR) – omówiony,
+  propozycja: od 2. serii (czeka na decyzję Piotra).
 - Główne decyzje (nie cofać bez powodu): Pico (RP2040) jako moduł za barierą izolacji (ISO7721 + przetwornica 2 W); dwa gniazda WEJŚCIE/WYJŚCIE
   z przekaźnikami przelotowymi (styki spoczynkowe = zwykły kabel); boczniki w żyłach 1,2,4,5 + 2× INA228 wspólne dla trybu miernika i testu PoE;
   TPS2372-4 zawsze prosi o klasę 8 i odczytuje przydział z TPH/TPL/BT; obciążenie 5 stopni rezystorów cementowych (800/400/200/100/50 Ω),
