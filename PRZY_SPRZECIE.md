@@ -54,6 +54,8 @@ Rzeczy, których nie da się zrobić zdalnie. Dopisywać na bieżąco, zrobione 
 ## Przy okazji u kogoś
 - [ ] Sieć z **IPv6** – test i zapis gniazda.
 - [ ] Switch **Cisco / Extreme** – czy pokazuje nazwę i port.
+- [ ] **Sieć bez DHCP, cicha (obiekt z BMS)** – kabel z komputera BMS w tester; po teście kafelek Adres IP ma pokazać „znaleziono sieć …” (ok. 30 s),
+  Enter → Ustaw → nowy test z listą Sąsiedzi. Zapisać gniazdo. Porównać z adresami, które znasz z komputera BMS.
 - [ ] Sieć **bez DHCP** (np. kamery): kafelek Adres IP → Enter → propozycja adresu → Ustaw; po wypięciu kabla tester sam wraca do DHCP.
 - [ ] **Porównanie sąsiadów**: z PIN-em test LAN w domu dziś i jutro (po 12 h) – kafelek Sąsiedzi „nowe / brak”, a na liście zaznaczone nowe i brakujące.
 - [ ] Switch **z PoE** wysyłający PoE portu w LLDP (Cisco, Aruba, HP, Extreme, Dell) – czy kafelek Switch pokazuje PoE i moc portu. USW-Flex (2026-12-15) PoE portu nie wysyła – szczegóły to wyjaśniają.
