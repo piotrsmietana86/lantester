@@ -49,7 +49,7 @@ switch może odciąć port. Moc po stronie switcha tester pokazuje jako wyliczen
 | Restarty urządzenia lub odcięcia przez switch | „3 przerwy zasilania w 2 h” (jak długi ping, ale dla zasilania) | S |
 | Klasa, o którą prosi urządzenie, i liczba zdarzeń klasyfikacji ze switcha | „kamera prosi o klasę 4, switch dał 2 zdarzenia = 25,5 W” | P: prądy klasyfikacji to 1–44 mA przez kilkadziesiąt ms; INA237 przy najkrótszym czasie pomiaru powinien je zobaczyć |
 | Zapas mocy: pobór względem przydziału | „kamera bierze 6,3 z 12,95 W” | S |
-| Ruch sieciowy urządzenia | – | N: dane przechodzą przez przelot, tester ich nie widzi (do tego jest nagrywanie przez switch z kopią portu) |
+| Ruch sieciowy urządzenia (podsłuch, gniazdo MONITOR – przegląd 8g) | „kamera 192.168.x.x (Hikvision), 6,2 Mb/s do NVR, chmura: nie, 0 strat”; nagranie do pliku; ruch razem z wykresem poboru | P (od serii 1, na jednej z dwóch płytek prototypu) |
 
 ## D. Kabel bez zasilania: mapa żył (z końcówką ID na drugim końcu)
 

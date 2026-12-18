@@ -208,8 +208,8 @@ Pełny opis: `docs/przystawka/specyfikacja.md` i `docs/przystawka/projekt-elektr
   portu testera. GPIO i UART-y Pi zostają wolne (R503, transoptor GPIO17), miernik baterii zostaje na pinach 1/3/5/6. J4 (odczepy PoE Pi) usunięte
   2026-12-18: zastąpił je transformator 802.3bt na płytce. Pierwsza seria: 24 końcówki ID.
 - **Serie** (plan Piotra 2026-12-18): 2 szt. prototyp, 2 szt. poprawki, 10 szt.; szacunek razem ok. 10 tys. zł z VAT (ok. 1000 zł/szt. końcowej serii,
-  sama seria 10 szt. ok. 550–600 zł/szt.). Podsłuch ruchu w trybie miernika (switch RTL8367SC + 2. transformator + gniazdo MONITOR) – omówiony,
-  propozycja: od 2. serii (czeka na decyzję Piotra).
+  sama seria 10 szt. ok. 550–600 zł/szt.). **Podsłuch ruchu w trybie miernika od 1. serii** (decyzja Piotra
+  2026-12-18, przegląd 8g): RTL8367SC + T2 + gniazdo MONITOR do portu testera, część wyłączalna; prototyp: 1 płytka z podsłuchem, 1 bez.
 - Główne decyzje (nie cofać bez powodu): Pico (RP2040) jako moduł za barierą izolacji (ISO7721 + przetwornica 2 W); dwa gniazda WEJŚCIE/WYJŚCIE
   z przekaźnikami przelotowymi (styki spoczynkowe = zwykły kabel); boczniki w żyłach 1,2,4,5 + 2× INA228 wspólne dla trybu miernika i testu PoE;
   TPS2372-4 zawsze prosi o klasę 8 i odczytuje przydział z TPH/TPL/BT; obciążenie 5 stopni rezystorów cementowych (800/400/200/100/50 Ω),
