@@ -32,7 +32,7 @@ Lista uwzględnia decyzje z przeglądu `przeglad-2026-12-18.md` (grupa Mapa pó�
 | U11, U12 | 74HC4067PW-Q100J | C547039 | TSSOP-24 | 2 | 1 665 | rozsz. | 1,20 |
 | U13 | LM4040AIM3X-2.5 (0,1%) | C111866 | SOT-23 | 1 | 21 633 | rozsz. | 0,87 |
 | U14 | ISO7721DR | C366164 | SOIC-8 | 1 | 20 882 | rozsz. | 0,82 |
-| U15 | F0505S-2WR3 (5→5 V, 2 W, 3 kV) | C19724332 | SIP-4 | 1 | 1 420 | rozsz. | 1,58 |
+| U15 | **VRB0505S-5WR3** (5→5 V, 5 W, stabilizowana, 1,5 kV) – zamiast F0505S-2WR3, bo podsłuch (14 cewek + U28) bierze ok. 2,9 W (schemat blokowy) | C22751226 | SIP, 22×9,5 | 1 | 920 | rozsz. | 6,00 |
 | U16 | TPS22918DBVR | C131941 | SOT-23-6 | 1 | 13 701 | rozsz. | 0,35 |
 | U17 | TCA9535PWR | C130204 | TSSOP-24 | 1 | 15 057 | rozsz. | 1,33 |
 | U18 | SN74AHCT541PWR (nowy) | C50989 | TSSOP-20 | 1 | 100 005 | rozsz. | 0,32 |
@@ -140,7 +140,7 @@ Przy schemacie dojdą jeszcze kondensatory odsprzęgające przy każdym układzi
 - Części jednej przystawki: ok. **69 USD**, z czego 21 USD to 10 przekaźników G6K, 7 USD Pico.
 - Elementów rozszerzonych ok. 50 rodzajów → przy montażu w JLCPCB jednorazowo ok. 150 USD opłat za załadowanie (niezależnie od liczby płytek w zamówieniu).
 - Ręcznie: 6 rezystorów cementowych i ewentualnie Pico (montowany w listwach albo lutowany krawędziami).
-- Mało w magazynie (kupić od razu z zapasem): BAS70-06 (2 312), GAQY210S (2 911), CR-L5W 390 Ω (259) i 750 Ω (448), Pico (947), F0505S-2WR3 (1 420), 74HC4067 (1 665).
+- Mało w magazynie (kupić od razu z zapasem): BAS70-06 (2 312), GAQY210S (2 911), CR-L5W 390 Ω (259) i 750 Ω (448), Pico (947), VRB0505S-5WR3 (920), 74HC4067 (1 665).
 
 ## Do sprawdzenia przy schemacie
 

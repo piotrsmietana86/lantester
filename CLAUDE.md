@@ -210,6 +210,8 @@ Pełny opis: `docs/przystawka/specyfikacja.md` i `docs/przystawka/projekt-elektr
 - **Serie** (plan Piotra 2026-12-18): 2 szt. prototyp, 2 szt. poprawki, 10 szt.; szacunek razem ok. 10 tys. zł z VAT (ok. 1000 zł/szt. końcowej serii,
   sama seria 10 szt. ok. 550–600 zł/szt.). **Podsłuch ruchu w trybie miernika od 1. serii** (decyzja Piotra
   2026-12-18, przegląd 8g): RTL8367SC + T2 + gniazdo MONITOR do portu testera, część wyłączalna; prototyp: 1 płytka z podsłuchem, 1 bez.
+  Schemat blokowy: `docs/przystawka/schemat-blokowy.html` (generuje `schemat-blokowy.py`; artefakt claude.ai bcf6cacd-30de-49ba-9cb4-5a3b0a8b7e4a):
+  U28 po stronie kabla, sterowany z Pico (SMI), przetwornica izolowana 5 W VRB0505S-5WR3, K13–K18 przekaźniki podsłuchu (przegląd 8h).
 - Główne decyzje (nie cofać bez powodu): Pico (RP2040) jako moduł za barierą izolacji (ISO7721 + przetwornica 2 W); dwa gniazda WEJŚCIE/WYJŚCIE
   z przekaźnikami przelotowymi (styki spoczynkowe = zwykły kabel); boczniki w żyłach 1,2,4,5 + 2× INA228 wspólne dla trybu miernika i testu PoE;
   TPS2372-4 zawsze prosi o klasę 8 i odczytuje przydział z TPH/TPL/BT; obciążenie 5 stopni rezystorów cementowych (800/400/200/100/50 Ω),

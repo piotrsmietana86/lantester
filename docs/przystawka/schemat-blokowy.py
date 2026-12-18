@@ -1,0 +1,288 @@
+#!/usr/bin/env python3
+"""Generuje schemat-blokowy.html – schemat blokowy przystawki (SVG + tryby pracy).
+Uruchom: python3 schemat-blokowy.py  (zapisuje plik obok)."""
+import html, os
+
+# Bloki: id, x, y, w, h, linie (pierwsza = tytuł), tryby, w których blok pracuje, rodzaj
+B = [
+ ("j1", 20,130,120,140, ["J1 WEJŚCIE","kabel ze ściany","(od switcha)","ochrona ESD"], "rest lan map poe tap", "jack"),
+ ("sh", 165,130,155,140, ["Boczniki 50 mΩ","w żyłach 1, 2, 4, 5","4 × INA237","prąd każdej żyły"], "rest lan poe tap", ""),
+ ("k9", 375,130,155,140, ["K9–K12 przelot","bez zasilania =","zwykły kabel","GP19 EN_BYP"], "map poe tap", "relay"),
+ ("k1", 560,130,135,140, ["K1–K4","dołącza T1","do żył WEJŚCIA","GP2 EN_POE"], "poe tap", "relay"),
+ ("t1", 725,130,145,140, ["T1 H2415G","802.3bt, 4 pary","dane przechodzą,","prąd ze środków"], "poe tap", ""),
+ ("k13", 905,130,155,140, ["K13–K16","strona układu T1:","J3 albo U28","GP28 EN_MON"], "tap", "relay"),
+ ("j3", 1370,130,115,140, ["J3 WYJŚCIE","kamera albo","patchcord","do testera; ESD"], "rest lan poe tap", "jack"),
+ ("pas", 375,320,165,95, ["Pomiar napięcia","8 × 2,2 MΩ → ADS1115","±85 V, zawsze"], "rest lan map poe tap", ""),
+ ("anc", 375,445,165,80, ["Kotwica masy","200 kΩ + BAS70-06"], "rest lan poe tap", ""),
+ ("k17", 725,320,145,100, ["K17–K18","środki uzwojeń:","mostki albo T2"], "tap", "relay"),
+ ("u28", 1090,320,150,130, ["U28 RTL8367SC","switch 3 porty","z kopią ruchu","SMI: GP20, GP22"], "tap", ""),
+ ("t2", 1270,320,80,100, ["T2","H2415G"], "tap", ""),
+ ("br", 725,500,145,70, ["BR1, BR2","mostki Schottky"], "poe", ""),
+ ("t3", 1270,500,80,70, ["T3","1 Gb/s"], "tap", ""),
+ ("j5", 1370,495,115,80, ["J5 MONITOR","do portu testera"], "tap", "jack"),
+ ("tps", 725,615,145,120, ["TPS2373-4","odbiornik PoE","klasa 8 / 6 / 4","GP6 DEN, wyniki","→ GP12–GP15"], "poe", ""),
+ ("load", 905,615,165,120, ["Obciążenie","750/390/200/100/50 Ω","Q5–Q9 + obejście Q14","GP7–GP11, GP21","przez bufor 5 V"], "poe", ""),
+ ("gaq", 375,770,170,100, ["Grupa Mapa","9,4 kΩ przy żyle","8 × GAQY210S","GP3 EN_MAP"], "map", "relay"),
+ ("mux", 575,770,165,100, ["2 × 74HC4067","źródło 2,5 V / masa","wzorce 100 kΩ, 1 nF","adresy z TCA9535"], "map", ""),
+ ("mes", 770,770,200,100, ["2 × ADS1115","+ komparator → GP17","rezystancja: mapa, ID","pojemność: długość, pary"], "map", ""),
+ ("pico", 1100,615,185,255, ["Pico RP2040","I²C GP4/5: INA237 × 4,","ADS1115 × 3, TCA9535","UART GP0/1 → ISO7721","GP16 alarm prądu","GP26 temp. rezystorów","GP27 wzorce mapy","zawieszenie programu =","wszystko się wyłącza"], "rest lan map poe tap", "mcu"),
+ ("pi", 20,925,250,75, ["Tester: Raspberry Pi 4","USB + port eth0"], "rest lan map poe tap", "pi"),
+ ("usb", 320,925,185,75, ["USB-C + CH340C","USB → UART, USBLC6"], "rest lan map poe tap", "pi"),
+ ("sw", 545,925,175,75, ["TPS22918","włącza linia DTR"], "rest lan map poe tap", "pi"),
+ ("conv", 770,880,190,120, ["VRB0505S-5WR3","przetwornica 5 W","izolowana 1,5 kV","→ 5 V strony kabla"], "rest lan map poe tap", "iso"),
+ ("iso", 1100,880,185,120, ["ISO7721","UART przez","barierę izolacji"], "rest lan map poe tap", "iso"),
+]
+
+# Połączenia: punkty, tryby aktywne, rodzaj (d = dane/sygnał, p = prąd PoE, m = mapa, c = zasilanie/sterowanie), etykieta (x, y, tekst)
+E = [
+ ([(140,200),(165,200)], "rest lan map poe tap", "p", None),
+ ([(320,200),(345,200)], "rest lan map poe tap", "p", None),
+ ([(345,100),(345,820)], "rest lan map poe tap", "p", (352,96,"węzły żył W1–W8")),
+ ([(345,200),(375,200)], "rest lan map poe tap", "p", None),
+ ([(452,130),(452,70),(1427,70),(1427,130)], "rest lan", "p", (560,62,"styki spoczynkowe przelotu: miedź jak w kablu (miernik, testy LAN)")),
+ ([(530,200),(560,200)], "poe tap", "p", None),
+ ([(695,200),(725,200)], "poe tap", "p", None),
+ ([(870,200),(905,200)], "poe tap", "d", None),
+ ([(1060,200),(1370,200)], "poe", "d", (1110,192,"spoczynek: T1 → J3")),
+ ([(982,270),(982,385),(1090,385)], "tap", "d", (990,300,"podsłuch: T1 → U28")),
+ ([(797,270),(797,320)], "poe tap", "p", (805,300,"środki")),
+ ([(797,420),(797,500)], "poe", "p", None),
+ ([(870,395),(1050,395),(1050,475),(1310,475),(1310,420)], "tap", "p", (1180,493,"PoE do kamery przez T2")),
+ ([(797,570),(797,615)], "poe", "p", None),
+ ([(870,675),(905,675)], "poe", "p", None),
+ ([(1240,370),(1270,370)], "tap", "d", None),
+ ([(1350,350),(1400,350),(1400,270)], "tap", "d", None),
+ ([(1165,450),(1165,535),(1270,535)], "tap", "d", (1172,515,"kopia ruchu")),
+ ([(1350,535),(1370,535)], "tap", "d", None),
+ ([(345,365),(375,365)], "rest lan map poe tap", "m", None),
+ ([(345,485),(375,485)], "rest lan poe tap", "m", None),
+ ([(345,820),(375,820)], "map", "m", None),
+ ([(545,820),(575,820)], "map", "m", None),
+ ([(740,820),(770,820)], "map", "m", None),
+ ([(270,962),(320,962)], "rest lan map poe tap", "c", (276,953,"USB")),
+ ([(505,962),(545,962)], "rest lan map poe tap", "c", None),
+ ([(720,962),(770,962)], "rest lan map poe tap", "c", None),
+ ([(412,1000),(412,1015),(1192,1015),(1192,1000)], "rest lan map poe tap", "c", (600,1033,"UART do Pico przez ISO7721")),
+ ([(1192,880),(1192,870)], "rest lan map poe tap", "c", None),
+ ([(960,960),(1080,960),(1080,848),(1100,848)], "rest lan map poe tap", "c", (968,988,"5 V strony kabla")),
+]
+
+MODES = [
+ ("rest","Spoczynek / miernik", "Przekaźniki bez zasilania: WEJŚCIE i WYJŚCIE łączy miedź jak w kablu. Kamera na J3 dostaje dane i PoE wprost ze switcha, a boczniki i dzielniki mierzą jej prąd i napięcie. Wyłączona lub zawieszona przystawka zachowuje się tak samo."),
+ ("lan","Testy LAN", "Ta sama droga co w spoczynku, tylko J3 łączy krótki patchcord z portem testera: 12 kafelków, prędkość, długi ping, nagrywanie, mruganie portem – tester widzi prawdziwy switch, bez pośredników."),
+ ("map","Mapa żył", "Przelot otwarty (J3 odłączone), K1–K4 w spoczynku, więc żyły WEJŚCIA widzą tylko dzielniki i grupę Mapa. Mikroampery z multiplekserów przez końcówkę ID: mapa, numer gniazda, skrzyżowanie, ekran; przy diodach w zaporze – pojemność: długość i rozbita para. Tylko po pomiarze napięcia < 2 V."),
+ ("poe","Test PoE", "Przelot i K1–K4 zasilone: switch zasila nasz odbiornik przez środki uzwojeń T1, a dane przechodzą przez T1 na J3 i patchcordem do testera – link działa przez cały test. Obciążenie do 90% przydziału przez ok. 1 s (do 71 W)."),
+ ("tap","Podsłuch", "Dodatkowo K13–K18: strona układu T1 idzie do U28, a środki uzwojeń T1 na środki T2. Kamera na J3 dostaje PoE ze switcha (boczniki mierzą jej pobór) i dane przez U28. Kopia ruchu w obie strony wychodzi przez T3 na J5 MONITOR do testera. Tryb ustawiany przed wpięciem kamery."),
+]
+
+ESC = html.escape
+
+def box(b):
+    i,x,y,w,h,lines,modes,kind = b
+    out = [f'<g class="b {kind}" data-m="{modes}"><rect x="{x}" y="{y}" width="{w}" height="{h}" rx="6"/>']
+    ty = y + 24
+    for n,l in enumerate(lines):
+        cls = "t" if n == 0 else "s"
+        out.append(f'<text class="{cls}" x="{x+w/2}" y="{ty}" text-anchor="middle">{ESC(l)}</text>')
+        ty += 22 if n == 0 else 19
+    out.append('</g>')
+    return "".join(out)
+
+def edge(e):
+    pts, modes, kind, lab = e
+    p = " ".join(f"{a},{b}" for a,b in pts)
+    s = f'<polyline class="e {kind}" data-m="{modes}" points="{p}"/>'
+    if lab:
+        s += f'<text class="l" x="{lab[0]}" y="{lab[1]}">{ESC(lab[2])}</text>'
+    return s
+
+svg = ['<svg id="sch" viewBox="0 0 1500 1045" role="img" aria-label="Schemat blokowy przystawki: WEJŚCIE, boczniki, przelot, transformator T1, odbiornik PoE z obciążeniem, mapa żył, podsłuch z U28 i gniazdem MONITOR, Pico za barierą izolacji, połączenie USB z testerem">']
+svg.append('<rect class="zone" x="0" y="40" width="1500" height="840"/>')
+svg.append('<text class="zl" x="20" y="30">STRONA KABLA – masa = minus PoE (VSS), od testera oddzielona barierą</text>'.replace("STRONA KABLA","Strona kabla"))
+svg.append('<rect class="tapz" x="1080" y="305" width="415" height="285" rx="10"/>')
+svg.append('<text class="zl2" x="1092" y="582">podsłuch: tylko płytka A</text>')
+svg.append('<line class="bar" x1="0" y1="905" x2="1500" y2="905"/>')
+svg.append('<text class="zl" x="760" y="898" text-anchor="end">bariera izolacji ≥ 4 mm</text>')
+svg.append('<text class="zl" x="1300" y="935">strona testera</text>')
+svg += [edge(e) for e in E]
+svg += [box(b) for b in B]
+svg.append('</svg>')
+SVG = "\n".join(svg)
+
+buttons = "".join(f'<button type="button" data-k="{k}" aria-pressed="false">{ESC(n)}</button>' for k,n,_ in MODES)
+descs = "".join(f'<p class="md" data-k="{k}" hidden>{ESC(d)}</p>' for k,_,d in MODES)
+
+PAGE = f'''<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Przystawka – schemat blokowy</title>
+<meta name="claude:search" content="Schemat blokowy przystawki do ręcznego testera sieci: gniazda WEJŚCIE, WYJŚCIE i MONITOR, przelot na przekaźnikach, transformator 802.3bt, odbiornik PoE z obciążeniem, mapa żył, podsłuch ruchu i mikrokontroler za barierą izolacji. Przyciski trybów podświetlają, którędy płynie prąd i dane. Pod rysunkiem tabele przekaźników, poboru prądu i nóżek mikrokontrolera.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{{color-scheme:light dark;--bg:light-dark(#fff,#0a0d18);--ink:light-dark(#0b0b0f,#e8ebf5);--mut:light-dark(#5b6070,#9aa1b8);--pale:light-dark(#eef2ff,#121933);--co:light-dark(#1240e0,#6f8dff);--pw:light-dark(#d9361e,#ff7a5c);--ln:light-dark(#c3c8d6,#3a4260)}}
+:root[data-theme=light]{{color-scheme:light}}:root[data-theme=dark]{{color-scheme:dark}}
+*{{box-sizing:border-box;min-width:0}}
+html{{scroll-padding-top:72px}}
+body{{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}}
+h1,h2{{font-family:"Space Grotesk",Inter,sans-serif;font-weight:600;line-height:1.05;margin:0}}
+h1{{font-size:clamp(30px,4.5vw,46px)}}
+h2{{font-size:clamp(22px,3vw,30px);margin-bottom:14px}}
+header{{background:var(--co);color:#fff;padding:22px max(4vw,16px) 20px}}
+header p{{margin:10px 0 0;max-width:70ch;opacity:.95}}
+section{{padding:26px max(4vw,16px);max-width:1240px;margin:0 auto}}
+.modes{{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 10px}}
+.modes button{{font:600 15px Inter,sans-serif;min-height:44px;padding:0 16px;border-radius:22px;border:2px solid var(--co);background:transparent;color:var(--co);cursor:pointer}}
+.modes button[aria-pressed=true]{{background:var(--co);color:#fff}}
+.modes button:focus-visible{{outline:3px solid var(--pw);outline-offset:2px}}
+.md{{margin:0 0 12px;max-width:80ch;min-height:3em}}
+.scroll{{overflow-x:auto;-webkit-overflow-scrolling:touch}}
+#sch{{display:block;width:100%;min-width:1180px;height:auto;font-family:Inter,sans-serif}}
+.zone{{fill:var(--pale)}}
+.zl{{font-size:15px;fill:var(--mut);font-weight:600}}
+.zl2{{font-size:14px;fill:var(--mut)}}
+.tapz{{fill:none;stroke:var(--mut);stroke-dasharray:6 5;stroke-width:1.5}}
+.bar{{stroke:var(--ink);stroke-width:2.5;stroke-dasharray:14 8}}
+.b rect{{fill:var(--bg);stroke:var(--ln);stroke-width:1.5}}
+.b.jack rect{{stroke-width:3;stroke:var(--ink)}}
+.b.relay rect{{stroke-dasharray:5 3}}
+.b.pi rect,.b.iso rect{{fill:var(--bg)}}
+.b text{{fill:var(--mut)}}
+.b .t{{font-size:16px;font-weight:600;fill:var(--ink)}}
+.b .s{{font-size:14px}}
+.b.on rect{{stroke:var(--co);stroke-width:3}}
+.b.on .s{{fill:var(--ink)}}
+.e{{fill:none;stroke:var(--ln);stroke-width:2;stroke-linejoin:round}}
+.e.on.d{{stroke:var(--co);stroke-width:5}}
+.e.on.p{{stroke:var(--pw);stroke-width:5}}
+.e.on.m{{stroke:var(--co);stroke-width:3.5;stroke-dasharray:8 5}}
+.e.on.c{{stroke:var(--ink);stroke-width:3}}
+.l{{font-size:14px;fill:var(--mut)}}
+.key{{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:14px;color:var(--mut);margin-top:8px}}
+.key i{{display:inline-block;width:26px;height:5px;vertical-align:middle;margin-right:6px}}
+table{{border-collapse:collapse;width:100%;font-size:15px}}
+th,td{{text-align:left;padding:8px 10px;border-bottom:1px solid var(--ln);vertical-align:top}}
+th{{font-family:"Space Grotesk",Inter,sans-serif;font-weight:600}}
+td.y{{color:var(--co);font-weight:600}}
+.grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:18px 28px}}
+.card{{background:var(--pale);padding:16px 18px;border-radius:10px}}
+.card h3{{font:600 18px "Space Grotesk",Inter,sans-serif;margin:0 0 6px}}
+.card p{{margin:0}}
+ol,ul{{padding-left:1.3em;margin:0}}
+li{{margin:0 0 8px;max-width:80ch}}
+.big{{font:600 34px "Space Grotesk",Inter,sans-serif;color:var(--co)}}
+@media(max-width:600px){{table{{font-size:13px}}.stack thead{{display:none}}.stack tr{{display:grid;padding-block:10px}}.stack td{{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}}.stack td::before{{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mut)}}.stack td:empty{{display:none}}}}
+</style>
+<script>new MutationObserver(()=>{{for(const c of document.querySelectorAll('.stack td:not([data-l])')){{let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}}}).observe(document,{{childList:true,subtree:true}})</script>
+</head>
+<body>
+<header>
+<h1>Przystawka – schemat blokowy</h1>
+<p>Całość się spina: jedno wpięcie daje napięcie, mapę z numerem gniazda, test PoE do 71 W z linkiem, testy LAN i podsłuch kamery.
+Przy rysowaniu poprawiłem dwie rzeczy: układ podsłuchu U28 stoi po stronie kabla i steruje nim Pico, a przetwornica izolowana ma 5 W zamiast 2 W.</p>
+</header>
+
+<section>
+<h2>Którędy płynie prąd i dane</h2>
+<div class="modes" role="group" aria-label="Tryb pracy">{buttons}</div>
+{descs}
+<div class="scroll"><figure style="margin:0">
+{SVG}
+<figcaption class="key"><span><i style="background:var(--pw)"></i>prąd PoE i miedź kabla</span><span><i style="background:var(--co)"></i>dane 1 Gb/s</span><span><i style="background:repeating-linear-gradient(90deg,var(--co) 0 8px,transparent 8px 13px)"></i>mapa i pomiary µA</span><span><i style="background:var(--ink)"></i>zasilanie i UART z testera</span><span>ramka przerywana = przekaźniki</span></figcaption>
+</figure></div>
+</section>
+
+<section>
+<h2>Przekaźniki w każdym trybie</h2>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Tryb</th><th>K9–K12 przelot</th><th>K1–K4 T1</th><th>K13–K18 podsłuch</th><th>Mapa GAQY</th><th>Gniazda</th></tr></thead>
+<tbody>
+<tr><td>Spoczynek, miernik</td><td>–</td><td>–</td><td>–</td><td>–</td><td>kamera na J3, zasilana ze switcha</td></tr>
+<tr><td>Testy LAN</td><td>–</td><td>–</td><td>–</td><td>–</td><td>J3 patchcordem do testera</td></tr>
+<tr><td>Mapa żył</td><td class="y">zał.</td><td>–</td><td>–</td><td class="y">zał.</td><td>tylko J1; J3 odłączone</td></tr>
+<tr><td>Test PoE</td><td class="y">zał.</td><td class="y">zał.</td><td>–</td><td>–</td><td>J3 patchcordem do testera, link przez T1</td></tr>
+<tr><td>Podsłuch</td><td class="y">zał.</td><td class="y">zał.</td><td class="y">zał.</td><td>–</td><td>kamera na J3, J5 MONITOR do testera</td></tr>
+</tbody></table></div>
+<p>Blokady sprzętowe: cewki K1–K4, K13–K18 i diody GAQY wracają do masy przez tranzystor przelotu Q10, więc żadna z tych grup nie włączy się przy zamkniętym przelocie;
+grupa Mapa jest dodatkowo zablokowana, gdy włączone K1–K4 (Q3). Obejście Q14 nie zadziała, gdy odbiornik PoE jest włączony (dioda B5819W do GP6).
+Przelotu nie otwiera się, gdy płynie prąd kamery (&gt; 10 mA z INA237).</p>
+</section>
+
+<section class="grid">
+<div class="card"><h3>Zmiana 1: U28 po stronie kabla</h3>
+<p>Strona układu T1 jest w spoczynku połączona z J3, a J3 z miedzią kabla – to nie jest strona testera. Gdyby U28 zasilało USB, barierę omijałyby styki przekaźnika.
+Dlatego U28 jest za barierą, razem z Pico, które steruje nim wprost dwiema nóżkami (GP20, GP22; protokół jak w sterowniku OpenWrt). Od testera oddziela go T3, jak każdy port sieciowy.
+Bez EEPROM-u i bez dodatkowego izolatora.</p></div>
+<div class="card"><h3>Zmiana 2: przetwornica 5 W</h3>
+<p>W podsłuchu pracuje 14 cewek przekaźników (ok. 1,5 W) i U28 (ok. 1,2 W). F0505S-2WR3 (2 W) nie wystarczy.
+Zamiast niej VRB0505S-5WR3 (C22751226, 920 szt., ok. 6 USD, stabilizowana, izolacja 1,5 kV – przy 57 V na kablu z dużym zapasem).
+Przekaźników bistabilnych (bez prądu trzymania) w magazynie JLCPCB nie ma.</p></div>
+<div class="card"><h3>Zmiana 3: nóżki Pico</h3>
+<p>GP28 (dawniej napięcie VDD dla J4) = EN_MON, przekaźniki K13–K18. GP20 i GP22 = sterowanie U28. GP21 = obejście Q14.
+Zasilanie U28 włącza ekspander (P11) – U28 nic niebezpiecznego nie włącza. Wolnych nóżek Pico już nie ma; ekspander ma 6 wolnych linii.</p></div>
+<div class="card"><h3>Płytka A i B prototypu</h3>
+<p>K13–K18 są na obu płytkach (ich styki spoczynkowe prowadzą T1 do J3 i środki do mostków). Płytka B nie ma tylko U28, T2, T3, J5 i zasilania U28.
+Jeśli coś działa tylko na B – winny podsłuch.</p></div>
+</section>
+
+<section>
+<h2>Pobór z USB testera</h2>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Tryb</th><th>Strona kabla</th><th>Z USB (sprawność 83%)</th><th>Prąd 5 V</th></tr></thead>
+<tbody>
+<tr><td>Miernik (Pico mierzy, przekaźniki w spoczynku)</td><td>0,2 W</td><td>0,25 W</td><td>0,05 A</td></tr>
+<tr><td>Mapa żył (4 cewki + 8 diod GAQY)</td><td>0,7 W</td><td>0,8 W</td><td>0,16 A</td></tr>
+<tr><td>Test PoE (8 cewek)</td><td>1,0 W</td><td>1,2 W</td><td>0,25 A</td></tr>
+<tr><td>Podsłuch (14 cewek + U28)</td><td>2,9 W</td><td>3,5 W</td><td>0,7 A</td></tr>
+</tbody></table></div>
+<p>Pi 4 daje na wszystkie porty USB razem 1,2 A – zapas jest także z pendrive'em. Obciążenie PoE (do 64 W) zasila switch, nie bateria testera.
+Podsłuch przez godzinę zabiera baterii ok. 3,5 Wh, czyli ok. 1/4 czasu pracy testera.</p>
+</section>
+
+<section>
+<h2>Strona testera</h2>
+<ul>
+<li>USB-C (C165948, rezystory CC 5,1 kΩ) → ochrona USBLC6-2SC6 → CH340C: Pi widzi port szeregowy <code>/dev/ttyUSB*</code>.</li>
+<li>Pi otwiera port → linia DTR włącza TPS22918 → przetwornica startuje → Pico wstaje w stanie bezpiecznym i melduje „gotowa”. Zamknięcie portu = przystawka bez zasilania.</li>
+<li>UART przechodzi przez ISO7721 do Pico (GP0/GP1). Masa testera i masa kabla nigdzie się nie łączą; pas ≥ 4 mm bez miedzi pod izolatorem i przetwornicą.</li>
+<li>Port sieciowy testera: patchcord do J3 (testy LAN, test PoE) albo do J5 (podsłuch). J5 jest za transformatorem T3, a port Pi ma własne transformatory.</li>
+</ul>
+</section>
+
+<section>
+<h2>Do sprawdzenia na prototypie</h2>
+<ol>
+<li>Link 1 Gb/s na 90 m przez styki przelotu, T1 i transformatory Pi, w teście PoE pod pełnym obciążeniem.</li>
+<li>Wpływ uzwojeń wiszących na J3 (T1 przez styki spoczynkowe K13–K16, T2 na stałe) na link w spoczynku – porównanie płytki A i B.</li>
+<li>Podsłuch: kamera na 100 m kabla, link po obu stronach U28, przejście LLDP i 802.1X, kopia ruchu bez strat przy strumieniu kamery.</li>
+<li>Nagrzewanie i krótkie przeciążenie rezystorów cementowych; temperatura U28 w zamkniętej obudowie.</li>
+<li>Mapa i pojemność: kabel 8,1 m do kalibracji, kabel 10 m zarobiony z rozbitą parą, z końcówką ID i bez.</li>
+<li>Rzeczywisty pobór z USB we wszystkich trybach.</li>
+</ol>
+</section>
+
+<script>
+{{
+const svg=document.getElementById('sch');
+const btns=[...document.querySelectorAll('.modes button')];
+const set=k=>{{
+  for(const b of btns)b.setAttribute('aria-pressed',b.dataset.k===k);
+  for(const p of document.querySelectorAll('.md'))p.hidden=p.dataset.k!==k;
+  for(const el of svg.querySelectorAll('[data-m]'))el.classList.toggle('on',el.dataset.m.split(' ').includes(k));
+  try{{if(location.hash.slice(1)!==k)history.replaceState(null,'','#'+k)}}catch(e){{}}
+}};
+for(const b of btns)b.addEventListener('click',()=>set(b.dataset.k));
+const start=()=>{{const h=location.hash.slice(1);set(btns.some(b=>b.dataset.k===h)?h:'poe')}};
+addEventListener('hashchange',start);
+start();
+}}
+</script>
+</body>
+</html>
+'''
+
+out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "schemat-blokowy.html")
+open(out, "w").write(PAGE)
+print(out)
