@@ -36,7 +36,7 @@ from PySide6.QtGui import QColor, QFont, QFontMetrics, QKeyEvent, QKeySequence, 
 from PySide6.QtWidgets import (
     QAbstractButton,
     QApplication, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
-    QMainWindow, QPushButton, QScrollArea, QScroller,
+    QMainWindow, QProgressBar, QPushButton, QScrollArea, QScroller,
     QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
 )
 
@@ -122,6 +122,7 @@ def log_event(msg):
 ENGINE = os.path.join(HERE, "lan_autotest.py")
 RADIO = os.path.join(HERE, "radio_autotest.py")
 ADDR = os.path.join(HERE, "adres.py")          # stały adres w sieci bez DHCP (root, --apply / --clear)
+ADDR_IDX = 7                                        # „Adres IP”
 ARP_IDX = 6                                         # „Sąsiedzi (ARP)” w planie testu LAN
 PINGER = os.path.join(HERE, "dlugi_ping.py")       # bez roota
 SPEED = os.path.join(HERE, "predkosc.py")          # bez roota
@@ -2504,6 +2505,53 @@ class TdrPage(QWidget):
             labs[2].setText(f"{m:.1f} m".replace(".", ",") if m is not None else "–")
 
 
+class DiscPage(QWidget):
+    """Etap C szukania w sieci bez DHCP: zakres, postęp, znalezione sieci. Esc przerywa (wynik zostaje)."""
+
+    def __init__(self, app):
+        super().__init__()
+        self.setObjectName("page")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        lay.addWidget(TopBar("Szukanie urządzeń", on_back=app.stop_discover))
+        body = QVBoxLayout()
+        body.setContentsMargins(18, 14, 18, 8)
+        body.setSpacing(10)
+        self.labs = []
+        for css in ("font-size:17px; font-weight:700;", f"font:15px '{MONO}';", "font-size:16px;",
+                    f"color:{MUTED}; font-size:12px;"):
+            lab = QLabel("")
+            lab.setWordWrap(True)
+            lab.setTextFormat(Qt.TextFormat.PlainText)
+            lab.setStyleSheet(css)
+            body.addWidget(lab)
+            self.labs.append(lab)
+        self.prog = QProgressBar()
+        self.prog.setRange(0, 1000)
+        self.prog.setTextVisible(False)
+        self.prog.setFixedHeight(14)
+        self.prog.setStyleSheet(f"QProgressBar {{ background:{PANEL2}; border:none; border-radius:5px; }}"
+                                f" QProgressBar::chunk {{ background:{ACCENT}; border-radius:5px; }}")
+        body.insertWidget(2, self.prog)
+        body.addStretch()
+        lay.addLayout(body, 1)
+        foot, _ = button_footer("Esc: przerwij (znalezione zostają)", ("Przerwij (Esc)", app.stop_discover))
+        lay.addWidget(foot)
+
+    def show_progress(self, m):
+        pct = float(m.get("pct") or 0)
+        self.labs[0].setText(f"Zakres {m.get('step', 1)} z {m.get('steps', 4)}: {m.get('range', '')}")
+        self.labs[1].setText(f"{pct:.1f} % całości".replace(".", ","))
+        self.prog.setValue(int(pct * 10))
+        n = int(m.get("found") or 0)
+        nets = ", ".join(m.get("nets") or [])
+        self.labs[2].setText(f"Znaleziono: {n} {'urządzenie' if n == 1 else 'urządzenia' if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14 else 'urządzeń'}"
+                             + (f"\nSieci: {nets}" if nets else ""))
+        self.labs[3].setText("Zapytania ARP z 0.0.0.0 – tester nie zajmuje żadnego adresu. Całość ok. 25 min; kończy sama, gdy każde "
+                             "urządzenie z odpowiedzią IPv6 ma już adres IPv4. Esc przerywa – wynik to, co znaleziono do tej pory.")
+
+
 TDR_ROUNDS_GUI = 5                         # tyle pomiarów robi silnik (lan_autotest.TDR_ROUNDS)
 
 
@@ -2561,13 +2609,14 @@ class App(QMainWindow):
         self.ping_page, self.speed_page, self.ping_back = PingPage(self), SpeedPage(self), None
         self.record_page, self.recordings_page = RecordPage(self), RecordingsPage(self)
         self.tdr_page, self.settings_page = TdrPage(self), ListPage(self, "Ustawienia")
+        self.disc_page, self.disc_proc = DiscPage(self), None
         self.tdr_proc, self.tdr_last, self.settings = None, None, load_settings()
         self.name_for = self.name_back = None      # zapisywany wynik i strona, na którą wrócić
         self.sending = False
         for p in (self.home, self.results_page, self.detail, self.msg, self.wifi_menu,
                   self.list_page, self.pw_page, self.name_page, self.sockets_page, self.ping_page, self.speed_page,
                   self.record_page, self.recordings_page, self.form_page, self.targets_page, self.neighbors_page,
-                  self.tdr_page, self.settings_page):
+                  self.tdr_page, self.settings_page, self.disc_page):
             self.stack.addWidget(p)
         self.kind = "lan"
         self.bg = Bg()
@@ -3039,6 +3088,10 @@ class App(QMainWindow):
     def check_link(self):
         if self.blink_proc or self.probing or self.tdr_proc:   # pomiar kabla resetuje kartę
             return
+        if self.disc_proc:                                    # szukanie dalej: wypięty kabel = koniec, wynik zostaje
+            if not self._carrier():
+                self.disc_proc.write(b"stop\n")
+            return
         up, at_home = self._carrier(), self.stack.currentWidget() is self.home
         quiet = at_home or self.record_page.running() or self.ping_page.running() or self.speed_page.running()            # długi ping sam pokazuje wypięty kabel
         if up != self.link_up:                     # ktoś jest przy testerze
@@ -3186,10 +3239,11 @@ class App(QMainWindow):
             self.neighbors_page.back_here()
             return
         if self.kind == "lan" and name == "Adres IP":
-            if not (r.get("details") or {}).get("ip"):
-                self.ask_static(r)                   # brak adresu – od razu formularz
-                return
-            self.detail.show_result(layer, name, r, hint="↑↓ przewijanie   A: stały adres   Esc: kafelki")
+            hint = ("↑↓ przewijanie   A: ustaw adres   C: szukaj dalej   Esc: kafelki" if not (r.get("details") or {}).get("ip")
+                    else "↑↓ przewijanie   A: stały adres   Esc: kafelki")
+            self.detail.show_result(layer, name, r, hint=hint)
+        elif self.kind == "lan" and name == "Serwery DHCP" and self.no_ipv4():
+            self.detail.show_result(layer, name, r, hint="↑↓ przewijanie   C: szukaj urządzeń dalej   Esc: kafelki")
         else:
             self.detail.show_result(layer, name, r)
         self.stack.setCurrentWidget(self.detail)
@@ -4031,6 +4085,63 @@ class App(QMainWindow):
         p.finished.connect(done)
         p.start("sudo", ["-n", "/usr/bin/python3", ENGINE, "--tdr"])
 
+    # --- sieć bez DHCP: szukanie dalej (etap C)
+    def no_ipv4(self):
+        r = self.results.get(ADDR_IDX) or {}
+        return self.kind == "lan" and r.get("name") == "Adres IP" and not (r.get("details") or {}).get("ip")
+
+    def start_discover(self):
+        if self.disc_proc or self.tdr_proc or self.blink_proc or self._running():
+            return
+        if not self.no_ipv4() or not self._carrier():
+            self.show_overlay("Szukanie dalej tylko w sieci bez DHCP\n(kabel wpięty, tester bez adresu)", 3500)
+            return
+        p = QProcess(self)
+        self.disc_proc, st = p, {"buf": b"", "last": None}
+        self.disc_page.show_progress({"range": "IPv6, mDNS, BACnet – kto w ogóle jest", "pct": 0})
+        self.stack.setCurrentWidget(self.disc_page)
+        log_event("szukanie dalej: start")
+
+        def on_out():
+            st["buf"] += bytes(p.readAllStandardOutput())
+            *lines, st["buf"] = st["buf"].split(b"\n")
+            for ln in lines:
+                try:
+                    m = json.loads(ln)
+                except json.JSONDecodeError:
+                    continue
+                st["last"] = m
+                if m.get("type") == "disc_progress":
+                    self.disc_page.show_progress(m)
+
+        def done(_code, _st):
+            on_out()
+            err = bytes(p.readAllStandardError()).decode(errors="replace").strip()
+            self.disc_proc = None
+            m = st["last"] or {}
+            if m.get("type") != "disc_done":
+                log_event("szukanie dalej: błąd")
+                self.go_results()
+                self.show_overlay("Szukanie nie zadziałało\n" + ("uruchom ponownie install.sh" if not err or "sudo" in err.lower()
+                                                                   else err[-80:]), 5000, danger=True)
+                return
+            log_event("szukanie dalej: " + str(m.get("ended")))          # bez adresów – dziennik jest jawny
+            r = {k: v for k, v in m.items() if k not in ("type", "ended")}
+            self.results[ADDR_IDX] = r
+            self.results_page.set_rows(self.plan, self.results)
+            self.update_state()
+            self.open_detail(ADDR_IDX)
+        p.readyReadStandardOutput.connect(on_out)
+        p.finished.connect(done)
+        p.start("sudo", ["-n", "/usr/bin/python3", ENGINE, "--discover-full"])
+
+    def stop_discover(self):
+        if self.disc_proc:
+            self.disc_proc.write(b"stop\n")
+            self.disc_page.labs[0].setText("Kończę – zbieram ostatnie odpowiedzi…")
+        else:
+            self.go_results()
+
     # --- ustawienia
     def open_settings(self):
         sp = self.settings_page
@@ -4478,6 +4589,11 @@ class App(QMainWindow):
             else:
                 return False
             return True
+        if cur is self.disc_page:
+            if k in (Qt.Key.Key_Escape, Qt.Key.Key_Backspace, Qt.Key.Key_Left):
+                self.stop_discover()
+                return True
+            return False
         if cur is self.tdr_page:
             if k in (Qt.Key.Key_Escape, Qt.Key.Key_Backspace, Qt.Key.Key_Left):
                 self.go_home()
@@ -4594,6 +4710,8 @@ class App(QMainWindow):
                 self.detail.back_cb()
             elif k == Qt.Key.Key_A and self.kind == "lan" and self.detail.bar.title.text() == "Adres IP":
                 self.ask_static(self.results.get(self.last_idx))
+            elif k == Qt.Key.Key_C and self.detail.bar.title.text() in ("Adres IP", "Serwery DHCP") and self.no_ipv4():
+                self.start_discover()
             elif k in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and self.pending_net \
                     and self.detail.back_cb == self.back_to_wifi_list:
                 self.wifi_connect_chosen()

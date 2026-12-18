@@ -49,7 +49,7 @@ Właściciel: Piotr (inżynier, elektronik-hobbysta; **nie programuje** – rozm
 | `predkosc.py` | pomiar prędkości na żądanie (klawisz T, bez roota, JSON Lines): `--internet` (Cloudflare, 4 połączenia TLS, 2 s rozpędu + 6 s pomiaru, ping pod obciążeniem), `--lan` (iperf3 do urządzenia znalezionego po porcie 5201); ekran `SpeedPage`, wyniki `~/raporty/predkosc_*.json` |
 | `nagrywanie.py` | nagrywanie ruchu z kabla (klawisz N) do `~/nagrania/*.pcap` + podsumowanie `.json`, lista, kopia na pendrive (`udisksctl`); bez roota, sam `tcpdump` przez sudo; ekrany `RecordPage`, `RecordingsPage` |
 | `battery_log.py` | cron co 5 min → `~/.local/state/lantester/battery.csv` |
-| `install.sh` | pakiety, kopiuje pliki do `/opt/lantester` (root:root 644), **sudoers tylko na dokładne polecenia**, sprawdzany `visudo -c` przed podmianą (`lan_autotest.py --stream/--blink/--tdr`, `radio_autotest.py --wifi-scan/--wifi-stream/--bt-scan`, `systemctl poweroff`), EEE off, Wi-Fi powersave off, arp_ignore/announce, trwały journal, cron baterii, baza OUI (IEEE + Wireshark). Idempotentny. |
+| `install.sh` | pakiety, kopiuje pliki do `/opt/lantester` (root:root 644), **sudoers tylko na dokładne polecenia**, sprawdzany `visudo -c` przed podmianą (`lan_autotest.py --stream/--blink/--tdr/--discover-full`, `radio_autotest.py --wifi-scan/--wifi-stream/--bt-scan`, `systemctl poweroff`), EEE off, Wi-Fi powersave off, arp_ignore/announce, trwały journal, cron baterii, baza OUI (IEEE + Wireshark). Idempotentny. |
 | `update.sh` | `git pull` + `install.sh` + automatyczny raport |
 | `report.sh` / `report_setup.sh` | raport (system, bateria, autotest LAN i Wi-Fi, skany, zrzut ekranu `grim`) → prywatne repo raportów |
 | `fix_touch.sh`, `system/goodix-5d.dts` | naprawa adresu dotyku |
@@ -139,8 +139,11 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
   (`discover_targets`: 192.168.x po 15 adresów, wybrane 10.x i 172.16–31.x po 5) – cała lista, 1000/s, ok. 14 s; znalezione sieci /24 (do 4) w całości.
   Wynik: wszystkie sieci z liczbą urządzeń, lista urządzeń, propozycja wolnego adresu w najliczniejszej → Enter = formularz. Urządzenia tylko po IPv6 =
   „adres spoza typowych”. Sprawdzone w `ip netns` na testerze (ciche urządzenia, BACnet, adres spoza listy) i w sieci Piotra (bez własnego adresu
-  41 urządzeń w 18 s, 19 z nich odpowiedziało na mDNS). Do zrobienia (plan uzgodniony): etap C – pełne przeszukanie zakresów na żądanie, skan usług
-  (WWW z tytułem strony, Modbus 502, BACnet, SNMP), „sieć zamknięta” na szaro zamiast czerwonych kafelków bramy/internetu.
+  41 urządzeń w 18 s, 19 z nich odpowiedziało na mDNS). Kafelek Adres IP bez adresu: Enter = szczegóły (sieci, propozycja, urządzenia), A = formularz.
+  **Etap C** (`--discover-full`, klawisz C w szczegółach Adres IP i Serwery DHCP, tylko bez adresu): po kolei 192.168/16, 169.254/16, 10.x.x po 5
+  typowych adresów, 172.16/12 (ok. 25 min), ekran `DiscPage` z postępem; Esc / wypięty kabel = „stop” na wejściu silnika (wynik zostaje); sam kończy,
+  gdy każdy MAC z odpowiedzią IPv6 ma adres IPv4. Wynik zastępuje kafelek Adres IP. 10/8 w całości (4,5 h) pominięte. Sprawdzone w `ip netns`.
+  Do zrobienia: skan usług (WWW z tytułem strony, Modbus 502, BACnet, SNMP), „sieć zamknięta” na szaro zamiast czerwonych kafelków bramy/internetu.
 - **Serwery DHCP**: własna sonda (`dhcp_probe`, bez nmap) – zawsze 3 zapytania DISCOVER z prawdziwym MAC (5, gdy cisza), rosnące
   `secs`, serwer = para (server-id, MAC). Sprawdzone na Netis + MikroTik w jednej sieci (2026-12-12).
 - **Internet**: adres zewnętrzny z Cloudflare (DNS CH TXT `whoami.cloudflare` @1.1.1.1, zapas HTTP `/cdn-cgi/trace`), operator z Team Cymru

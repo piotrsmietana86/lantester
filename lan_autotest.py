@@ -1290,7 +1290,7 @@ def _ping6_all(ifname, count=3):
         s.close()
 
 
-def discover(ifname, targets=None, pps=DISCOVER_PPS, tail=2.0, calls=True):
+def discover(ifname, targets=None, pps=DISCOVER_PPS, tail=2.0, calls=True, progress=None, stop_ev=None):
     """Szuka urządzeń bez własnego adresu IPv4. Zwraca {mac: {"ips": set, "how": set}}."""
     mac = _mac_of(ifname)
     if len(mac) != 6:
@@ -1353,6 +1353,11 @@ def discover(ifname, targets=None, pps=DISCOVER_PPS, tail=2.0, calls=True):
                     pass
         gap, t0 = 1.0 / pps, time.monotonic()
         for i, ip in enumerate(targets):
+            if i % 500 == 0:
+                if stop_ev is not None and stop_ev.is_set():
+                    break
+                if progress and i % 5000 == 0:
+                    progress(i, found)
             try:
                 tx.send(_arp_probe(mac, ip))
             except OSError:
@@ -1412,63 +1417,121 @@ def propose_found(order, asked=None):
             "free": free, "prefix": prefix, "gateway": gws[0] if gws else None}
 
 
+def _merge(found, more):
+    for m, d in more.items():
+        e = found.setdefault(m, {"ips": set(), "how": set()})
+        e["ips"] |= d["ips"]
+        e["how"] |= d["how"]
+
+
+def sweep_found(ifname, found, swept, limit=4):
+    """Znalezione sieci /24 (bez 169.254) przegląda w całości – 254 adresy, ok. 0,3 s każda. Zwraca liczbę adresów."""
+    nets = sorted({ip.rsplit(".", 1)[0] for d in found.values() for ip in d["ips"] if not ip.startswith("169.254.")} - swept)
+    full = [f"{b}.{h}" for b in nets[:limit] for h in range(1, 255)]
+    if full:
+        _merge(found, discover(ifname, full, tail=1.0, calls=False))
+        swept.update(nets[:limit])
+    return len(full)
+
+
+def address_result(found, ifname, how, sent=None, asked=None):
+    """Wynik kafelka Adres IP bez adresu: znalezione sieci, propozycja, urządzenia, opis szukania."""
+    det = {"note": "brak odpowiedzi serwera DHCP – w sieci bez DHCP ustaw stały adres (A w szczegółach)"}
+    order, hosts, v6_only = found_summary(found, sent, asked)
+    prop = propose_found(order, asked)
+    if prop:
+        prop["ip"] = first_free(prop["free"], ifname)
+    if v6_only:
+        how += (f" {v6_only} {_pl(v6_only, 'urządzenie odpowiedziało', 'urządzenia odpowiedziały', 'urządzeń odpowiedziało')} "
+                "tylko po IPv6 – adres IPv4 spoza przeszukanych zakresów (C: szukaj dalej).")
+    if len(order) > 1:
+        how += " Kilka adresacji w jednym segmencie – propozycja w najliczniejszej."
+    det["found_note"] = how
+    if hosts:
+        det["found"] = hosts
+    first = ("heard_nets", "proposal", "proposal_gw", "found", "found_note", "note")
+    if prop:
+        det["heard_nets"] = prop["nets"]
+        det["proposal_gw"] = prop["gateway"] or "brak (sieć zamknięta?)"
+        if prop["ip"]:
+            det["proposal"] = f"{prop['ip']}/{prop['prefix']}"
+        summary = f"brak adresu IPv4 · znaleziono sieć {prop['nets'][0].split(' ')[0]}"
+    elif v6_only:
+        det["heard_nets"] = f"{v6_only} {_pl(v6_only, 'urządzenie', 'urządzenia', 'urządzeń')} tylko po IPv6, adresu IPv4 nie znaleziono"
+        summary = f"brak adresu IPv4 · {v6_only} urz. bez znanej adresacji"
+    else:
+        det["heard_nets"] = "nikt nie odpowiedział – ani na nasłuchu, ani na pytania"
+        summary = "brak adresu IPv4 na " + ifname
+    return Result("L3", "Adres IP", FAIL, summary, {k: det[k] for k in first if k in det})
+
+
+# Etap C (2026-12-18, na żądanie: C w szczegółach DHCP / Adres IP): całe zakresy prywatne, po kolei, z postępem.
+# Koniec: wszystkie zakresy, „stop” na wejściu albo gdy każde urządzenie z odpowiedzią IPv6 ma już adres IPv4.
+FULL_RANGES = (
+    ("192.168.x.x – całość", 256 * 254, lambda: (f"192.168.{b}.{h}" for b in range(256) for h in range(1, 255))),
+    ("169.254.x.x – adresy awaryjne", 256 * 254, lambda: (f"169.254.{b}.{h}" for b in range(256) for h in range(1, 255))),
+    ("10.x.x.x – typowe adresy w każdej sieci", 65536 * len(DISCOVER_HOSTS_BIG),
+     lambda: (f"10.{a}.{b}.{h}" for a in range(256) for b in range(256) for h in DISCOVER_HOSTS_BIG)),
+    ("172.16–31.x.x – całość", 16 * 256 * 254,
+     lambda: (f"172.{a}.{b}.{h}" for a in range(16, 32) for b in range(256) for h in range(1, 255))),
+)
+
+
+def discover_full(ifname, emit, stop_ev):
+    t0 = time.monotonic()
+    found = discover(ifname, [], tail=2.0)                  # IPv6, mDNS, BACnet – kto w ogóle jest
+    v6 = {m for m, d in found.items() if not d["ips"]}
+    swept, done_n, ended, searched = set(), 0, "wszystkie zakresy przeszukane", []
+    total = sum(n for _, n, _ in FULL_RANGES)
+    for k, (name, n, gen) in enumerate(FULL_RANGES):
+        if stop_ev.is_set():
+            ended = "przerwane"
+            break
+
+        def prog(i, f, name=name, base=done_n, k=k):
+            both = list(found.items()) + list(f.items())
+            ips = {ip for _, d in both for ip in d["ips"]}
+            emit({"type": "disc_progress", "range": name, "step": k + 1, "steps": len(FULL_RANGES),
+                  "pct": round(100 * (base + i) / total, 1), "found": len({m for m, d in both if d["ips"]}),
+                  "nets": sorted({_net_of(ip)[0] for ip in ips})[:4]})
+        prog(0, found)
+        searched.append(name)
+        _merge(found, discover(ifname, gen(), tail=1.0, calls=False, progress=prog, stop_ev=stop_ev))
+        sweep_found(ifname, found, swept, limit=8)
+        done_n += n
+        if v6 and all(found[m]["ips"] for m in v6):
+            ended = "każde urządzenie z IPv6 ma już adres IPv4"
+            break
+    else:
+        if stop_ev.is_set():
+            ended = "przerwane"
+    mins = (time.monotonic() - t0) / 60
+    how = ("Szukanie dalej (C): " + (", ".join(searched) or "–") + f" · {_n(mins, 0)} min, {ended}. "
+           "Zapytania ARP z 0.0.0.0, ping IPv6 do wszystkich, mDNS, BACnet. 10.x.x.x w całości (ok. 4,5 h) – nie przeszukiwane.")
+    r = address_result(found, ifname, how)
+    r.short = shorten(r)
+    emit({"type": "disc_done", "ended": ended, **asdict(r)})
+
+
 def t_address(ctx):
     if not ctx.ip:
-        det = {"note": "brak odpowiedzi serwera DHCP – w sieci bez DHCP ustaw stały adres (Enter na tym kafelku)"}
         try:
             sent, asked = listen_ipv4(ctx.ifname, LISTEN_NOIP_S)
         except OSError:
             sent, asked = {}, {}
         if re.search(r"inet \d", run(["ip", "-4", "-o", "addr", "show", "dev", ctx.ifname])[1]):
-            return Result("L3", "Adres IP", WARN, "adres pojawił się dopiero po teście – powtórz test", det)
+            return Result("L3", "Adres IP", WARN, "adres pojawił się dopiero po teście – powtórz test", {})
+        heard = f" Wcześniej {LISTEN_NOIP_S} s nasłuchu: " + (f"słychać {len(sent)} adr." if sent else "cisza") + "."
         try:
             t0 = time.monotonic()
             targets = discover_targets()
             found = discover(ctx.ifname, targets)
-            # znaleziona sieć /24 → cała (254 adresy, ok. 0,3 s); najwyżej 4 sieci
-            nets = sorted({ip.rsplit(".", 1)[0] for d in found.values() for ip in d["ips"] if not ip.startswith("169.254.")})
-            full = [f"{b}.{h}" for b in nets[:4] for h in range(1, 255)]
-            if full:
-                for m, d in discover(ctx.ifname, full, tail=1.0, calls=False).items():
-                    e = found.setdefault(m, {"ips": set(), "how": set()})
-                    e["ips"] |= d["ips"]
-                    e["how"] |= d["how"]
-                targets = targets + full
-            took = time.monotonic() - t0
+            n = len(targets) + sweep_found(ctx.ifname, found, set())
+            how = (f"{n} typowych adresów (192.168.x, 10.x, 172.16–31.x; znalezione sieci /24 w całości) zapytaniami ARP z 0.0.0.0, "
+                   f"ping IPv6 do wszystkich, mDNS, BACnet · {_n(time.monotonic() - t0, 0)} s." + heard)
         except OSError as e:
-            found, took, targets = {}, 0, []
-            det["found_note"] = f"szukanie się nie udało: {e}"
-        order, hosts, v6_only = found_summary(found, sent, asked)
-        prop = propose_found(order, asked)
-        if prop:
-            prop["ip"] = first_free(prop["free"], ctx.ifname)
-        if targets:
-            how = (f"{len(targets)} typowych adresów (192.168.x, 10.x, 172.16–31.x; znalezione sieci /24 w całości) zapytaniami ARP z 0.0.0.0, "
-                   f"ping IPv6 do wszystkich, mDNS, BACnet · {_n(took, 0)} s. Wcześniej {LISTEN_NOIP_S} s nasłuchu: "
-                   + (f"słychać {len(sent)} adr." if sent else "cisza") + ".")
-            if v6_only:
-                how += (f" {v6_only} {_pl(v6_only, 'urządzenie odpowiedziało', 'urządzenia odpowiedziały', 'urządzeń odpowiedziało')} "
-                        "tylko po IPv6 – adres IPv4 spoza typowych zakresów (pełne przeszukanie jeszcze nie zrobione).")
-            if len(order) > 1:
-                how += " Kilka adresacji w jednym segmencie – propozycja w najliczniejszej."
-            det["found_note"] = how
-        if hosts:
-            det["found"] = hosts
-        first = ("heard_nets", "proposal", "proposal_gw", "found", "found_note", "note")
-        if prop:
-            det["heard_nets"] = prop["nets"]
-            det["proposal_gw"] = prop["gateway"] or "brak (sieć zamknięta?)"
-            if prop["ip"]:
-                det["proposal"] = f"{prop['ip']}/{prop['prefix']}"
-            det = {k: det[k] for k in first if k in det}
-            return Result("L3", "Adres IP", FAIL, f"brak adresu IPv4 · znaleziono sieć {prop['nets'][0].split(' ')[0]}", det)
-        if v6_only:
-            det["heard_nets"] = f"{v6_only} {_pl(v6_only, 'urządzenie', 'urządzenia', 'urządzeń')} tylko po IPv6, adresu IPv4 nie znaleziono"
-            det = {k: det[k] for k in first if k in det}
-            return Result("L3", "Adres IP", FAIL, f"brak adresu IPv4 · {v6_only} urz. bez znanej adresacji", det)
-        det["heard_nets"] = "nikt nie odpowiedział – ani na nasłuchu, ani na pytania"
-        det = {k: det[k] for k in first if k in det}
-        return Result("L3", "Adres IP", FAIL, "brak adresu IPv4 na " + ctx.ifname, det)
+            found, how = {}, f"szukanie się nie udało: {e}." + heard
+        return address_result(found, ctx.ifname, how, sent, asked)
     o = ctx.dhcp_opts
     det = {"ip": ctx.ip, "prefix": ctx.prefix, "gateway": ctx.gateway, "dns": ctx.dns,
            "dhcp_server": o.get("dhcp_server_identifier"),
@@ -1972,10 +2035,10 @@ def shorten(r):
         hn = d.get("heard_nets")
         if isinstance(hn, list) and hn:
             net, _, cnt = str(hn[0]).partition(" · ")
-            return f"brak adresu IP\nznaleziono sieć\n{net}\n{cnt}\nEnter: ustaw adres"
+            return f"brak adresu IP\nznaleziono sieć\n{net}\n{cnt}\nEnter: propozycja"
         if "tylko po IPv6" in str(hn):
-            return "brak adresu IP\n" + str(hn).split(" tylko")[0] + "\ntylko po IPv6\nEnter: ustaw adres"
-        return "brak adresu IP\nnikt nie odpowiada\nEnter: ustaw adres"
+            return "brak adresu IP\n" + str(hn).split(" tylko")[0] + "\ntylko po IPv6\nC: szukaj dalej"
+        return "brak adresu IP\nnikt nie odpowiada\nC: szukaj dalej"
     if r.summary.startswith("brak bramy domy"):
         return "brak bramy"
     if r.status == SKIP or (r.status == FAIL and not d):
@@ -2256,6 +2319,8 @@ def main():
     ap.add_argument("--blink", action="store_true",
                     help="mrugaj diodą portu w switchu (link wł./wył.), Enter po „stop” kończy")
     ap.add_argument("--tdr", action="store_true", help="pomiar kabla bez linku (długość, przerwy, zwarcia)")
+    ap.add_argument("--discover-full", action="store_true",
+                    help="sieć bez DHCP: szukanie urządzeń w całych zakresach prywatnych (linia „stop” na wejściu przerywa)")
     ap.add_argument("--lldp-wait", type=int, default=LLDP_WAIT_S,
                     help=f"ile sekund czekać na LLDP (domyślnie {LLDP_WAIT_S})")
     args = ap.parse_args()
@@ -2273,6 +2338,17 @@ def main():
         return
     if args.tdr:
         tdr(args.interface, out)
+        return
+    if args.discover_full:
+        stop_ev = threading.Event()
+
+        def watch_stdin():
+            for line in sys.stdin:
+                if line.strip() == "stop":
+                    stop_ev.set()
+                    return
+        threading.Thread(target=watch_stdin, daemon=True).start()
+        discover_full(args.interface, out, stop_ev)
         return
 
     if args.stream:
