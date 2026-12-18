@@ -221,6 +221,8 @@ Pełny opis: `docs/przystawka/specyfikacja.md` i `docs/przystawka/projekt-elektr
   grupa Mapa na GAQY210S, 4 × INA237, wybór klasy 8/6/4, BAV199, ochrona ESD żył do doboru.
   (`POST jlcpcb.com/api/overseas-pcb-order/v1/shoppingCart/smtGood/selectSmtComponentList`, `{"keyword":…}`); jlcsearch.tscircuit.com gubi części.
 - Do sprawdzenia na prototypie: nagrzewanie i przeciążenie rezystorów cementowych (karta katalogowa), kalibracja długości kablem 8,1 m.
+- **LLDP z prośbą o moc** (decyzja Piotra 2026-12-18, `przeglad-2026-12-18.md` 8c): wyjątek od „lldpd tylko słucha” – tylko w teście PoE przystawki,
+  gdy switch mówi LLDP i przydział sprzętowy jest za mały; własny nadajnik w silniku przystawki, minimum TLV (bez nazwy i opisu), TTL 20 s, na koniec TTL 0.
 - **Ładowanie testera z PoE – odrzucone** (decyzja Piotra 2026-12-17): moduł PD (np. Ag5405) na złączu PoE Pi + luty do VBUS USB-C dawałby tylko
   „jest PoE / nie ma”, a zabrałby J4. Zostaje pełna przystawka: kabel w WEJŚCIE, patchcord z WYJŚCIA do portu testera = wszystkie testy bez przepinania
   (po kolei). **Od 2026-12-18 (decyzja Piotra): transformator 802.3bt T1 (H2415G) na płytce** – test PoE do 71 W idzie razem z linkiem 1 Gb/s

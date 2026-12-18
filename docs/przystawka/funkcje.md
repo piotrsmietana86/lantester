@@ -36,7 +36,7 @@ switch może odciąć port. Moc po stronie switcha tester pokazuje jako wyliczen
 | Nierówny prąd w żyłach pary (4 × INA237) | „żyła 2 niesie 30% mniej niż żyła 1 – zły styk” | S |
 | Podtrzymanie zasilania przy małym poborze | stałe lekkie obciążenie 750 Ω, obserwacja przez dowolny czas | S |
 | Każdy test PoE razem z linkiem 1 Gb/s, do 71 W (transformator T1 na płytce) | „pod obciążeniem 64 W link 1000, bez błędów, prędkość 930 Mb/s” – wykrywa porty, które przy obciążeniu gubią pakiety | P (link na 90 m przez dwa transformatory) |
-| Zapotrzebowanie mocy przez LLDP (switche, które dają 25,5 W dopiero po LLDP, np. część Cisco) | sprzętowo możliwe: link działa w czasie testu PoE | S, ale wymaga zmiany decyzji „lldpd tylko słucha” |
+| Zapotrzebowanie mocy przez LLDP (switche, które dają 25,5 W dopiero po LLDP, np. część Cisco) | sprzętowo możliwe: link działa w czasie testu PoE | S – decyzja Piotra 2026-12-18: tester prosi o moc w LLDP tylko w czasie testu PoE i tylko gdy trzeba, minimum ramek (przegląd, 8c) |
 | PoE pasywne 12/24/48 V pod obciążeniem (obejście Q14) | „zasilacz 24 V utrzymał 18 W, spadek 1,1 V” – obciążenie rośnie do spadku 10% albo do 90% wpisanej mocy zasilacza; najwyżej ok. 5,6 W przy 12 V, 22 W przy 24 V, 64 W przy 48 V | S |
 | Celowe przeciążenie (czy switch ma działające zabezpieczenie) | – | N: świadomie nie robimy, obciążenie nigdy nie przekracza przydziału |
 
