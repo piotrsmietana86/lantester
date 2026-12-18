@@ -41,6 +41,7 @@ Rzeczy, których nie da się zrobić zdalnie. Dopisywać na bieżąco, zrobione 
   4. Plus: ogniwo → **VIN+**, **VIN−** → wejście „+” baterii w module UPS (przewód ≥ 0,5 mm², krótko). Minus ogniwa bez zmian.
   5. Logika: VCC → pin 1 (3,3 V), GND → pin 6, SDA → pin 3, SCL → pin 5. Alert nie podłączać. Adres 0x40 (wolny na szynie).
   6. Zaizolować (koszulka termokurczliwa), podłączyć ogniwo, włączyć. Zdalnie sprawdzę `i2cdetect` (0x40, bez 0x36) i odczyt.
+  Rysunek: `docs/ina260-polaczenia.png`.
   Potem: nowy kod baterii (procent z napięcia wg tabeli z dotychczasowych rozładowań, a po pierwszym pełnym cyklu – z ładunku), cykl uczący.
 
 ## Czytnik linii papilarnych (odblokowanie ekranu i Ctrl+Q)
