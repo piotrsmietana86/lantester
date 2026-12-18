@@ -37,7 +37,7 @@ switch może odciąć port. Moc po stronie switcha tester pokazuje jako wyliczen
 | Podtrzymanie zasilania przy małym poborze | stałe lekkie obciążenie 750 Ω, obserwacja przez dowolny czas | S |
 | Każdy test PoE razem z linkiem 1 Gb/s, do 71 W (transformator T1 na płytce) | „pod obciążeniem 64 W link 1000, bez błędów, prędkość 930 Mb/s” – wykrywa porty, które przy obciążeniu gubią pakiety | P (link na 90 m przez dwa transformatory) |
 | Zapotrzebowanie mocy przez LLDP (switche, które dają 25,5 W dopiero po LLDP, np. część Cisco) | sprzętowo możliwe: link działa w czasie testu PoE | S – decyzja Piotra 2026-12-18: tester prosi o moc w LLDP tylko w czasie testu PoE i tylko gdy trzeba, minimum ramek (przegląd, 8c) |
-| PoE pasywne 12/24/48 V pod obciążeniem (obejście Q14) | „zasilacz 24 V utrzymał 18 W, spadek 1,1 V” – obciążenie rośnie do spadku 10% albo do 90% wpisanej mocy zasilacza; najwyżej ok. 5,6 W przy 12 V, 22 W przy 24 V, 64 W przy 48 V | S |
+| PoE pasywne 12/24/48 V pod obciążeniem (obejście Q14) | „zasilacz 24 V utrzymał 18 W, spadek 1,1 V” – obciążenie rośnie do spadku 10% albo do 90% wpisanej mocy zasilacza; najwyżej ok. 5,6 W przy 12 V, 22 W przy 24 V, ok. 55 W przy 48 V (do 1,2 A na środek uzwojenia T1 – przegląd 8i) | S |
 | Test zabezpieczenia portu: celowe przeciążenie do 130% przydziału, krokami po 150 ms (osobny test, po ostrzeżeniu; przegląd 8d) | „odciął przy 28,4 W po 62 ms, wrócił po 5 s” / „nie odciął do 33 W” | S (przy klasie 8 wynik może być niejednoznaczny) |
 
 ## C. Miernik w linii (kamera / AP na WYJŚCIU, przelot zwarty)
@@ -49,7 +49,7 @@ switch może odciąć port. Moc po stronie switcha tester pokazuje jako wyliczen
 | Restarty urządzenia lub odcięcia przez switch | „3 przerwy zasilania w 2 h” (jak długi ping, ale dla zasilania) | S |
 | Klasa, o którą prosi urządzenie, i liczba zdarzeń klasyfikacji ze switcha | „kamera prosi o klasę 4, switch dał 2 zdarzenia = 25,5 W” | P: prądy klasyfikacji to 1–44 mA przez kilkadziesiąt ms; INA237 przy najkrótszym czasie pomiaru powinien je zobaczyć |
 | Zapas mocy: pobór względem przydziału | „kamera bierze 6,3 z 12,95 W” | S |
-| Ruch sieciowy urządzenia (podsłuch, gniazdo MONITOR – przegląd 8g) | „kamera 192.168.x.x (Hikvision), 6,2 Mb/s do NVR, chmura: nie, 0 strat”; nagranie do pliku; ruch razem z wykresem poboru | P (od serii 1, na jednej z dwóch płytek prototypu) |
+| Ruch sieciowy urządzenia (podsłuch, gniazdo MONITOR – przegląd 8g) | „kamera 192.168.x.x (Hikvision), 6,2 Mb/s do NVR, chmura: nie, 0 strat”; nagranie do pliku; ruch razem z wykresem poboru | P (od serii 1, na jednej z dwóch płytek prototypu). Wypięcie USB albo zamknięcie programu w czasie podsłuchu: kamera traci zasilanie na kilka ms i link na ok. 3 s – część kamer się zrestartuje (8i) |
 
 ## D. Kabel bez zasilania: mapa żył (z końcówką ID na drugim końcu)
 

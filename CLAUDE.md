@@ -207,13 +207,19 @@ Pełny opis: `docs/przystawka/specyfikacja.md` i `docs/przystawka/projekt-elektr
   z RJ45 i 4 portami USB (wszystkie wolne z zewnątrz; zajęte tylko USB-C zasilania i micro HDMI ekranu): krótki kabel USB + krótki patchcord do
   portu testera. GPIO i UART-y Pi zostają wolne (R503, transoptor GPIO17), miernik baterii zostaje na pinach 1/3/5/6. J4 (odczepy PoE Pi) usunięte
   2026-12-18: zastąpił je transformator 802.3bt na płytce. Pierwsza seria: 24 końcówki ID.
-- **Serie** (plan Piotra 2026-12-18): 2 szt. prototyp, 2 szt. poprawki, 10 szt.; szacunek razem ok. 10 tys. zł z VAT (ok. 1000 zł/szt. końcowej serii,
-  sama seria 10 szt. ok. 550–600 zł/szt.). **Podsłuch ruchu w trybie miernika od 1. serii** (decyzja Piotra
+- **Serie** (plan Piotra 2026-12-18): 2 szt. prototyp, 2 szt. poprawki, 10 szt.; szacunek razem ok. 11–12 tys. zł z VAT (po inspekcji 8i; ok. 1100–1200 zł/szt.
+  końcowej serii, sama seria 10 szt. ok. 640–690 zł/szt.; części ok. 102 USD z podsłuchem, 86 USD bez). **Podsłuch ruchu w trybie miernika od 1. serii** (decyzja Piotra
   2026-12-18, przegląd 8g): RTL8367SC + T2 + gniazdo MONITOR do portu testera, część wyłączalna; prototyp: 1 płytka z podsłuchem, 1 bez.
   Schemat blokowy: `docs/przystawka/schemat-blokowy.html` (generuje `schemat-blokowy.py`; artefakt claude.ai bcf6cacd-30de-49ba-9cb4-5a3b0a8b7e4a):
-  U28 po stronie kabla, sterowany z Pico (SMI), przetwornica izolowana 5 W VRB0505S-5WR3, K13–K18 przekaźniki podsłuchu (przegląd 8h).
+  U28 po stronie kabla, sterowany z Pico (SMI), przetwornica izolowana 5 W VRB0505S-5WR3, K13–K22 przekaźniki podsłuchu (przegląd 8h, 8i).
+- **Inspekcja schematu blokowego** (2026-12-18, przegląd 8i) – poprawki, nie cofać: INA237 na osobnej masie pomiarowej (B0505S-1WR3 + HT7533-1,
+  I²C przez ISO1540, masa INA kotwiczona przez BAS70-06 + 2 × GAQY do niższej z żył 1/4, GP16) – na wspólnej masie wejścia INA schodziły do −0,74 V
+  (test PoE) i −4,3 V (miernik), a granica to −0,3 V; stara kotwica 200 kΩ usunięta. T2 dołączany do J3 przez K19–K22 (wyłączony U28 psuł link).
+  Inwerter DTR# (74LVC1G04), nadzorca MAX810M → OE bufora obciążenia (przekaźniki nie mogą puszczać pod prądem), GAQY na ekranie (tylko mapa).
+  PoE pasywne 48 V: najwyżej 1,2 A na środek T1 (ok. 55 W). Podsłuch: ok. 0,87 A z USB, bateria testera ok. −40%; zanik zasilania = kamera
+  traci PoE na kilka ms i link na ok. 3 s.
 - Główne decyzje (nie cofać bez powodu): Pico (RP2040) jako moduł za barierą izolacji (ISO7721 + przetwornica 2 W); dwa gniazda WEJŚCIE/WYJŚCIE
-  z przekaźnikami przelotowymi (styki spoczynkowe = zwykły kabel); boczniki w żyłach 1,2,4,5 + 2× INA228 wspólne dla trybu miernika i testu PoE;
+  z przekaźnikami przelotowymi (styki spoczynkowe = zwykły kabel); boczniki w żyłach 1,2,4,5 + 4× INA237 (8i: osobna masa) wspólne dla trybu miernika i testu PoE;
   TPS2372-4 zawsze prosi o klasę 8 i odczytuje przydział z TPH/TPL/BT; obciążenie 5 stopni rezystorów cementowych (800/400/200/100/50 Ω),
   do 90% przydziału przez ok. 1 s; mapa żył przez 2× 74HC4067 i 2× ADS1115, końcówki ID 10–300 kΩ (512 numerów z sumą kontrolną);
   rzeczy niebezpieczne po zawieszeniu programu tylko na nóżkach Pico; płytka 4-warstwowa, tory par 100 Ω, pas izolacji ≥ 4 mm.

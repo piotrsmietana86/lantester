@@ -7,28 +7,29 @@ import html, os
 B = [
  ("j1", 20,130,120,140, ["J1 WEJŚCIE","kabel ze ściany","(od switcha)","ochrona ESD"], "rest lan map poe tap", "jack"),
  ("sh", 165,130,155,140, ["Boczniki 50 mΩ","w żyłach 1, 2, 4, 5","4 × INA237","prąd każdej żyły"], "rest lan poe tap", ""),
+ ("ina", 165,320,155,195, ["Masa INA","osobna, izolowana:","B0505S + HT7533,","I²C przez ISO1540;","kotwica: niższa","z żył 1 i 4","(BAS70-06, GAQY)","GP16 EN_ANCHOR"], "rest lan poe tap", "iso"),
  ("k9", 375,130,155,140, ["K9–K12 przelot","bez zasilania =","zwykły kabel","GP19 EN_BYP"], "map poe tap", "relay"),
  ("k1", 560,130,135,140, ["K1–K4","dołącza T1","do żył WEJŚCIA","GP2 EN_POE"], "poe tap", "relay"),
  ("t1", 725,130,145,140, ["T1 H2415G","802.3bt, 4 pary","dane przechodzą,","prąd ze środków"], "poe tap", ""),
  ("k13", 905,130,155,140, ["K13–K16","strona układu T1:","J3 albo U28","GP28 EN_MON"], "tap", "relay"),
+ ("k19", 1370,315,115,105, ["K19–K22","T2 do J3","tylko przy","podsłuchu"], "tap", "relay"),
  ("j3", 1370,130,115,140, ["J3 WYJŚCIE","kamera albo","patchcord","do testera; ESD"], "rest lan poe tap", "jack"),
  ("pas", 375,320,165,95, ["Pomiar napięcia","8 × 2,2 MΩ → ADS1115","±85 V, zawsze"], "rest lan map poe tap", ""),
- ("anc", 375,445,165,80, ["Kotwica masy","200 kΩ + BAS70-06"], "rest lan poe tap", ""),
  ("k17", 725,320,145,100, ["K17–K18","środki uzwojeń:","mostki albo T2"], "tap", "relay"),
  ("u28", 1090,320,150,130, ["U28 RTL8367SC","switch 3 porty","z kopią ruchu","SMI: GP20, GP22"], "tap", ""),
- ("t2", 1270,320,80,100, ["T2","H2415G"], "tap", ""),
+ ("t2", 1260,320,80,100, ["T2","H2415G"], "tap", ""),
  ("br", 725,500,145,70, ["BR1, BR2","mostki Schottky"], "poe", ""),
- ("t3", 1270,500,80,70, ["T3","1 Gb/s"], "tap", ""),
+ ("t3", 1260,500,80,70, ["T3","1 Gb/s"], "tap", ""),
  ("j5", 1370,495,115,80, ["J5 MONITOR","do portu testera"], "tap", "jack"),
  ("tps", 725,615,145,120, ["TPS2373-4","odbiornik PoE","klasa 8 / 6 / 4","GP6 DEN, wyniki","→ GP12–GP15"], "poe", ""),
- ("load", 905,615,165,120, ["Obciążenie","750/390/200/100/50 Ω","Q5–Q9 + obejście Q14","GP7–GP11, GP21","przez bufor 5 V"], "poe", ""),
- ("gaq", 375,770,170,100, ["Grupa Mapa","9,4 kΩ przy żyle","8 × GAQY210S","GP3 EN_MAP"], "map", "relay"),
+ ("load", 905,615,175,140, ["Obciążenie","750/390/200/100/50 Ω","Q5–Q9 + obejście Q14","GP7–GP11, GP21,","bufor 5 V; nadzorca","MAX810M go odcina"], "poe", ""),
+ ("gaq", 375,770,170,100, ["Grupa Mapa","9,4 kΩ przy żyle","9 × GAQY210S","(z ekranem SH)"], "map", "relay"),
  ("mux", 575,770,165,100, ["2 × 74HC4067","źródło 2,5 V / masa","wzorce 100 kΩ, 1 nF","adresy z TCA9535"], "map", ""),
  ("mes", 770,770,200,100, ["2 × ADS1115","+ komparator → GP17","rezystancja: mapa, ID","pojemność: długość, pary"], "map", ""),
- ("pico", 1100,615,185,255, ["Pico RP2040","I²C GP4/5: INA237 × 4,","ADS1115 × 3, TCA9535","UART GP0/1 → ISO7721","GP16 alarm prądu","GP26 temp. rezystorów","GP27 wzorce mapy","zawieszenie programu =","wszystko się wyłącza"], "rest lan map poe tap", "mcu"),
+ ("pico", 1100,615,185,255, ["Pico RP2040","I²C GP4/5: ADS1115 × 3,","TCA9535; INA237 × 4","przez ISO1540","UART GP0/1 → ISO7721","GP16 kotwica masy INA","GP3 Mapa, GP26 temp.","zawieszenie programu =","wszystko się wyłącza"], "rest lan map poe tap", "mcu"),
  ("pi", 20,925,250,75, ["Tester: Raspberry Pi 4","USB + port eth0"], "rest lan map poe tap", "pi"),
  ("usb", 320,925,185,75, ["USB-C + CH340C","USB → UART, USBLC6"], "rest lan map poe tap", "pi"),
- ("sw", 545,925,175,75, ["TPS22918","włącza linia DTR"], "rest lan map poe tap", "pi"),
+ ("sw", 545,925,175,75, ["TPS22918","włącza DTR# (inwerter)"], "rest lan map poe tap", "pi"),
  ("conv", 770,880,190,120, ["VRB0505S-5WR3","przetwornica 5 W","izolowana 1,5 kV","→ 5 V strony kabla"], "rest lan map poe tap", "iso"),
  ("iso", 1100,880,185,120, ["ISO7721","UART przez","barierę izolacji"], "rest lan map poe tap", "iso"),
 ]
@@ -43,19 +44,21 @@ E = [
  ([(530,200),(560,200)], "poe tap", "p", None),
  ([(695,200),(725,200)], "poe tap", "p", None),
  ([(870,200),(905,200)], "poe tap", "d", None),
- ([(1060,200),(1370,200)], "poe", "d", (1110,192,"spoczynek: T1 → J3")),
+ ([(1060,200),(1370,200)], "poe", "d", (1110,192,"styki spoczynkowe: T1 → J3")),
  ([(982,270),(982,385),(1090,385)], "tap", "d", (990,300,"podsłuch: T1 → U28")),
  ([(797,270),(797,320)], "poe tap", "p", (805,300,"środki")),
  ([(797,420),(797,500)], "poe", "p", None),
- ([(870,395),(1050,395),(1050,475),(1310,475),(1310,420)], "tap", "p", (1180,493,"PoE do kamery przez T2")),
+ ([(870,395),(1050,395),(1050,475),(1300,475),(1300,420)], "tap", "p", (1180,493,"PoE do kamery przez T2")),
  ([(797,570),(797,615)], "poe", "p", None),
  ([(870,675),(905,675)], "poe", "p", None),
- ([(1240,370),(1270,370)], "tap", "d", None),
- ([(1350,350),(1400,350),(1400,270)], "tap", "d", None),
- ([(1165,450),(1165,535),(1270,535)], "tap", "d", (1172,515,"kopia ruchu")),
- ([(1350,535),(1370,535)], "tap", "d", None),
+ ([(1240,370),(1260,370)], "tap", "d", None),
+ ([(1340,355),(1370,355)], "tap", "d", None),
+ ([(1427,315),(1427,270)], "tap", "d", None),
+ ([(1165,450),(1165,535),(1260,535)], "tap", "d", (1172,515,"kopia ruchu")),
+ ([(1340,535),(1370,535)], "tap", "d", None),
  ([(345,365),(375,365)], "rest lan map poe tap", "m", None),
- ([(345,485),(375,485)], "rest lan poe tap", "m", None),
+ ([(242,270),(242,320)], "rest lan poe tap", "m", None),
+ ([(320,420),(345,420)], "rest lan poe tap", "m", None),
  ([(345,820),(375,820)], "map", "m", None),
  ([(545,820),(575,820)], "map", "m", None),
  ([(740,820),(770,820)], "map", "m", None),
@@ -70,9 +73,9 @@ E = [
 MODES = [
  ("rest","Spoczynek / miernik", "Przekaźniki bez zasilania: WEJŚCIE i WYJŚCIE łączy miedź jak w kablu. Kamera na J3 dostaje dane i PoE wprost ze switcha, a boczniki i dzielniki mierzą jej prąd i napięcie. Wyłączona lub zawieszona przystawka zachowuje się tak samo."),
  ("lan","Testy LAN", "Ta sama droga co w spoczynku, tylko J3 łączy krótki patchcord z portem testera: 12 kafelków, prędkość, długi ping, nagrywanie, mruganie portem – tester widzi prawdziwy switch, bez pośredników."),
- ("map","Mapa żył", "Przelot otwarty (J3 odłączone), K1–K4 w spoczynku, więc żyły WEJŚCIA widzą tylko dzielniki i grupę Mapa. Mikroampery z multiplekserów przez końcówkę ID: mapa, numer gniazda, skrzyżowanie, ekran; przy diodach w zaporze – pojemność: długość i rozbita para. Tylko po pomiarze napięcia < 2 V."),
+ ("map","Mapa żył", "Przelot otwarty (J3 odłączone), K1–K4 w spoczynku, kotwica masy INA rozłączona, więc żyły WEJŚCIA widzą tylko dzielniki i grupę Mapa. Mikroampery z multiplekserów przez końcówkę ID: mapa, numer gniazda, skrzyżowanie, ekran; przy diodach w zaporze – pojemność: długość i rozbita para. Tylko po pomiarze napięcia < 2 V."),
  ("poe","Test PoE", "Przelot i K1–K4 zasilone: switch zasila nasz odbiornik przez środki uzwojeń T1, a dane przechodzą przez T1 na J3 i patchcordem do testera – link działa przez cały test. Obciążenie do 90% przydziału przez ok. 1 s (do 71 W)."),
- ("tap","Podsłuch", "Dodatkowo K13–K18: strona układu T1 idzie do U28, a środki uzwojeń T1 na środki T2. Kamera na J3 dostaje PoE ze switcha (boczniki mierzą jej pobór) i dane przez U28. Kopia ruchu w obie strony wychodzi przez T3 na J5 MONITOR do testera. Tryb ustawiany przed wpięciem kamery."),
+ ("tap","Podsłuch", "Dodatkowo K13–K22: strona układu T1 idzie do U28, środki uzwojeń T1 na środki T2, a T2 na J3. Kamera na J3 dostaje PoE ze switcha (boczniki mierzą jej pobór) i dane przez U28. Kopia ruchu w obie strony wychodzi przez T3 na J5 MONITOR do testera. Tryb ustawiany przed wpięciem kamery; wypięcie USB w czasie podsłuchu = kamera bez zasilania na kilka ms i bez linku na ok. 3 s."),
 ]
 
 ESC = html.escape
@@ -181,7 +184,7 @@ li{{margin:0 0 8px;max-width:80ch}}
 <header>
 <h1>Przystawka – schemat blokowy</h1>
 <p>Całość się spina: jedno wpięcie daje napięcie, mapę z numerem gniazda, test PoE do 71 W z linkiem, testy LAN i podsłuch kamery.
-Przy rysowaniu poprawiłem dwie rzeczy: układ podsłuchu U28 stoi po stronie kabla i steruje nim Pico, a przetwornica izolowana ma 5 W zamiast 2 W.</p>
+Inspekcja znalazła dwa błędy krytyczne – pomiar prądu poza dopuszczalnym napięciem i T2 psujący link – oraz cztery ważne. Wszystkie są już poprawione na rysunku.</p>
 </header>
 
 <section>
@@ -197,7 +200,7 @@ Przy rysowaniu poprawiłem dwie rzeczy: układ podsłuchu U28 stoi po stronie ka
 <section>
 <h2>Przekaźniki w każdym trybie</h2>
 <div class="scroll"><table class="stack">
-<thead><tr><th>Tryb</th><th>K9–K12 przelot</th><th>K1–K4 T1</th><th>K13–K18 podsłuch</th><th>Mapa GAQY</th><th>Gniazda</th></tr></thead>
+<thead><tr><th>Tryb</th><th>K9–K12 przelot</th><th>K1–K4 T1</th><th>K13–K22 podsłuch</th><th>Mapa GAQY</th><th>Gniazda</th></tr></thead>
 <tbody>
 <tr><td>Spoczynek, miernik</td><td>–</td><td>–</td><td>–</td><td>–</td><td>kamera na J3, zasilana ze switcha</td></tr>
 <tr><td>Testy LAN</td><td>–</td><td>–</td><td>–</td><td>–</td><td>J3 patchcordem do testera</td></tr>
@@ -205,9 +208,10 @@ Przy rysowaniu poprawiłem dwie rzeczy: układ podsłuchu U28 stoi po stronie ka
 <tr><td>Test PoE</td><td class="y">zał.</td><td class="y">zał.</td><td>–</td><td>–</td><td>J3 patchcordem do testera, link przez T1</td></tr>
 <tr><td>Podsłuch</td><td class="y">zał.</td><td class="y">zał.</td><td class="y">zał.</td><td>–</td><td>kamera na J3, J5 MONITOR do testera</td></tr>
 </tbody></table></div>
-<p>Blokady sprzętowe: cewki K1–K4, K13–K18 i diody GAQY wracają do masy przez tranzystor przelotu Q10, więc żadna z tych grup nie włączy się przy zamkniętym przelocie;
+<p>Blokady sprzętowe: cewki K1–K4, K13–K22 i diody GAQY wracają do masy przez tranzystor przelotu Q10, więc żadna z tych grup nie włączy się przy zamkniętym przelocie;
 grupa Mapa jest dodatkowo zablokowana, gdy włączone K1–K4 (Q3). Obejście Q14 nie zadziała, gdy odbiornik PoE jest włączony (dioda B5819W do GP6).
-Przelotu nie otwiera się, gdy płynie prąd kamery (&gt; 10 mA z INA237).</p>
+Przelotu nie otwiera się, gdy płynie prąd kamery (&gt; 10 mA z INA237). Gdy 5 V strony kabla spadnie poniżej 4,38 V, nadzorca MAX810M odcina bufor obciążenia,
+więc tranzystory gasną w ok. 45 µs – zanim puszczą przekaźniki K1–K4.</p>
 </section>
 
 <section class="grid">
@@ -216,38 +220,56 @@ Przelotu nie otwiera się, gdy płynie prąd kamery (&gt; 10 mA z INA237).</p>
 Dlatego U28 jest za barierą, razem z Pico, które steruje nim wprost dwiema nóżkami (GP20, GP22; protokół jak w sterowniku OpenWrt). Od testera oddziela go T3, jak każdy port sieciowy.
 Bez EEPROM-u i bez dodatkowego izolatora.</p></div>
 <div class="card"><h3>Zmiana 2: przetwornica 5 W</h3>
-<p>W podsłuchu pracuje 14 cewek przekaźników (ok. 1,5 W) i U28 (ok. 1,2 W). F0505S-2WR3 (2 W) nie wystarczy.
+<p>W podsłuchu pracuje 18 cewek przekaźników i U28 (ok. 1,2 W), razem ok. 3,4 W. F0505S-2WR3 (2 W) nie wystarczy.
 Zamiast niej VRB0505S-5WR3 (C22751226, 920 szt., ok. 6 USD, stabilizowana, izolacja 1,5 kV – przy 57 V na kablu z dużym zapasem).
 Przekaźników bistabilnych (bez prądu trzymania) w magazynie JLCPCB nie ma.</p></div>
 <div class="card"><h3>Zmiana 3: nóżki Pico</h3>
-<p>GP28 (dawniej napięcie VDD dla J4) = EN_MON, przekaźniki K13–K18. GP20 i GP22 = sterowanie U28. GP21 = obejście Q14.
-Zasilanie U28 włącza ekspander (P11) – U28 nic niebezpiecznego nie włącza. Wolnych nóżek Pico już nie ma; ekspander ma 6 wolnych linii.</p></div>
+<p>GP28 (dawniej napięcie VDD dla J4) = EN_MON, przekaźniki K13–K22. GP20 i GP22 = sterowanie U28. GP21 = obejście Q14. GP16 (dawniej alarm prądu INA) = kotwica masy INA.
+Zasilanie U28 (TLV62569) i jego reset włącza ekspander (P11, P12) – U28 nic niebezpiecznego nie włącza. Wolnych nóżek Pico już nie ma.</p></div>
 <div class="card"><h3>Płytka A i B prototypu</h3>
-<p>K13–K18 są na obu płytkach (ich styki spoczynkowe prowadzą T1 do J3 i środki do mostków). Płytka B nie ma tylko U28, T2, T3, J5 i zasilania U28.
+<p>K13–K18 są na obu płytkach (ich styki spoczynkowe prowadzą T1 do J3 i środki do mostków). Płytka B nie ma U28, T2, T3, J5, K19–K22 i zasilania U28.
 Jeśli coś działa tylko na B – winny podsłuch.</p></div>
 </section>
 
 <section>
 <h2>Pobór z USB testera</h2>
 <div class="scroll"><table class="stack">
-<thead><tr><th>Tryb</th><th>Strona kabla</th><th>Z USB (sprawność 83%)</th><th>Prąd 5 V</th></tr></thead>
+<thead><tr><th>Tryb</th><th>Strona kabla</th><th>Z USB (sprawność 80–83%)</th><th>Prąd 5 V</th></tr></thead>
 <tbody>
-<tr><td>Miernik (Pico mierzy, przekaźniki w spoczynku)</td><td>0,2 W</td><td>0,25 W</td><td>0,05 A</td></tr>
-<tr><td>Mapa żył (4 cewki + 8 diod GAQY)</td><td>0,7 W</td><td>0,8 W</td><td>0,16 A</td></tr>
-<tr><td>Test PoE (8 cewek)</td><td>1,0 W</td><td>1,2 W</td><td>0,25 A</td></tr>
-<tr><td>Podsłuch (14 cewek + U28)</td><td>2,9 W</td><td>3,5 W</td><td>0,7 A</td></tr>
+<tr><td>Miernik (Pico i INA mierzą, przekaźniki w spoczynku)</td><td>0,35 W</td><td>0,44 W</td><td>0,09 A</td></tr>
+<tr><td>Mapa żył (4 cewki + 9 diod GAQY)</td><td>0,85 W</td><td>1,06 W</td><td>0,21 A</td></tr>
+<tr><td>Test PoE (8 cewek)</td><td>1,2 W</td><td>1,5 W</td><td>0,3 A</td></tr>
+<tr><td>Podsłuch (18 cewek + U28)</td><td>ok. 3,4 W</td><td>ok. 4,3 W</td><td>ok. 0,87 A</td></tr>
 </tbody></table></div>
-<p>Pi 4 daje na wszystkie porty USB razem 1,2 A – zapas jest także z pendrive'em. Obciążenie PoE (do 64 W) zasila switch, nie bateria testera.
-Podsłuch przez godzinę zabiera baterii ok. 3,5 Wh, czyli ok. 1/4 czasu pracy testera.</p>
+<p>Pi 4 daje na wszystkie porty USB razem 1,2 A – podsłuch z pendrive'em jeszcze się mieści. Obciążenie PoE (do 64 W) zasila switch, nie bateria testera.
+Podsłuch skraca pracę testera na baterii o ok. 40% (2,5 h → ok. 1,5 h). Przy 0,87 A napięcie na wejściu przetwornicy spada do ok. 4,7 V (minimum 4,5 V) – kabel USB krótki i gruby.</p>
+</section>
+
+<section>
+<h2>Inspekcja: co było źle</h2>
+<div class="grid">
+<div class="card"><h3>Krytyczne: pomiar prądu</h3>
+<p>Wejścia INA237 mogą zejść najwyżej 0,3 V poniżej jego masy. W teście PoE żyły minusa leżą 0,74 V pod masą (mostek, uzwojenie, styki) – diody ochronne INA wzięłyby ok. 20 mA.
+W trybie miernika stara kotwica 200 kΩ puszczała masę 4,3 V w górę. Teraz INA mają własną, izolowaną masę (B0505S, HT7533, I²C przez ISO1540), przywiązaną diodami do niższej z żył 1 i 4.</p></div>
+<div class="card"><h3>Krytyczne: T2 na J3</h3>
+<p>T2 wisiał na J3 na stałe, a za nim wyłączony U28 – jego zakończenie i diody ochronne obcinałyby sygnał 1 Gb/s. Link kamery i testy LAN przez przelot by nie działały.
+Teraz T2 dołączają K19–K22 tylko w podsłuchu (18 przekaźników G6K razem).</p></div>
+<div class="card"><h3>Ważne</h3>
+<p>DTR# z CH340C jest aktywne niskim – dodany inwerter. Zanik zasilania w teście PoE: przekaźniki puściłyby pod prądem 1,4 A – nadzorca MAX810M najpierw gasi obciążenie.
+Ekran kabla łączył masę kabla z testerem przez 9,4 kΩ – teraz przez GAQY tylko w mapie. PoE pasywne 48 V: najwyżej 1,2 A na środek T1, czyli ok. 55 W zamiast 64 W.</p></div>
+<div class="card"><h3>Koszt i bateria</h3>
+<p>Poprawki: ok. +12 USD na płytkę z podsłuchem (+4 USD bez). Części: ok. 102 USD z podsłuchem, 86 USD bez; plan 2 + 2 + 10 szt. ok. 11–12 tys. zł z VAT.
+Podsłuch skraca pracę testera o ok. 40%, a nie o 1/4, jak tu wcześniej pisałem.</p></div>
+</div>
 </section>
 
 <section>
 <h2>Strona testera</h2>
 <ul>
 <li>USB-C (C165948, rezystory CC 5,1 kΩ) → ochrona USBLC6-2SC6 → CH340C: Pi widzi port szeregowy <code>/dev/ttyUSB*</code>.</li>
-<li>Pi otwiera port → linia DTR włącza TPS22918 → przetwornica startuje → Pico wstaje w stanie bezpiecznym i melduje „gotowa”. Zamknięcie portu = przystawka bez zasilania.</li>
+<li>Pi otwiera port → DTR# (aktywne niskim, przez inwerter 74LVC1G04) włącza TPS22918 → przetwornica startuje łagodnie → Pico wstaje w stanie bezpiecznym i melduje „gotowa”. Zamknięcie portu = przystawka bez zasilania.</li>
 <li>UART przechodzi przez ISO7721 do Pico (GP0/GP1). Masa testera i masa kabla nigdzie się nie łączą; pas ≥ 4 mm bez miedzi pod izolatorem i przetwornicą.</li>
-<li>Port sieciowy testera: patchcord do J3 (testy LAN, test PoE) albo do J5 (podsłuch). J5 jest za transformatorem T3, a port Pi ma własne transformatory.</li>
+<li>Port sieciowy testera: patchcord do J3 (testy LAN, test PoE) albo do J5 (podsłuch). J5 jest za transformatorem T3, a port Pi ma własne transformatory. Ekran J5 nie łączy się z ekranem J1/J3, a ekran J1/J3 dochodzi do mapy tylko przez GAQY w czasie mapy.</li>
 </ul>
 </section>
 
@@ -255,11 +277,13 @@ Podsłuch przez godzinę zabiera baterii ok. 3,5 Wh, czyli ok. 1/4 czasu pracy t
 <h2>Do sprawdzenia na prototypie</h2>
 <ol>
 <li>Link 1 Gb/s na 90 m przez styki przelotu, T1 i transformatory Pi, w teście PoE pod pełnym obciążeniem.</li>
-<li>Wpływ uzwojeń wiszących na J3 (T1 przez styki spoczynkowe K13–K16, T2 na stałe) na link w spoczynku – porównanie płytki A i B.</li>
+<li>Wpływ T1 wiszącego na J3 przez styki spoczynkowe K13–K16 (druga strona T1 otwarta) na link 1 Gb/s w spoczynku.</li>
 <li>Podsłuch: kamera na 100 m kabla, link po obu stronach U28, przejście LLDP i 802.1X, kopia ruchu bez strat przy strumieniu kamery.</li>
 <li>Nagrzewanie i krótkie przeciążenie rezystorów cementowych; temperatura U28 w zamkniętej obudowie.</li>
 <li>Mapa i pojemność: kabel 8,1 m do kalibracji, kabel 10 m zarobiony z rozbitą parą, z końcówką ID i bez.</li>
-<li>Rzeczywisty pobór z USB we wszystkich trybach.</li>
+<li>Rzeczywisty pobór z USB we wszystkich trybach; napięcie 5 V PocketTerma na baterii przy 0,87 A.</li>
+<li>Masa pomiarowa INA: zakłócenia przez pojemność B0505S; poziom niski ISO1540 po stronie Pico (do 0,8 V) – oscyloskopem.</li>
+<li>Zanik zasilania w podsłuchu (wypięcie USB): czy kamery przetrzymują kilka ms bez PoE.</li>
 </ol>
 </section>
 
