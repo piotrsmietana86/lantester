@@ -209,7 +209,7 @@ Pełny opis: `docs/przystawka/specyfikacja.md` i `docs/przystawka/projekt-elektr
   2026-12-18: zastąpił je transformator 802.3bt na płytce. Pierwsza seria: 24 końcówki ID.
 - **Serie** (plan Piotra 2026-12-18): 2 szt. prototyp, 2 szt. poprawki, 10 szt.; szacunek razem ok. 11–12 tys. zł z VAT (po inspekcji 8i; ok. 1100–1200 zł/szt.
   końcowej serii, sama seria 10 szt. ok. 640–690 zł/szt.; części ok. 102 USD z podsłuchem, 86 USD bez). **Podsłuch ruchu w trybie miernika od 1. serii** (decyzja Piotra
-  2026-12-18, przegląd 8g): RTL8367SC + T2 + gniazdo MONITOR do portu testera, część wyłączalna; prototyp: 1 płytka z podsłuchem, 1 bez.
+  2026-12-18, przegląd 8g): RTL8367SC + T2 + gniazdo MONITOR do portu testera, część wyłączalna; prototyp: obie płytki pełne, jedna przerobiona na wersję bez podsłuchu (8j).
   Schemat blokowy: `docs/przystawka/schemat-blokowy.html` (generuje `schemat-blokowy.py`; artefakt claude.ai bcf6cacd-30de-49ba-9cb4-5a3b0a8b7e4a):
   U28 po stronie kabla, sterowany z Pico (SMI), przetwornica izolowana 5 W VRB0505S-5WR3, K13–K22 przekaźniki podsłuchu (przegląd 8h, 8i).
 - **Inspekcja schematu blokowego** (2026-12-18, przegląd 8i) – poprawki, nie cofać: INA237 na osobnej masie pomiarowej (B0505S-1WR3 + HT7533-1,
@@ -218,6 +218,10 @@ Pełny opis: `docs/przystawka/specyfikacja.md` i `docs/przystawka/projekt-elektr
   Inwerter DTR# (74LVC1G04), nadzorca MAX810M → OE bufora obciążenia (przekaźniki nie mogą puszczać pod prądem), GAQY na ekranie (tylko mapa).
   PoE pasywne 48 V: najwyżej 1,2 A na środek T1 (ok. 55 W). Podsłuch: ok. 0,87 A z USB, bateria testera ok. −40%; zanik zasilania = kamera
   traci PoE na kilka ms i link na ok. 3 s.
+- **Trzy wersje montażu z jednej płytki** (pomysł Piotra 2026-12-18, przegląd 8j; „wersja 1–3”, bo W1–W8 to żyły): 1 „PoE” (J1, test portu PoE
+  bez linku, mapa) ok. 65 USD części, 2 „+ przelot” (J3, K9–K12: kamera w linii, testy LAN, PoE z linkiem) ok. 74 USD, 3 „+ podsłuch” ok. 102 USD.
+  W wersjach 1 i 2 zworki 0 Ω zamiast K13–K18; wersję program czyta z rezystorów na P13/P14 ekspandera. JLCPCB = jedna lista elementów
+  na zamówienie, więc w praktyce „baza” (wersję 2 dolutowuje się ręcznie do 1) i „pełna”; osobne zamówienie bazy opłaca się od ok. 6 płytek.
 - Główne decyzje (nie cofać bez powodu): Pico (RP2040) jako moduł za barierą izolacji (ISO7721 + przetwornica 2 W); dwa gniazda WEJŚCIE/WYJŚCIE
   z przekaźnikami przelotowymi (styki spoczynkowe = zwykły kabel); boczniki w żyłach 1,2,4,5 + 4× INA237 (8i: osobna masa) wspólne dla trybu miernika i testu PoE;
   TPS2372-4 zawsze prosi o klasę 8 i odczytuje przydział z TPH/TPL/BT; obciążenie 5 stopni rezystorów cementowych (800/400/200/100/50 Ω),

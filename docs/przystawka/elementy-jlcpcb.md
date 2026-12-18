@@ -140,6 +140,18 @@ Przy schemacie dojdą jeszcze kondensatory odsprzęgające przy każdym układzi
 | Rezystory ID, wg cyfr numeru | 10 / 16 / 27 / 43 / 68 / 110 / 180 / 300 kΩ 1% 0603 | C25804, C4210, C22967, C23172, C23231, C25805, C22827, C23024 | 4 |
 | Rezystory łączące pary (żyły 3→2, 4→6, 7→5, każdy w szereg z diodą) | 220 kΩ, 470 kΩ, 1 MΩ 1% 0603 | C22961, C23178, C22935 | 3 |
 
+## Wersje montażu (przegląd 8j)
+
+Jedna płytka, trzy listy elementów („nie montować” = pola na płytce zostają puste):
+
+| Wersja | Nie montować | Montować dodatkowo |
+| --- | --- | --- |
+| 1 „PoE” | J3 z ochroną ESD, K9–K12, K13–K22, U28 z kwarcem i TLV62569, T2, T3, J5 | zworki zamiast K13–K18: 8 × 0603 0 Ω (C21189, dane T1 → J3), 4 × 1206 0 Ω (C17888, środki T1 → mostki); rezystory wersji P13/P14 |
+| 2 „PoE + przelot” | K13–K22, U28 z kwarcem i TLV62569, T2, T3, J5 | te same zworki; J3 i K9–K12 (da się dolutować ręcznie do wersji 1) |
+| 3 „+ podsłuch” | zworki 0 Ω (zwarłyby styki spoczynkowe K13–K18) | wszystko z listy |
+
+Części: wersja 1 ok. 65 USD, 2 ok. 74 USD, 3 ok. 102 USD. Q10 montowany zawsze (blokada cewek K1–K4 i diod GAQY).
+
 ## Podsumowanie
 
 - ok. 75 rodzajów elementów, ok. 270 sztuk na przystawkę. Wszystkie są w magazynie JLCPCB w ilości wystarczającej na kilka sztuk.

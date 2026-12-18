@@ -102,3 +102,13 @@ TDR z Pi mierzy razem z patchcordem i płytką – program odejmuje stałą dłu
 
 Przesłuchy (NEXT), tłumienie i odbicia w paśmie do 250/500 MHz, certyfikacja kategorii kabla, 10 Gb/s. Szczegóły:
 `POROWNANIE.md` w głównym katalogu repo.
+
+## Wersje montażu (przegląd 8j)
+
+Jedna płytka, trzy wersje różniące się wlutowanymi elementami:
+
+- **wersja 1 „PoE”** (ok. 65 USD części): napięcie na żyłach, test portu PoE z obciążeniem do 71 W (bez linku – switch, który daje więcej mocy
+  dopiero po LLDP, pokaże mniej), mapa żył, numer gniazda, długość, rozbita para, ekran. Testy LAN po przełożeniu kabla do testera.
+- **wersja 2 „PoE + przelot”** (ok. 74 USD): wszystko z wersji 1, a do tego gniazdo WYJŚCIE, pobór kamery w linii, testy LAN bez przepinania,
+  test PoE z linkiem 1 Gb/s i z prośbą o moc przez LLDP. Da się dolutować ręcznie do wersji 1.
+- **wersja 3 „+ podsłuch”** (ok. 102 USD): wszystko z wersji 2, a do tego ruch kamery na gnieździe MONITOR.
