@@ -46,15 +46,15 @@ Lista uwzględnia decyzje z przeglądu `przeglad-2026-12-18.md` (grupa Mapa pó�
 | Q1, Q2, Q10, Q11, Q12, Q13 | AO3400A (Q12, Q13 = wybór klasy) | C20917 | SOT-23 | 6 | 1 347 381 | podst. | 0,08 |
 | Q3 | 2N7002 | C8545 | SOT-23 | 1 | 4 756 188 | podst. | 0,02 |
 | Q4 | BSS123LT1G (100 V) | C78755 | SOT-23 | 1 | 111 522 | rozsz. | 0,05 |
-| Q5–Q9 | FQD13N10LTM (100 V, 10 A) | C37552 | DPAK | 5 | 5 670 | rozsz. | 0,44 |
+| Q5–Q9, Q14 (obejście dla PoE pasywnego) | FQD13N10LTM (100 V, 10 A) | C37552 | DPAK | 6 | 5 670 | rozsz. | 0,44 |
 | D1–D4 | BAT54S | C8592 | SOT-23 | 4 | 234 572 | rozsz. | 0,02 |
 | D27–D35 | BAV199 (przeciek 5 nA) | C12740 | SOT-23 | 9 | 124 709 | rozsz. | 0,04 |
 | D5–D8 (grupa PoE), D38–D41, D46, D47 | 1N4148W | C81598 | SOD-123 | 10 | 2 962 913 | podst. | 0,01 |
 | D13–D20 | SS310B (100 V, 3 A Schottky) | C14281 | SMB | 8 | 72 140 | rozsz. | 0,06 |
 | D21 | SMAJ58A | C10762 | SMA | 1 | 6 801 | rozsz. | 0,08 |
-| D22–D26, D48 | BZT52C12 (Zener 12 V) | C43491 | SOD-123 | 6 | 168 015 | rozsz. | 0,02 |
+| D22–D26, D48, D49 | BZT52C12 (Zener 12 V) | C43491 | SOD-123 | 7 | 168 015 | rozsz. | 0,02 |
 | D36 | SMF3.3A (TVS 3,3 V) | C283866 | SOD-123FL | 1 | 193 100 | rozsz. | 0,05 |
-| D37 | B5819W | C8598 | SOD-123 | 1 | 1 597 758 | podst. | 0,02 |
+| D37, D50 (blokada obejścia) | B5819W | C8598 | SOD-123 | 2 | 1 597 758 | podst. | 0,02 |
 | D42–D45 | BAS70-06 (podwójna) | C8651 | SOT-23 | 2 | 2 312 | rozsz. | 0,08 |
 | TH1 | NTC 10 kΩ 1% (NCP18XH103F03RB) | C13564 | 0603 | 1 | 417 049 | rozsz. | 0,04 |
 
@@ -79,7 +79,7 @@ Nasze ≤ 3,3 × przez ≤ 1 s mieści się z zapasem, ale karta katalogowa tych
 | R17–R20 | 27 kΩ 1% | C22967 | 0603 | 4 | podst. |
 | R21–R24, R27–R29 (bramki), R80 | 1 kΩ 1% | C21190 | 0603 | 8 | podst. |
 | R25, R26, R62 | 10 kΩ 1% | C25804 | 0603 | 3 | podst. |
-| R27–R29 (ściągające), R36, R52–R56, R84, R87, R96, R100–R104 (wejścia U18), R107, R108 (bramki Q12, Q13) | 100 kΩ 1% | C25803 | 0603 | 19 | podst. |
+| R27–R29 (ściągające), R36, R52–R56, R84, R87, R96, R100–R104 (wejścia U18), R107, R108 (bramki Q12, Q13), R109 (Q14) | 100 kΩ 1% | C25803 | 0603 | 20 | podst. |
 | R30 (2 szt.) | 4,7 kΩ 1% | C17936 | 1206 | 2 | podst. |
 | R_SH1–R_SH4 | 50 mΩ 1% 1 W | C601088 | 1206 | 4 | rozsz. |
 | R88–R95 | 200 kΩ 1% | C17954 | 1206 | 8 | rozsz. |
@@ -94,7 +94,7 @@ Nasze ≤ 3,3 × przez ≤ 1 s mieści się z zapasem, ale karta katalogowa tych
 | R35 | 1,3 kΩ 1% | C17384 | 0805 | 1 | rozsz. |
 | R37–R40, R99 | 22 kΩ 1% | C25830 | 1206 | 5 | rozsz. |
 | R41–R44 | 47 kΩ 1% | C25819 | 0603 | 4 | podst. |
-| R57–R61 | 1 MΩ 1% | C22935 | 0603 | 5 | podst. |
+| R57–R61, R110 | 1 MΩ 1% | C22935 | 0603 | 6 | podst. |
 | R63–R78 | 4,7 kΩ 0,1% 25 ppm | C351460 | 1206 | 16 | rozsz. |
 | R79 | 10 kΩ 0,1% | C95204 | 0603 | 1 | rozsz. |
 | R81 | 100 kΩ 0,1% (wzorzec) | C122538 | 0603 | 1 | rozsz. |
