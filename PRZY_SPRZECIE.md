@@ -33,10 +33,15 @@ Rzeczy, których nie da się zrobić zdalnie. Dopisywać na bieżąco, zrobione 
 - [ ] Zmierzyć napięcie na stykach przycisku (gdzie plus), zrobić zdjęcie, sprawdzić 2× klik z ładowarką.
 
 ## Lutowanie (pomiar prądu baterii)
-- [ ] **INA260** (Adafruit 4226, bocznik 2 mΩ w środku): przeciąć **plus** baterii między ogniwem a modułem UPS;
-  plus ogniwa → VIN+, VIN− → wejście baterii modułu UPS. GND płytki → minus baterii, VCC → 3,3 V, SDA/SCL równolegle
-  do MAX17048 (piny 1, 3, 5, 6). Adres 0x40. Opis na płytce tego nie mówi – VIN+/VIN− wyglądają jak wejście pomiarowe,
-  a to są dwa końce przerwanego przewodu. Potem napiszę odczyt (W, mA, mAh, czas do końca, prąd ładowania).
+- [ ] **INA260 zamiast MAX17048** (decyzja Piotra 2026-12-18: mało miejsca, INA260 mierzy prąd i napięcie). Kolejność:
+  1. `sudo poweroff`, zielona dioda przestaje mrugać, 2× przycisk, **odłączyć ogniwo** od modułu UPS.
+  2. Sprawdzić omomierzem: minus ogniwa ↔ GND Pi (pin 6) – ma być zwarcie (wspólna masa); VBus ↔ VIN+ na płytce INA260 – jeśli nie ma
+     zwarcia, połączyć VBus z VIN+ drucikiem (inaczej napięcie baterii = 0).
+  3. Wylutować MAX17048 (cztery przewody na pinach 1, 3, 5, 6 zostają dla INA260).
+  4. Plus: ogniwo → **VIN+**, **VIN−** → wejście „+” baterii w module UPS (przewód ≥ 0,5 mm², krótko). Minus ogniwa bez zmian.
+  5. Logika: VCC → pin 1 (3,3 V), GND → pin 6, SDA → pin 3, SCL → pin 5. Alert nie podłączać. Adres 0x40 (wolny na szynie).
+  6. Zaizolować (koszulka termokurczliwa), podłączyć ogniwo, włączyć. Zdalnie sprawdzę `i2cdetect` (0x40, bez 0x36) i odczyt.
+  Potem: nowy kod baterii (procent z napięcia wg tabeli z dotychczasowych rozładowań, a po pierwszym pełnym cyklu – z ładunku), cykl uczący.
 
 ## Czytnik linii papilarnych (odblokowanie ekranu i Ctrl+Q)
 - [ ] Czy **R503** wejdzie do obudowy: otwór ok. 25 mm, kołnierz ok. 28 mm, za ścianką ok. 25–30 mm miejsca (z wtyczką),
