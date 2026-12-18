@@ -61,7 +61,7 @@ switch może odciąć port. Moc po stronie switcha tester pokazuje jako wyliczen
 | Zamienione żyły między parami | „3↔6” | S |
 | Zamienione całe pary, skrzyżowanie T568A/B | „kabel skrzyżowany (A z jednej strony, B z drugiej)” – dzięki rezystorom łączącym pary w końcówce | S |
 | Ciągłość ekranu (kabel i końcówka ekranowane) | „ekran ciągły” / „brak ekranu” | S |
-| Rozbita para (split pair) | – | N: przy prądzie stałym niewidoczna; częściowo pomoże TDR (inna impedancja), do sprawdzenia |
+| Rozbita para (split pair): macierz pojemności 28 kombinacji żył – żyły skręcone razem mają ok. 2 × większą pojemność; partnerka żyły ≠ żyła z pary według T568 = rozbita | „para 3-6 rozbita (3 skręcona z 4, 6 z 5)”; dodatkowo wskazówka z linku: mapa dobra, a 1 Gb/s nie wstaje lub dużo błędów | P: sprzęt ten sam co do długości; pewne przy kablu od kilku metrów i wolnym końcu, z końcówką ID poprawki w programie, przy urządzeniu na końcu niemożliwe; próba na źle zarobionym kablu 10 m |
 
 ## E. Końcówki ID i mapa gniazd
 
@@ -100,5 +100,5 @@ TDR z Pi mierzy razem z patchcordem i płytką – program odejmuje stałą dłu
 
 ## Czego przystawka nie zrobi (rzeczy dla testerów certyfikujących, np. Fluke DSX)
 
-Przesłuchy (NEXT), tłumienie i odbicia w paśmie do 250/500 MHz, certyfikacja kategorii kabla, rozbita para z pewnością, 10 Gb/s. Szczegóły:
+Przesłuchy (NEXT), tłumienie i odbicia w paśmie do 250/500 MHz, certyfikacja kategorii kabla, 10 Gb/s. Szczegóły:
 `POROWNANIE.md` w głównym katalogu repo.
