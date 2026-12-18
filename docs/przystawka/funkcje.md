@@ -38,7 +38,7 @@ switch może odciąć port. Moc po stronie switcha tester pokazuje jako wyliczen
 | Każdy test PoE razem z linkiem 1 Gb/s, do 71 W (transformator T1 na płytce) | „pod obciążeniem 64 W link 1000, bez błędów, prędkość 930 Mb/s” – wykrywa porty, które przy obciążeniu gubią pakiety | P (link na 90 m przez dwa transformatory) |
 | Zapotrzebowanie mocy przez LLDP (switche, które dają 25,5 W dopiero po LLDP, np. część Cisco) | sprzętowo możliwe: link działa w czasie testu PoE | S – decyzja Piotra 2026-12-18: tester prosi o moc w LLDP tylko w czasie testu PoE i tylko gdy trzeba, minimum ramek (przegląd, 8c) |
 | PoE pasywne 12/24/48 V pod obciążeniem (obejście Q14) | „zasilacz 24 V utrzymał 18 W, spadek 1,1 V” – obciążenie rośnie do spadku 10% albo do 90% wpisanej mocy zasilacza; najwyżej ok. 5,6 W przy 12 V, 22 W przy 24 V, 64 W przy 48 V | S |
-| Celowe przeciążenie (czy switch ma działające zabezpieczenie) | – | N: świadomie nie robimy, obciążenie nigdy nie przekracza przydziału |
+| Test zabezpieczenia portu: celowe przeciążenie do 130% przydziału, krokami po 150 ms (osobny test, po ostrzeżeniu; przegląd 8d) | „odciął przy 28,4 W po 62 ms, wrócił po 5 s” / „nie odciął do 33 W” | S (przy klasie 8 wynik może być niejednoznaczny) |
 
 ## C. Miernik w linii (kamera / AP na WYJŚCIU, przelot zwarty)
 
