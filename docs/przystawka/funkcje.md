@@ -20,6 +20,10 @@ Połączenie do większości testów: kabel ze ściany w WEJŚCIE, patchcord z W
 
 ## B. PoE: tester jako odbiornik (switch zasila przystawkę)
 
+Moce w tej tabeli to moc **w odbiorniku**, na końcu kabla. Switch daje więcej: 15,4 / 30 / 60 / 90 W na swoim porcie (af / at / bt Type 3 / bt Type 4), a różnica to
+zapas norm na straty w 100 m kabla. Odbiornik, także tester, może wziąć najwyżej 12,95 / 25,5 / 51 / 71,3 W, niezależnie od długości kabla. Gdy weźmie więcej,
+switch może odciąć port. Moc po stronie switcha tester pokazuje jako wyliczenie: moc w odbiorniku + I² × rezystancja pętli.
+
 | Test | Wynik | Stan |
 | --- | --- | --- |
 | Wykrycie i załączenie przez switch | „switch wykrył odbiornik i załączył zasilanie” albo „nie załączył” | S |
