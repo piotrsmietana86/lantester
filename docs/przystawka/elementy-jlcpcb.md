@@ -36,20 +36,21 @@ Lista uwzględnia decyzje z przeglądu `przeglad-2026-12-18.md` (grupa Mapa pó�
 | U16 | TPS22918DBVR | C131941 | SOT-23-6 | 1 | 13 701 | rozsz. | 0,35 |
 | U17 | TCA9535PWR | C130204 | TSSOP-24 | 1 | 15 057 | rozsz. | 1,33 |
 | U18 | SN74AHCT541PWR (nowy) | C50989 | TSSOP-20 | 1 | 100 005 | rozsz. | 0,32 |
+| T1 | Transformator 1000BASE-T 4 pary, 802.3bt (H2415G, E-NETTR) | C4154999 | SMD-24, 18,2×13 | 1 | 2 754 | rozsz. | 1,25 |
 | U19–U26 | GAQY210S – przekaźnik półprzewodnikowy 350 V, grupa Mapa (zamiast K5–K8) | C7435113 | SOP-4 | 8 | 2 911 | rozsz. | 0,66 |
 
 ### Przekaźniki, tranzystory, diody
 
 | Oznaczenie | Element | Kod LCSC | Obudowa | Szt. | W magazynie | Typ | Cena |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| K1–K4, K9–K14 | Omron G6K-2F-Y DC5 (K5–K8 odpadają) | C326376 | SMD 10×6,5 | 10 | 3 504 | rozsz. | 2,08 |
-| Q1, Q2, Q10, Q11, Q12, Q13 | AO3400A (Q12, Q13 = wybór klasy) | C20917 | SOT-23 | 6 | 1 347 381 | podst. | 0,08 |
+| K1–K4, K9–K12 | Omron G6K-2F-Y DC5 (K5–K8, K13, K14 odpadają) | C326376 | SMD 10×6,5 | 8 | 3 504 | rozsz. | 2,08 |
+| Q1, Q2, Q10, Q12, Q13 | AO3400A (Q12, Q13 = wybór klasy) | C20917 | SOT-23 | 5 | 1 347 381 | podst. | 0,08 |
 | Q3 | 2N7002 | C8545 | SOT-23 | 1 | 4 756 188 | podst. | 0,02 |
 | Q4 | BSS123LT1G (100 V) | C78755 | SOT-23 | 1 | 111 522 | rozsz. | 0,05 |
 | Q5–Q9, Q14 (obejście dla PoE pasywnego) | FQD13N10LTM (100 V, 10 A) | C37552 | DPAK | 6 | 5 670 | rozsz. | 0,44 |
 | D1–D4 | BAT54S | C8592 | SOT-23 | 4 | 234 572 | rozsz. | 0,02 |
 | D27–D35 | BAV199 (przeciek 5 nA) | C12740 | SOT-23 | 9 | 124 709 | rozsz. | 0,04 |
-| D5–D8 (grupa PoE), D38–D41, D46, D47 | 1N4148W | C81598 | SOD-123 | 10 | 2 962 913 | podst. | 0,01 |
+| D5–D8 (K1–K4), D38–D41 | 1N4148W | C81598 | SOD-123 | 8 | 2 962 913 | podst. | 0,01 |
 | D13–D20 | SS310B (100 V, 3 A Schottky) | C14281 | SMB | 8 | 72 140 | rozsz. | 0,06 |
 | D21 | SMAJ58A | C10762 | SMA | 1 | 6 801 | rozsz. | 0,08 |
 | D22–D26, D48, D49 | BZT52C12 (Zener 12 V) | C43491 | SOD-123 | 7 | 168 015 | rozsz. | 0,02 |
@@ -79,7 +80,7 @@ Nasze ≤ 3,3 × przez ≤ 1 s mieści się z zapasem, ale karta katalogowa tych
 | R17–R20 | 27 kΩ 1% | C22967 | 0603 | 4 | podst. |
 | R21–R24, R27–R29 (bramki), R80 | 1 kΩ 1% | C21190 | 0603 | 8 | podst. |
 | R25, R26, R62 | 10 kΩ 1% | C25804 | 0603 | 3 | podst. |
-| R27–R29 (ściągające), R36, R52–R56, R84, R87, R96, R100–R104 (wejścia U18), R107, R108 (bramki Q12, Q13), R109 (Q14) | 100 kΩ 1% | C25803 | 0603 | 20 | podst. |
+| R27–R29 (ściągające), R36, R52–R56, R84, R87, R100–R104 (wejścia U18), R107, R108 (bramki Q12, Q13), R109 (Q14) | 100 kΩ 1% | C25803 | 0603 | 19 | podst. |
 | R30 (2 szt.) | 4,7 kΩ 1% | C17936 | 1206 | 2 | podst. |
 | R_SH1–R_SH4 | 50 mΩ 1% 1 W | C601088 | 1206 | 4 | rozsz. |
 | R88–R95 | 200 kΩ 1% | C17954 | 1206 | 8 | rozsz. |
@@ -100,6 +101,7 @@ Nasze ≤ 3,3 × przez ≤ 1 s mieści się z zapasem, ale karta katalogowa tych
 | R81 | 100 kΩ 0,1% (wzorzec) | C122538 | 0603 | 1 | rozsz. |
 | R82, R83 | 4,7 kΩ 1% | C23162 | 0603 | 2 | podst. |
 | R85, R86 | 100 Ω 1% | C22775 | 0603 | 2 | podst. |
+| R111–R114 | 75 Ω 1% (zakończenie środków T1 od strony WYJŚCIA) | C4275 | 0603 | 4 | podst. |
 
 ### Kondensatory
 
@@ -110,6 +112,7 @@ Nasze ≤ 3,3 × przez ≤ 1 s mieści się z zapasem, ale karta katalogowa tych
 | C6, C10–C13, C18–C22, C23 (VC_IN), C26 (U18), C27, C28 (U4C, U4D) | 100 nF 50 V X7R | C14663 | 0603 | 14 | podst. |
 | C7 | 100 nF 100 V X7R | C1945 | 1206 | 1 | rozsz. |
 | C9 | 1 nF 50 V C0G 1% (wzorzec) | C309468 | 0603 | 1 | rozsz. |
+| C29 | 1 nF 2 kV X7R (zakończenie T1 do ekranu) | C9196 | 1206 | 1 | podst. |
 | C14–C17 | 10 µF 25 V X5R | C15850 | 0805 | 4 | podst. |
 
 Przy schemacie dojdą jeszcze kondensatory odsprzęgające przy każdym układzie, którego lista nie wymienia (MCP6001, druga strona ISO7721) – ten sam C14663.
@@ -120,7 +123,6 @@ Przy schemacie dojdą jeszcze kondensatory odsprzęgające przy każdym układzi
 | --- | --- | --- | --- | --- | --- |
 | J1, J3 | RJ45 ekranowane, bez transformatorów i diod, kątowe, przewlekane | C386756 (R-RJ45R08P-B000) | 2 | 43 585 | zwykłe gniazdo 8P8C |
 | J2 | Gniazdo 2×20, 2,54 mm, przewlekane | C25503128 | 1 | 2 279 | długość styków do potwierdzenia po pomiarze plecków |
-| J4 | Listwa kołkowa 2×2, 2,54 mm | C66690 | 1 | 18 784 | przewód do złącza PoE Pi: gotowy kabel żeński 2×2 (Dupont) |
 
 ## Końcówka ID (na sztukę, seria 24 szt.)
 

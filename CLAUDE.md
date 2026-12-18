@@ -203,10 +203,10 @@ Pełny opis: `docs/przystawka/specyfikacja.md` i `docs/przystawka/projekt-elektr
   ta w `~/projekty/lantester`. Rozmowa sprzętowa zmienia tylko `hardware/` (projekt KiCad), `docs/przystawka/` i ten rozdział.
 - Piotr nie jest elektronikiem: decyzje techniczne podejmujesz sam i tłumaczysz je prosto; od niego tylko kierunek.
 - Przystawka zewnętrzna, dopinana z tyłu: J2 (8 linii ze złącza GPIO: 5 V pin 2, 3,3 V pin 17, GND 30/34, UART5 GPIO12/13 piny 32/33,
-  PWR_EN GPIO22 pin 15, PRESENT GPIO23 pin 16) i osobno J4 na 4-pinowe złącze PoE Pi (odczepy TR0–TR3, do 57 V, strona kabla).
+  PWR_EN GPIO22 pin 15, PRESENT GPIO23 pin 16). J4 (odczepy PoE Pi) usunięte 2026-12-18: zastąpił je transformator 802.3bt na płytce.
   J2 = gniazdo 2×20 wpinane wprost w GPIO przez prostokątny otwór w pleckach, przystawka wystaje z tyłu; opcjonalnie przedłużacz GPIO 40-żyłowy
   (decyzja Piotra 2026-12-16). Miernik baterii (piny 1/3/5/6) do przelutowania od spodu Pi, żeby złącze było wolne. Pierwsza seria: 24 końcówki ID.
-  Radiator P165-B ma wycięcie nad GPIO i złączem PoE.
+  Radiator P165-B ma wycięcie nad GPIO.
 - **UART**: przystawka zajmuje UART5 (GPIO12/13). Planowany czytnik R503 musi dostać inny UART (np. UART0 GPIO14/15 albo UART4 GPIO8/9).
   GPIO17 (pin 11) zostaje dla wyłączania transoptorem.
 - Główne decyzje (nie cofać bez powodu): Pico (RP2040) jako moduł za barierą izolacji (ISO7721 + przetwornica 2 W); dwa gniazda WEJŚCIE/WYJŚCIE
@@ -223,7 +223,8 @@ Pełny opis: `docs/przystawka/specyfikacja.md` i `docs/przystawka/projekt-elektr
 - Do sprawdzenia na prototypie: nagrzewanie i przeciążenie rezystorów cementowych (karta katalogowa), kalibracja długości kablem 8,1 m.
 - **Ładowanie testera z PoE – odrzucone** (decyzja Piotra 2026-12-17): moduł PD (np. Ag5405) na złączu PoE Pi + luty do VBUS USB-C dawałby tylko
   „jest PoE / nie ma”, a zabrałby J4. Zostaje pełna przystawka: kabel w WEJŚCIE, patchcord z WYJŚCIA do portu testera = wszystkie testy bez przepinania
-  (po kolei; pełny test PoE na kilka sekund zrywa link), J4 = test PoE do 25,5 W bez zrywania linku.
+  (po kolei). **Od 2026-12-18 (decyzja Piotra): transformator 802.3bt T1 (H2415G) na płytce** – test PoE do 71 W idzie razem z linkiem 1 Gb/s
+  (przez T1 na WYJŚCIE), J4 usunięte (`przeglad-2026-12-18.md`, 8b).
 
 ## Otwarte tematy (stan na 2026-12-14)
 - **Zabezpieczenie włączonego testera** (przegląd 2026-12-16): sejf chroni wyłączony tester i wyjętą kartę; włączony jest otwarty (budzenie bez PIN-u,
@@ -257,4 +258,4 @@ Pełny opis: `docs/przystawka/specyfikacja.md` i `docs/przystawka/projekt-elektr
   po zamknięciu, zachowanie ekranu, czy moduł sam się wyłączy przy małym poborze, ile baterii ubywa przez kilka godzin.
   Zmieniać z podaniem obrazu tej samej wersji, bo samo `--apply PLIK` przy okazji aktualizuje bootloader.
 - System tylko do odczytu (overlay) na koniec – wtedy journal i logi do RAM, raporty w osobnym miejscu.
-- Nakładka PoE – odłożona (złącze PoE Pi używa teraz przystawka, J4).
+- Nakładka PoE – odłożona (złącze PoE Pi jest wolne; przystawka go nie używa).

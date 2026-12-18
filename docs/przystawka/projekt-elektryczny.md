@@ -199,6 +199,8 @@ Z bloku 2 odpadają U4, R45 i C8 (pomiar prądu przeniesiony tutaj).
 
 ## 1A.4 Wejście PoE z portu testera (odczepy Raspberry Pi)
 
+> **Nieaktualne (2026-12-18):** J4 zastąpił transformator 802.3bt na płytce – patrz `przeglad-2026-12-18.md`, punkt 8b.
+
 Raspberry Pi 4 ma przy gnieździe Ethernet 4-pinowe złącze z odczepami środkowymi transformatorów (TR0–TR3). Podłączone do odbiornika PoE przystawki pozwalają obciążyć port switcha równocześnie z działającym linkiem 1 Gb/s na porcie testera.
 
 - **Zakres:** do 25,5 W (802.3at). Na tyle jest sprawdzone gniazdo Pi (oficjalna nakładka PoE+ to klasa 4, 25,5 W). Pełny test 802.3bt zostaje na gnieździe WEJŚCIE.
