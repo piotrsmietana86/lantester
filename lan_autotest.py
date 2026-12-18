@@ -1217,22 +1217,257 @@ def first_free(cands, ifname, tries=6):
     return None
 
 
+# ---------------------------------------------------------------- szukanie adresacji w sieci bez DHCP (2026-12-18)
+# W sieci ze stałymi adresami (BMS, automatyka, mierniki) urządzenia często same nic nie nadają – odpowiadają tylko na
+# pytania. Po 10 s ciszy tester sam pyta (zgoda Piotra 2026-12-18), ale nie zajmuje żadnego adresu IPv4:
+#   A) ping IPv6 do wszystkich (ff02::1, adres lokalny fe80 – urządzenia z Linuksem w środku odpowiadają MAC-iem),
+#      mDNS i BACnet Who-Is z 0.0.0.0 (odpowiedzi idą multicastem/rozgłoszeniem, więc słychać adres nadawcy),
+#   B) zapytania ARP z 0.0.0.0 („kto ma ten adres?”, jak arping -D) o typowe adresy w 192.168.x, 10.x, 172.16–31.x –
+#      cała lista do końca, żeby znaleźć wszystkie adresacje, nie tylko pierwszą.
+DISCOVER_PPS = 1000                     # zapytań ARP na sekundę (ok. 0,5 Mb/s – łagodnie także dla starych sterowników)
+DISCOVER_HOSTS = (1, 2, 3, 5, 10, 11, 20, 50, 100, 101, 150, 200, 250, 253, 254)
+DISCOVER_HOSTS_BIG = (1, 2, 10, 100, 254)
+
+
+def discover_targets():
+    """Typowe adresy, najczęstsze sieci najpierw. Ok. 12 tys. adresów."""
+    nets = [(f"192.168.{b}", DISCOVER_HOSTS) for b in (1, 0, 2, 10, 100, 88, 178, 50, 8, 11, 20, 254)]
+    nets += [(f"192.168.{b}", DISCOVER_HOSTS) for b in range(256)]
+    ten = [(0, 0), (0, 1), (1, 1), (10, 10), (1, 0), (10, 0)]
+    ten += [(a, 0) for a in range(256)] + [(0, b) for b in range(256)] + [(a, a) for a in range(256)]
+    ten += [(a, b) for a in (1, 10, 20, 100) for b in range(256)]
+    nets += [(f"10.{a}.{b}", DISCOVER_HOSTS_BIG) for a, b in ten]
+    nets += [(f"172.{a}.{b}", DISCOVER_HOSTS_BIG) for a in range(16, 32) for b in range(16)]
+    out, seen = [], set()
+    for base, hosts in nets:
+        if base in seen:
+            continue
+        seen.add(base)
+        out += [f"{base}.{h}" for h in hosts]
+    return out
+
+
+def _arp_probe(mac, ip):
+    return (b"\xff" * 6 + mac + b"\x08\x06" + struct.pack(">HHBBH", 1, 0x0800, 6, 4, 1)
+            + mac + b"\0" * 4 + b"\0" * 6 + socket.inet_aton(ip))
+
+
+def _udp_frame(mac, dst_mac, dst_ip, sport, dport, payload, ttl=64):
+    """Ramka IPv4/UDP z adresu 0.0.0.0 (bez sumy UDP – w IPv4 dozwolone)."""
+    udp = struct.pack(">HHHH", sport, dport, 8 + len(payload), 0) + payload
+    ip = struct.pack(">BBHHHBBH4s4s", 0x45, 0, 20 + len(udp), random.randrange(65536), 0, ttl, 17, 0,
+                     b"\0" * 4, socket.inet_aton(dst_ip))
+    ip = ip[:10] + struct.pack(">H", _checksum(ip)) + ip[12:]
+    return dst_mac + mac + b"\x08\x00" + ip + udp
+
+
+MDNS_QUERY = (struct.pack(">HHHHHH", 0, 0, 1, 0, 0, 0)
+              + b"\x09_services\x07_dns-sd\x04_udp\x05local\x00" + struct.pack(">HH", 12, 1))
+BACNET_WHOIS = bytes.fromhex("810b000c0120ffff00ff1008")
+
+
+def _mac_of(ifname):
+    return bytes.fromhex((sysfs(f"/sys/class/net/{ifname}/address", "") or "").replace(":", ""))
+
+
+def _ping6_all(ifname, count=3):
+    """Echo ICMPv6 do ff02::1 (wszystkie urządzenia w segmencie). Odpowiedzi zbiera nasłuch."""
+    try:
+        s = socket.socket(socket.AF_INET6, socket.SOCK_RAW, socket.IPPROTO_ICMPV6)
+    except OSError:
+        return
+    try:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, ifname.encode())
+        s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_MULTICAST_HOPS, 1)
+        idx = socket.if_nametoindex(ifname)
+        for seq in range(count):
+            try:
+                s.sendto(struct.pack(">BBHHH", 128, 0, 0, os.getpid() & 0xFFFF, seq) + b"lantester", ("ff02::1", 0, 0, idx))
+            except OSError:
+                pass
+            time.sleep(0.5)
+    finally:
+        s.close()
+
+
+def discover(ifname, targets=None, pps=DISCOVER_PPS, tail=2.0, calls=True):
+    """Szuka urządzeń bez własnego adresu IPv4. Zwraca {mac: {"ips": set, "how": set}}."""
+    mac = _mac_of(ifname)
+    if len(mac) != 6:
+        return {}
+    targets = discover_targets() if targets is None else targets
+    found = {}
+    stop = threading.Event()
+
+    def note(m, ip, how):
+        if m == mac or m[0] & 1:
+            return
+        d = found.setdefault(m.hex(":"), {"ips": set(), "how": set()})
+        if ip and ip != "0.0.0.0" and not 224 <= int(ip.split(".")[0]) and not ip.startswith("127."):
+            d["ips"].add(ip)
+        d["how"].add(how)
+
+    rx = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(0x0003))
+    rx.bind((ifname, 0))
+    rx.settimeout(0.2)
+
+    def listen():
+        while not stop.is_set():
+            try:
+                f, addr = rx.recvfrom(2048)
+            except socket.timeout:
+                continue
+            except OSError:
+                return
+            if addr[2] == socket.PACKET_OUTGOING or len(f) < 34:
+                continue
+            src = f[6:12]
+            et = struct.unpack("!H", f[12:14])[0]
+            if et == 0x8100 and len(f) >= 38:               # ramka z tagiem VLAN
+                et, f = struct.unpack("!H", f[16:18])[0], f[:12] + f[16:]
+            if et == 0x0806 and len(f) >= 42 and f[21] in (1, 2):
+                note(src, socket.inet_ntoa(f[28:32]), "ARP")
+            elif et == 0x0800:
+                ihl = (f[14] & 15) * 4
+                how = "IPv4"
+                if f[23] == 17 and len(f) >= 14 + ihl + 4:
+                    sport = struct.unpack("!H", f[14 + ihl:16 + ihl])[0]
+                    how = {5353: "mDNS", 47808: "BACnet"}.get(sport, how)
+                note(src, socket.inet_ntoa(f[26:30]), how)
+            elif et == 0x86DD and len(f) >= 54:
+                note(src, None, "IPv6")
+
+    th = threading.Thread(target=listen, daemon=True)
+    th.start()
+    tx = socket.socket(socket.AF_PACKET, socket.SOCK_RAW)
+    tx.bind((ifname, 0))
+    try:
+        if calls:
+            _ping6_all(ifname)
+        for _ in range(2 if calls else 0):
+            for frame in (_udp_frame(mac, b"\x01\x00\x5e\x00\x00\xfb", "224.0.0.251", 5353, 5353, MDNS_QUERY, ttl=255),
+                          _udp_frame(mac, b"\xff" * 6, "255.255.255.255", 47808, 47808, BACNET_WHOIS)):
+                try:
+                    tx.send(frame)
+                except OSError:
+                    pass
+        gap, t0 = 1.0 / pps, time.monotonic()
+        for i, ip in enumerate(targets):
+            try:
+                tx.send(_arp_probe(mac, ip))
+            except OSError:
+                pass
+            ahead = t0 + (i + 1) * gap - time.monotonic()
+            if ahead > 0:
+                time.sleep(ahead)
+        time.sleep(tail)
+    finally:
+        stop.set()
+        th.join(1)
+        tx.close()
+        rx.close()
+    return found
+
+
+def _net_of(ip):
+    """(nazwa sieci, prefiks, baza do adresów) – 169.254 to jedna sieć /16."""
+    if ip.startswith("169.254."):
+        return "169.254.0.0/16", 16, "169.254.250"
+    base = ip.rsplit(".", 1)[0]
+    return f"{base}.0/24", 24, base
+
+
+def found_summary(found, sent=None, asked=None):
+    """Sieci z liczbą urządzeń (najliczniejsza pierwsza), lista urządzeń i liczba tych bez znanego IPv4."""
+    sent, asked = sent or {}, asked or {}
+    nets, hosts, v6_only = {}, [], 0
+    for m, d in sorted(found.items()):
+        vendor = oui_vendor(m)[:24]
+        how = "/".join(sorted(d["how"]))
+        ips = sorted(d["ips"], key=lambda x: tuple(int(p) for p in x.split(".")))
+        if not ips:
+            v6_only += 1
+            hosts.append({"ip": "brak IPv4", "mac": m, "vendor": (vendor + " · " if vendor else "") + how})
+        for ip in ips:
+            nets.setdefault(_net_of(ip), set()).add(ip)
+            hosts.append({"ip": ip, "mac": m, "vendor": (vendor + " · " if vendor else "") + how})
+    for ip in sent:                                    # nasłuch bez MAC-ów (z listen_ipv4)
+        a = [int(x) for x in ip.split(".")]
+        if a[0] not in (0, 127) and a[0] < 224 and a[3] not in (0, 255):
+            nets.setdefault(_net_of(ip), set()).add(ip)
+    order = sorted(nets.items(), key=lambda kv: (-len(kv[1]), kv[0][0].startswith("169.254")))
+    hosts.sort(key=lambda h: (h["ip"] == "brak IPv4", tuple(int(p) for p in h["ip"].split(".")) if h["ip"][0].isdigit() else ()))
+    return order, hosts, v6_only
+
+
+def propose_found(order, asked=None):
+    """Wolny adres od .250 w dół w najliczniejszej sieci; brama .1/.254 tylko, gdy odpowiada."""
+    if not order:
+        return None
+    (name, prefix, base), ips = order[0]
+    taken = set(ips) | set(asked or {})
+    free = [f"{base}.{n}" for n in range(250, 1, -1) if f"{base}.{n}" not in taken]
+    gws = [g for g in (f"{base}.1", f"{base}.254") if g in ips]
+    return {"nets": [f"{n} · {len(i)} {_pl(len(i), 'urządzenie', 'urządzenia', 'urządzeń')}" for (n, _, _), i in order[:4]],
+            "free": free, "prefix": prefix, "gateway": gws[0] if gws else None}
+
+
 def t_address(ctx):
     if not ctx.ip:
+        det = {"note": "brak odpowiedzi serwera DHCP – w sieci bez DHCP ustaw stały adres (Enter na tym kafelku)"}
         try:
             sent, asked = listen_ipv4(ctx.ifname, LISTEN_NOIP_S)
-            prop = propose(sent, asked)
-            if prop:
-                prop["ip"] = first_free(prop["free"], ctx.ifname)
         except OSError:
-            prop = None
-        det = {"note": "brak odpowiedzi serwera DHCP – w sieci bez DHCP ustaw stały adres (Enter na tym kafelku)"}
+            sent, asked = {}, {}
+        if re.search(r"inet \d", run(["ip", "-4", "-o", "addr", "show", "dev", ctx.ifname])[1]):
+            return Result("L3", "Adres IP", WARN, "adres pojawił się dopiero po teście – powtórz test", det)
+        try:
+            t0 = time.monotonic()
+            targets = discover_targets()
+            found = discover(ctx.ifname, targets)
+            # znaleziona sieć /24 → cała (254 adresy, ok. 0,3 s); najwyżej 4 sieci
+            nets = sorted({ip.rsplit(".", 1)[0] for d in found.values() for ip in d["ips"] if not ip.startswith("169.254.")})
+            full = [f"{b}.{h}" for b in nets[:4] for h in range(1, 255)]
+            if full:
+                for m, d in discover(ctx.ifname, full, tail=1.0, calls=False).items():
+                    e = found.setdefault(m, {"ips": set(), "how": set()})
+                    e["ips"] |= d["ips"]
+                    e["how"] |= d["how"]
+                targets = targets + full
+            took = time.monotonic() - t0
+        except OSError as e:
+            found, took, targets = {}, 0, []
+            det["found_note"] = f"szukanie się nie udało: {e}"
+        order, hosts, v6_only = found_summary(found, sent, asked)
+        prop = propose_found(order, asked)
         if prop:
-            det.update({"heard_nets": prop["nets"], "proposal_gw": prop["gateway"] or "nie słychać"})
+            prop["ip"] = first_free(prop["free"], ctx.ifname)
+        if targets:
+            how = (f"{len(targets)} typowych adresów (192.168.x, 10.x, 172.16–31.x; znalezione sieci /24 w całości) zapytaniami ARP z 0.0.0.0, "
+                   f"ping IPv6 do wszystkich, mDNS, BACnet · {_n(took, 0)} s. Wcześniej {LISTEN_NOIP_S} s nasłuchu: "
+                   + (f"słychać {len(sent)} adr." if sent else "cisza") + ".")
+            if v6_only:
+                how += (f" {v6_only} {_pl(v6_only, 'urządzenie odpowiedziało', 'urządzenia odpowiedziały', 'urządzeń odpowiedziało')} "
+                        "tylko po IPv6 – adres IPv4 spoza typowych zakresów (pełne przeszukanie jeszcze nie zrobione).")
+            if len(order) > 1:
+                how += " Kilka adresacji w jednym segmencie – propozycja w najliczniejszej."
+            det["found_note"] = how
+        if hosts:
+            det["found"] = hosts
+        first = ("heard_nets", "proposal", "proposal_gw", "found", "found_note", "note")
+        if prop:
+            det["heard_nets"] = prop["nets"]
+            det["proposal_gw"] = prop["gateway"] or "brak (sieć zamknięta?)"
             if prop["ip"]:
                 det["proposal"] = f"{prop['ip']}/{prop['prefix']}"
-            return Result("L3", "Adres IP", FAIL, f"brak adresu IPv4 · słychać sieć {prop['nets'][0].split(' ')[0]}", det)
-        det["heard_nets"] = f"przez {LISTEN_NOIP_S} s nikt nie nadawał"
+            det = {k: det[k] for k in first if k in det}
+            return Result("L3", "Adres IP", FAIL, f"brak adresu IPv4 · znaleziono sieć {prop['nets'][0].split(' ')[0]}", det)
+        if v6_only:
+            det["heard_nets"] = f"{v6_only} {_pl(v6_only, 'urządzenie', 'urządzenia', 'urządzeń')} tylko po IPv6, adresu IPv4 nie znaleziono"
+            det = {k: det[k] for k in first if k in det}
+            return Result("L3", "Adres IP", FAIL, f"brak adresu IPv4 · {v6_only} urz. bez znanej adresacji", det)
+        det["heard_nets"] = "nikt nie odpowiedział – ani na nasłuchu, ani na pytania"
+        det = {k: det[k] for k in first if k in det}
         return Result("L3", "Adres IP", FAIL, "brak adresu IPv4 na " + ctx.ifname, det)
     o = ctx.dhcp_opts
     det = {"ip": ctx.ip, "prefix": ctx.prefix, "gateway": ctx.gateway, "dns": ctx.dns,
@@ -1735,9 +1970,12 @@ def shorten(r):
     d = r.details or {}
     if r.summary.startswith("brak adresu IPv4"):
         hn = d.get("heard_nets")
-        net = str(hn[0]).split(" ")[0] if isinstance(hn, list) and hn else None
-        return ("brak adresu IP\nsłychać sieć\n" + net + "\nEnter: ustaw adres") if net else \
-            "brak adresu IP\nEnter: ustaw adres"
+        if isinstance(hn, list) and hn:
+            net, _, cnt = str(hn[0]).partition(" · ")
+            return f"brak adresu IP\nznaleziono sieć\n{net}\n{cnt}\nEnter: ustaw adres"
+        if "tylko po IPv6" in str(hn):
+            return "brak adresu IP\n" + str(hn).split(" tylko")[0] + "\ntylko po IPv6\nEnter: ustaw adres"
+        return "brak adresu IP\nnikt nie odpowiada\nEnter: ustaw adres"
     if r.summary.startswith("brak bramy domy"):
         return "brak bramy"
     if r.status == SKIP or (r.status == FAIL and not d):

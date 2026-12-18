@@ -133,6 +133,14 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
   tylko część urządzeń (10–12 z ok. 50), dlatego sprawdzanie. Enter na kafelku Adres IP bez adresu = formularz (adres/maska, brama, DNS), A w szczegółach
   = zmiana albo puste pole = DHCP. Brak DHCP da się udać tylko blokadą na wejściu karty (`nft` netdev ingress, `udp sport 67 drop`) – zwykła zapora
   nie działa, bo klient DHCP czyta z gniazda pakietowego. Sprawdzone tak na testerze 2026-12-15; sonda „Serwery DHCP” widzi wtedy serwer i tak.
+- **Sieć bez DHCP i cisza** (2026-12-18, zgoda Piotra na aktywne pytanie): obiekt z BMS – urządzenia ze stałymi adresami same nic nie nadają, a 10 s
+  nasłuchu nic nie dało. Teraz `t_address` bez adresu po nasłuchu szuka sam (`discover`, bez zajmowania adresu IPv4): ping IPv6 do ff02::1 (MAC-i
+  urządzeń z IPv6), mDNS i BACnet Who-Is z 0.0.0.0 (odpowiedzi multicastem/rozgłoszeniem), ARP z 0.0.0.0 o ok. 14 tys. typowych adresów
+  (`discover_targets`: 192.168.x po 15 adresów, wybrane 10.x i 172.16–31.x po 5) – cała lista, 1000/s, ok. 14 s; znalezione sieci /24 (do 4) w całości.
+  Wynik: wszystkie sieci z liczbą urządzeń, lista urządzeń, propozycja wolnego adresu w najliczniejszej → Enter = formularz. Urządzenia tylko po IPv6 =
+  „adres spoza typowych”. Sprawdzone w `ip netns` na testerze (ciche urządzenia, BACnet, adres spoza listy) i w sieci Piotra (bez własnego adresu
+  41 urządzeń w 18 s, 19 z nich odpowiedziało na mDNS). Do zrobienia (plan uzgodniony): etap C – pełne przeszukanie zakresów na żądanie, skan usług
+  (WWW z tytułem strony, Modbus 502, BACnet, SNMP), „sieć zamknięta” na szaro zamiast czerwonych kafelków bramy/internetu.
 - **Serwery DHCP**: własna sonda (`dhcp_probe`, bez nmap) – zawsze 3 zapytania DISCOVER z prawdziwym MAC (5, gdy cisza), rosnące
   `secs`, serwer = para (server-id, MAC). Sprawdzone na Netis + MikroTik w jednej sieci (2026-12-12).
 - **Internet**: adres zewnętrzny z Cloudflare (DNS CH TXT `whoami.cloudflare` @1.1.1.1, zapas HTTP `/cdn-cgi/trace`), operator z Team Cymru

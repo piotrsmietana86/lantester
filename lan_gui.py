@@ -186,7 +186,7 @@ LABELS = {  # polskie nazwy pól w szczegółach
     "ext_ip": "Adres w internecie", "operator": "Operator", "ext_name": "Nazwa tego adresu", "nat": "NAT",
     "outages": "Przerwy od najnowszej", "trace": "Droga do internetu", "trace_end": "Koniec drogi", "last_hop": "Ostatni odpowiada",
     "poe": "PoE (wg switcha)",
-    "heard_nets": "Słychać sieci", "proposal": "Proponowany adres", "proposal_gw": "Proponowana brama",
+    "heard_nets": "Znalezione sieci", "found": "Urządzenia (bez adresu testera)", "found_note": "Jak szukano", "proposal": "Proponowany adres", "proposal_gw": "Proponowana brama",
     "port_label": "Port", "port_source": "Źródło numeru portu", "stp_bridge": "Most STP (MAC)",
     "stp_port": "Port wg STP", "stp_root": "Most główny STP", "stp_role": "Rola portu STP",
     "stp_version": "Wersja STP", "period": "Okres liczenia",
@@ -3198,10 +3198,10 @@ class App(QMainWindow):
     def ask_static(self, r=None):
         d = (r or {}).get("details") or {}
         last = self.static_last
-        pgw = d.get("proposal_gw") if d.get("proposal_gw") != "nie słychać" else ""
+        pgw = d.get("proposal_gw") if re.match(r"\d+\.\d+\.\d+\.\d+$", str(d.get("proposal_gw") or "")) else ""
         nets = d.get("heard_nets")
         if isinstance(nets, list) and nets:
-            heard = "Słychać: " + html.escape(", ".join(nets[:3])) + ". Propozycja – wolny adres w najczęstszej sieci.<br>"
+            heard = "Znaleziono: " + html.escape(", ".join(nets[:3])) + ". Propozycja – wolny adres w najliczniejszej sieci.<br>"
         elif nets:
             heard = html.escape(str(nets)) + ".<br>"
         else:
