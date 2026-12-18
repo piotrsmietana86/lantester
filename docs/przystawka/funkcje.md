@@ -61,7 +61,7 @@ switch może odciąć port. Moc po stronie switcha tester pokazuje jako wyliczen
 | Zamienione żyły między parami | „3↔6” | S |
 | Zamienione całe pary, skrzyżowanie T568A/B | „kabel skrzyżowany (A z jednej strony, B z drugiej)” – dzięki rezystorom łączącym pary w końcówce | S |
 | Ciągłość ekranu (kabel i końcówka ekranowane) | „ekran ciągły” / „brak ekranu” | S |
-| Rozbita para (split pair): macierz pojemności 28 kombinacji żył – żyły skręcone razem mają ok. 2 × większą pojemność; partnerka żyły ≠ żyła z pary według T568 = rozbita | „para 3-6 rozbita (3 skręcona z 4, 6 z 5)”; dodatkowo wskazówka z linku: mapa dobra, a 1 Gb/s nie wstaje lub dużo błędów | P: sprzęt ten sam co do długości; pewne przy kablu od kilku metrów i wolnym końcu, z końcówką ID poprawki w programie, przy urządzeniu na końcu niemożliwe; próba na źle zarobionym kablu 10 m |
+| Rozbita para (split pair): macierz pojemności 28 kombinacji żył – żyły skręcone razem mają ok. 2 × większą pojemność; partnerka żyły ≠ żyła z pary według T568 = rozbita | „para 3-6 rozbita (3 skręcona z 4, 6 z 5)”; dodatkowo wskazówka z linku: mapa dobra, a 1 Gb/s nie wstaje lub dużo błędów | P: sprzęt ten sam co do długości; działa z końcówką ID na końcu (diody w zaporze, jak u Fluke – przegląd 8e) i przy wolnym końcu, od kilku metrów kabla; przy urządzeniu na końcu niemożliwe; próba na źle zarobionym kablu 10 m |
 
 ## E. Końcówki ID i mapa gniazd
 
@@ -76,7 +76,7 @@ switch może odciąć port. Moc po stronie switcha tester pokazuje jako wyliczen
 
 | Test | Wynik | Stan |
 | --- | --- | --- |
-| Nic (kabel otwarty) | długość z pojemności pary (ok. ±5–10%) i z TDR Pi (±0,5 m) | P (kalibracja kablem 8,1 m) |
+| Nic (kabel otwarty) | długość z pojemności pary (ok. ±5–10%; z pojemności także z końcówką ID – przegląd 8e) i z TDR Pi (±0,5 m) | P (kalibracja kablem 8,1 m) |
 | Switch, komputer, drukarka (transformatory zwierają każdą parę dla prądu stałego) | „na końcu jest urządzenie sieciowe” | S |
 | Niezasilony odbiornik PoE (kamera, AP): mostki i ok. 25 kΩ między grupami par | „na końcu jest urządzenie PoE” | S |
 | Zwarcie lub przerwa w kablu prowadzącym do urządzenia | z mapy i TDR | S |

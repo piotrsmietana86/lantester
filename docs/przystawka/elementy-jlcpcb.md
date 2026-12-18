@@ -128,9 +128,9 @@ Przy schemacie dojdą jeszcze kondensatory odsprzęgające przy każdym układzi
 
 | Element | Wartość | Kod LCSC | Szt. |
 | --- | --- | --- | --- |
-| Diody par | 1N4148WS (SOD-323) | C2128 (podst.) | 4 |
+| Diody par i łączników (wszystkie anodą na żyłach 1, 3, 4, 7) | 1N4148WS (SOD-323) | C2128 (podst.) | 7 |
 | Rezystory ID, wg cyfr numeru | 10 / 16 / 27 / 43 / 68 / 110 / 180 / 300 kΩ 1% 0603 | C25804, C4210, C22967, C23172, C23231, C25805, C22827, C23024 | 4 |
-| Rezystory łączące pary (żyły 2–3, 6–4, 5–7) | 220 kΩ, 470 kΩ, 1 MΩ 1% 0603 | C22961, C23178, C22935 | 3 |
+| Rezystory łączące pary (żyły 3→2, 4→6, 7→5, każdy w szereg z diodą) | 220 kΩ, 470 kΩ, 1 MΩ 1% 0603 | C22961, C23178, C22935 | 3 |
 
 ## Podsumowanie
 
@@ -141,6 +141,9 @@ Przy schemacie dojdą jeszcze kondensatory odsprzęgające przy każdym układzi
 - Mało w magazynie (kupić od razu z zapasem): BAS70-06 (2 312), GAQY210S (2 911), CR-L5W 390 Ω (259) i 750 Ω (448), Pico (947), F0505S-2WR3 (1 420), 74HC4067 (1 665).
 
 ## Do sprawdzenia przy schemacie
+
+- Komparator pomiaru pojemności (przegląd 8e): COS3201TR (C3035955, 21 716 szt., rail-to-rail, push-pull, ok. 200 ns) na wspólnym wyprowadzeniu U11,
+  próg z LM4040 przez dzielnik (np. 11 kΩ C25950 + 100 kΩ C25803 – wartości do przeliczenia przy schemacie). Zapas: RS8901XF (C255492).
 
 - TPS2373-4: VC_IN zasilane z VDD przez 22 kΩ i Zener 12 V (warunek z noty: VC_IN do RTN 0–15 V zalecane, 25 V maks.); APD do RTN; UVLO_SEL wolna.
 - FQD13N10L przy 4,5 V na bramce: ok. 0,2 Ω, przy 1,14 A to 0,26 W przez 1 s – bez radiatora.
