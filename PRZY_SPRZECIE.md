@@ -5,8 +5,8 @@ Rzeczy, których nie da się zrobić zdalnie. Dopisywać na bieżąco, zrobione 
 ## Szybkie (kilka minut)
 - [x] ~~**Ustawić PIN**~~ – ustawiony 2026-12-14 (zapisać go w domu, nie da się odzyskać).
 - [x] ~~**Nowy klucz do repozytorium raportów**~~ – 2026-12-14: nowy powstał już w sejfie, stary usunięty z GitHuba i z karty, wolne miejsce zgłoszone karcie (`fstrim`).
-- [ ] **Po ustawieniu PIN-u**: wyłączyć i włączyć tester, podać PIN, sprawdzić, czy są zapisane gniazda.
-- [ ] **Pendrive**: nagranie (N → L → K) i raport PDF (G → P → K) na prawdziwy pendrive.
+- [x] **Po ustawieniu PIN-u**: wyłączyć i włączyć tester, podać PIN, sprawdzić, czy są zapisane gniazda. – 2026-12-19 OK.
+- [ ] **Pendrive**: nagranie (N → L → K) i raport PDF (G → P → K) na prawdziwy pendrive. 2026-12-19: tester nie widział pendrive’a (lsblk w Debianie 13 nie oznacza partycji jako USB) – poprawione, sprawdzić ponownie.
 - [x] ~~**Wysyłka gniazda i raportu PDF** na GitHub~~ – działa, 2026-12-14.
 - [x] **Dotyk na zgaszonym ekranie**: tester na baterii, 3 min bez dotykania, potem palec – ekran ma się zapalić. – 2026-12-15: budzi się, przez 4 s nic nie wybiera (OK).
 - [ ] **Sąsiedzi**: LAN → kafelek Sąsiedzi → dotknąć urządzenia (ping), D = dodaj do wybranych. Dodać rejestrator i drukarkę, powtórzyć test (R).
