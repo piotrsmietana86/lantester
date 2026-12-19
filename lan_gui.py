@@ -1018,15 +1018,15 @@ class ResultsPage(QWidget):
         return next((i for i, t in enumerate(self.tiles) if t.hasFocus()), 0)
 
     def move(self, dx, dy):
-        """Przesuwa zaznaczenie po siatce. Zwraca False, gdy wyjście poza lewą krawędź."""
+        """Przesuwa zaznaczenie. Lewo/prawo po kolei jak przy czytaniu: z końca wiersza na początek następnego, stop na
+        ostatnim kafelku (prośba Piotra 2026-12-19); góra/dół po kolumnie. False = lewo z pierwszego kafelka (wyjście)."""
         if not self.tiles:
             return True
         i = self.current_index()
-        c, r = i % self.COLS, i // self.COLS
-        if dx < 0 and c == 0:
+        if dx < 0 and i == 0:
             return False
         j = i + dx + dy * self.COLS
-        if 0 <= j < len(self.tiles) and (dy or j // self.COLS == r):
+        if 0 <= j < len(self.tiles):
             self.tiles[j].setFocus()
         return True
 
@@ -1052,12 +1052,12 @@ class DetailPage(QWidget):
         self.scroll.setWidgetResizable(True)
         touch_scroll(self.scroll)
         lay.addWidget(self.scroll, 1)
-        self.foot = Footer("↑↓ przewijanie   Select: kafelki")
+        self.foot = Footer("↑↓ przewijanie   ← / Select: kafelki")
         lay.addWidget(self.foot)
 
     def show_result(self, layer, name, r, back=None, hint=None, header=None):
         self.back_cb = back or self.app.go_results
-        self.foot.findChild(QLabel).setText(hint or "↑↓ przewijanie   Select: kafelki")
+        self.foot.findChild(QLabel).setText(hint or "↑↓ przewijanie   ← / Select: kafelki")
         self.foot.set_keys([])                       # przyciski ustawia wołający (open_detail)
         self.bar.title.setText(name)
         while self.hl.count():
@@ -4066,7 +4066,7 @@ class App(QMainWindow):
                 "rec_kinds": "\n".join(f"{k:<24}{fmt_count(c):>10}  {fmt_size(b):>9}" for k, c, b in r["kinds"]),
                 "rec_devs": "\n".join(f"{d['ip']:<16}{d['mac']:<19}{fmt_count(d['packets']):>9}  {d['vendor']}" for d in r["devices"])})
         self.detail.show_result("L2", "Nagranie", {"status": record_status(r), "details": det}, back=self.back_to_recordings,
-                                hint="↑↓ przewijanie   Select: lista nagrań", header=r["time"])
+                                hint="↑↓ przewijanie   ← / Select: lista nagrań", header=r["time"])
         self.stack.setCurrentWidget(self.detail)
 
     def open_ping(self, dev=None, view="both", solo=None):
@@ -4105,7 +4105,7 @@ class App(QMainWindow):
         more = [f"(starszych, niepokazanych: {st.outages_n - len(rows)})"] if st.outages_n > len(rows) else []
         self.detail.show_result("L3", "Przerwy", {"status": st.level(), "details": {"outages": "\n".join(rows + more)}},
                                 back=lambda: self.stack.setCurrentWidget(self.ping_page),
-                                hint="↑↓ przewijanie   Select: wykres",
+                                hint="↑↓ przewijanie   ← / Select: wykres",
                                 header=f"od {time.strftime('%H:%M', time.localtime(st.start))} · {fmt_long(st.n)} pomiaru · "
                                        f"przerwy razem {fmt_long(st.outage_s)}")
         self.stack.setCurrentWidget(self.detail)
@@ -4194,7 +4194,7 @@ class App(QMainWindow):
         if outs:
             det["outages"] = "\n".join(f"{o['start'][11:]}  {fmt_long(o['seconds']):<12}{o['cause']}" for o in outs[::-1])
         self.detail.show_result("L0", r["name"], {"status": r["status"], "details": det},
-                                back=self.back_to_sockets, hint="↑↓ przewijanie   Select: lista gniazd",
+                                back=self.back_to_sockets, hint="↑↓ przewijanie   ← / Select: lista gniazd",
                                 header=" · ".join(x for x in (r["time"][:16], r["switch"], r["port"]) if x))
         self.stack.setCurrentWidget(self.detail)
 
@@ -5358,7 +5358,8 @@ class App(QMainWindow):
             moves = {Qt.Key.Key_Left: (-1, 0), Qt.Key.Key_Right: (1, 0),
                      Qt.Key.Key_Up: (0, -1), Qt.Key.Key_Down: (0, 1)}
             if k in moves:
-                rp.move(*moves[k])                 # strzałki tylko po kafelkach; wyjście = Select (prośba Piotra 2026-12-19)
+                if not rp.move(*moves[k]):         # lewo z pierwszego kafelka (Link) = powrót
+                    self.go_home()
             elif k in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
                 self.open_detail(rp.current_index())
             elif k in (Qt.Key.Key_Escape, Qt.Key.Key_Backspace):
@@ -5385,7 +5386,7 @@ class App(QMainWindow):
                 return False
             return True
         if cur is self.detail:
-            if k in (Qt.Key.Key_Escape, Qt.Key.Key_Backspace):      # bez strzałki w lewo – wyjście tylko Select
+            if k in (Qt.Key.Key_Left, Qt.Key.Key_Escape, Qt.Key.Key_Backspace):
                 self.detail.back_cb()
             elif k == Qt.Key.Key_A and self.kind == "lan" and self.detail.bar.title.text() == "Adres IP":
                 self.ask_static(self.results.get(self.last_idx))
