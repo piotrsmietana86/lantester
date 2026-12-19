@@ -104,7 +104,7 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
   bez ponownego testu. Wpięcie kabla w innym trybie (Wi-Fi/BT) → test czeka na powrót na ekran główny (`lan_due`).
   Do testów wypięcia kabla nie używać `ip link set eth0 down` – włącza z powrotem EEE; uśpić PHY (BMCR 0x0800).
 - **Czas od włączenia do testu** (2026-12-19, kabel wpięty; `sudo vclog -m` = dziennik firmware z czasem od włączenia, „Starting ARM” = start jądra):
-  było ok. 43 s do ekranu PIN-u (stoper Piotra) i test dopiero po PIN-ie; jest ARM 10,8 s + ok. 21,7 s do testu = **ok. 32 s**. Zmiany:
+  było ok. 43 s do ekranu PIN-u (stoper Piotra) i test dopiero po PIN-ie; jest ARM 10,8 s + ok. 21,7 s do testu = **ok. 32 s** (potwierdzone stoperem: logo po ok. 20 s, system ok. 10 s, aplikacja ok. 2 s). Zmiany:
   test rusza w tle przy ekranie PIN-u (`pin_open`; spis i wybrane czekają w `on_finished` na sejf); EEPROM `NET_INSTALL_AT_POWER_ON=0`,
   `NET_INSTALL_ENABLED=0` (ten sam obraz 2026-05-17, firmware rusza po 3,0 zamiast 8,0 s); `config.txt` `auto_initramfs=0` (jądro ma wbudowane SD i ext4;
   18,5 MB initramfs to głównie plymouth – bootloader czyta kartę ok. 5 MB/s, −4 s; sprawdzone najpierw przez `reboot "0 tryboot"`), `camera_auto_detect=0`,
