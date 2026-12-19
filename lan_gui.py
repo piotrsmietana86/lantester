@@ -899,7 +899,7 @@ class ResultsPage(QWidget):
             self.grid.setRowStretch(r, int(r < rows))
         for c in range(self.COLS):
             self.grid.setColumnStretch(c, 1)
-        if self.tiles:
+        if self.tiles and self.isVisible():     # test w tle (np. przy PIN-ie po włączeniu) nie może zabrać kursora z pola (2026-12-19)
             self.tiles[0].setFocus()
 
     def set_rows(self, plan, results):
