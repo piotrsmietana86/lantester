@@ -110,7 +110,16 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
   `NET_INSTALL_ENABLED=0` (ten sam obraz 2026-05-17, firmware rusza po 3,0 zamiast 8,0 s); `config.txt` `auto_initramfs=0` (jądro ma wbudowane SD i ext4;
   18,5 MB initramfs to głównie plymouth – bootloader czyta kartę ok. 5 MB/s, −4 s; sprawdzone najpierw przez `reboot "0 tryboot"`), `camera_auto_detect=0`,
   `display_auto_detect=0` (kopia `config.txt.przed-2026-12-19`); `install.sh` wyłącza cloud-init i maskuje PackageKit (panel pobierał listy pakietów –
-  ruch w sieci klienta). Zostaje: jądro z karty i rozpakowanie ok. 5 s, system do pulpitu ok. 12 s, pulpit → autostart ok. 4 s, aplikacja ok. 4 s.
+  ruch w sieci klienta).
+  **Etap 2** (2026-12-19, test od startu jądra 20,8 → 13,8 s, czyli od włączenia ok. 25 s): Qt dostawał od pulpitu `QT_QPA_PLATFORMTHEME=qt5ct` → ładował GTK,
+  a GTK budził Xwayland – `QApplication()` 2,7 s, teraz 0,06 s (`main()` ustawia `generic`; wygląd bez zmian, bo QSS); labwc na `WLR_RENDERER=pixman`
+  (wczytanie sterownika 3D z karty 2,2 s przed autostartem); logowanie nie czeka na sieć (kopia `systemd-user-sessions.service` bez `network.target`);
+  bez pipewire/wireplumber i portali pulpitu (`--global mask`); panel, ikony pulpitu i agent polkit 20 s po aplikacji (`/etc/xdg/labwc/autostart`,
+  oryginał `autostart.przed-lantester`); swap tylko zram; `compileall` w `/opt/lantester`; `lantester-eth0.service` włącza eth0 zaraz po wykryciu karty
+  (link 1 Gb/s gotowy, zanim NetworkManager wstanie po ok. 10 s; EEE dalej wyłączone); GUI sprawdza adres DHCP co 0,25 s. Przeniesienie profili
+  z netplan do plików NM nic nie dało (NM i tak uruchamia `netplan generate` + przeładowanie systemd ok. 1 s) – cofnięte. Sprawdzanie: `systemd-analyze`,
+  `journalctl -b -o short-monotonic | grep -E 'alias-clear|--stream'` (start aplikacji / testu), `labwc -d` (czasy pulpitu).
+  Zostaje: jądro z karty i rozpakowanie ok. 5 s (własne odchudzone jądro: ok. −3 s, nie zrobione), aplikacja ok. 2,5 s (importy 1,3 s, okna 1 s).
 - **Autostart aplikacji**: `~/.config/autostart/lantester.desktop` (z `install.sh`); druga instancja sama się zamyka
   (`lantester-gui.lock`), więc po aktualizacji najpierw zamknąć starą (Ctrl+Q).
 - **Link < 1000: kabel czy port?** Na kablu 2-parowym switch (USW-Flex-Mini) 3× próbuje 1 Gb/s, potem przestaje go
