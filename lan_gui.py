@@ -3483,8 +3483,11 @@ class App(QMainWindow):
             self.screen_on()                       # pomiary czułe na zakłócenia już są
 
     def on_finished(self, code, _status):
-        if self.kind == "lan" and self.pin_open and sejf.locked() and not self.aborted:
-            QTimer.singleShot(500, lambda: self.on_finished(code, _status))   # spis i wybrane urządzenia są w sejfie
+        if self.kind == "lan" and self.pin_open and self.link_up and sejf.locked() and not self.aborted:
+            # spis i wybrane urządzenia są w sejfie – czekamy na PIN; po wypięciu kabla już nie, a nowy test (przełożony kabel)
+            # nie może dostać zakończenia starego (2026-12-19, inspekcja)
+            proc = self.proc
+            QTimer.singleShot(500, lambda: self.proc is proc and self.on_finished(code, _status))
             return
         if self.kind == "lan" and self.targets_locked and not sejf.locked():
             self.targets = [t for t in cele.load() if t["on"]]                 # PIN podany w trakcie testu

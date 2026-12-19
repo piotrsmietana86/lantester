@@ -1329,6 +1329,10 @@ def discover(ifname, targets=None, pps=DISCOVER_PPS, tail=2.0, calls=True, progr
             if et == 0x0806 and len(f) >= 42 and f[21] in (1, 2):
                 note(src, socket.inet_ntoa(f[28:32]), "ARP")
             elif et == 0x0800:
+                # tylko rozgłoszenia/multicast z adresu prywatnego: zwykłe ramki do testera (np. odpowiedź 1.1.1.1 na ping)
+                # przychodzą od routera z cudzym adresem – router wyglądał wtedy na urządzenie z „inną adresacją” (2026-12-19)
+                if not f[0] & 1 or not ipaddress.IPv4Address(f[26:30]).is_private:
+                    continue
                 ihl = (f[14] & 15) * 4
                 how = "IPv4"
                 if f[23] == 17 and len(f) >= 14 + ihl + 4:
