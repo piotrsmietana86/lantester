@@ -215,6 +215,21 @@ if [ ! -f "$USU" ] && [ -f /usr/lib/systemd/system/systemd-user-sessions.service
   sed 's/^After=.*/After=remote-fs.target nss-user-lookup.target home.mount/' /usr/lib/systemd/system/systemd-user-sessions.service | sudo tee "$USU" >/dev/null
   sudo systemctl daemon-reload
 fi
+# - eth0 włączona zaraz po wykryciu karty: uzgadnianie 1 Gb/s ze switchem (ok. 3 s) idzie, zanim NetworkManager wstanie (ok. 10 s od startu jądra);
+#   adresu nie ustawia – DHCP dalej robi NetworkManager
+sudo tee /etc/systemd/system/lantester-eth0.service >/dev/null <<'EOF'
+[Unit]
+Description=Tester sieci: wczesne włączenie eth0 (szybszy link po starcie)
+BindsTo=sys-subsystem-net-devices-eth0.device
+After=sys-subsystem-net-devices-eth0.device
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/ip link set eth0 up
+[Install]
+WantedBy=sys-subsystem-net-devices-eth0.device
+EOF
+sudo systemctl daemon-reload
+sudo systemctl enable -q lantester-eth0.service
 # - wymiana tylko w RAM (zram), bez pliku /var/swap na karcie (jego przygotowanie stało na drodze startu ok. 1 s; RAM zajęty w ok. 20%)
 sudo install -d /etc/rpi/swap.conf.d
 printf '[Main]\nMechanism=zram\n' | sudo tee /etc/rpi/swap.conf.d/lantester.conf >/dev/null

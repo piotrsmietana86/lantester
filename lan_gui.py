@@ -2746,7 +2746,8 @@ class App(QMainWindow):
         self.sd_timer = QTimer(self)
         self.sd_timer.timeout.connect(self.shutdown_tick)
 
-        self.pin_busy, self.pin_open = False, False     # pin_open: ekran PIN-u jest na wierzchu (test LAN i tak rusza)
+        self.ip_poll = False
+        self.pin_busy, self.pin_open = False, False    # pin_open: ekran PIN-u jest na wierzchu (test LAN i tak rusza)
         self.go_home()
         if sejf.locked():
             self.ask_pin()
@@ -3077,6 +3078,16 @@ class App(QMainWindow):
         except (OSError, subprocess.SubprocessError):
             return False
 
+    def _poll_ip(self):
+        self.ip_poll = False
+        if not self.wait_ip_until:
+            return
+        if self._has_ipv4():
+            self.check_link()
+        else:
+            self.ip_poll = True
+            QTimer.singleShot(250, self._poll_ip)
+
     def _running(self):
         """Trwa test: silnik albo, zaraz po nim, wybrane urządzenia."""
         return self.targets_busy or (self.proc is not None and self.proc.state() != QProcess.ProcessState.NotRunning)
@@ -3183,6 +3194,9 @@ class App(QMainWindow):
         self.link_up = up
         if self.wait_ip_until and (self._has_ipv4() or time.monotonic() > self.wait_ip_until):
             self.wait_ip_until = None
+        if self.wait_ip_until and not self.ip_poll:      # adres z DHCP sprawdzany co 0,25 s, nie co sekundę (szybszy start testu)
+            self.ip_poll = True
+            QTimer.singleShot(250, self._poll_ip)
         # test rusza sam na ekranie głównym i na wynikach LAN; gdzie indziej czeka na powrót
         cur = self.stack.currentWidget()
         pin = self.pin_open and cur is self.form_page      # po włączeniu: test rusza od razu, PIN wpisuje się w tym czasie
