@@ -6,14 +6,14 @@ Rzeczy, których nie da się zrobić zdalnie. Dopisywać na bieżąco, zrobione 
 - [x] ~~**Ustawić PIN**~~ – ustawiony 2026-12-14 (zapisać go w domu, nie da się odzyskać).
 - [x] ~~**Nowy klucz do repozytorium raportów**~~ – 2026-12-14: nowy powstał już w sejfie, stary usunięty z GitHuba i z karty, wolne miejsce zgłoszone karcie (`fstrim`).
 - [x] **Po ustawieniu PIN-u**: wyłączyć i włączyć tester, podać PIN, sprawdzić, czy są zapisane gniazda. – 2026-12-19 OK.
-- [ ] **Pendrive**: nagranie (N → L → K) i raport PDF (G → P → K) na prawdziwy pendrive. 2026-12-19: tester nie widział pendrive’a (lsblk w Debianie 13 nie oznacza partycji jako USB) – poprawione, sprawdzić ponownie.
+- [x] **Pendrive** – 2026-12-19: po poprawce wykrywania raport PDF skopiowany i otwarty na komputerze. Zostaje: kopia nagrania ruchu (N → L → K).
 - [x] ~~**Wysyłka gniazda i raportu PDF** na GitHub~~ – działa, 2026-12-14.
 - [x] **Dotyk na zgaszonym ekranie**: tester na baterii, 3 min bez dotykania, potem palec – ekran ma się zapalić. – 2026-12-15: budzi się, przez 4 s nic nie wybiera (OK).
 - [ ] **Sąsiedzi**: LAN → kafelek Sąsiedzi → dotknąć urządzenia (ping), D = dodaj do wybranych. Dodać rejestrator i drukarkę, powtórzyć test (R).
   Sprawdzić też palcem: przewijanie listy nie może włączać pingu. Rejestrator także z portem: W → `adres:554`.
 - [ ] **Test Wi-Fi z IPv6**: Wi-Fi → test – 12 kafelków, przedostatnie „IPv6” (u Ciebie „sieć bez IPv6”), ostatnie „DNS i porty”.
 - [x] **Nazwy urządzeń**: test LAN → kafelek Sąsiedzi – na liście nazwy (np. „NAS”), producent w drugiej linijce. – 2026-12-15 OK (z nazwami z UniFi i najbliższym switchem z LLDP).
-- [ ] **Raport PDF z 1–2 gniazd**: zapisać 1–2 gniazda, G → P – raport ma mieć jedną stronę; obejrzeć na telefonie (W wysyła na GitHub).
+- [x] **Raport PDF z 1–2 gniazd** – 2026-12-19: 2 gniazda na jednej stronie, z uwagą o kamerze Hikvision.
 - [x] **Gest „wstecz”**: przesunąć palcem w lewo lub w prawo w szczegółach, na liście i na kafelkach; przewijanie w pionie ma dalej działać. – 2026-12-16 OK.
 - [x] **Wi-Fi z wyborem sieci**: skan, połączenie z hasłem, test; po wyjściu Wi-Fi ma się wyłączyć. – 2026-12-16: połączenie z hasłem i test OK (aplikacja uruchomiona z menu), profil tylko w pamięci.
   Profil z hasłem tylko w pamięci (`/run`), po teście usunięty, na karcie nic – sprawdzone 2026-12-16.
