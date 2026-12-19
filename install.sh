@@ -192,7 +192,16 @@ sudo systemctl enable -q lantester-firewall
 sudo systemctl restart lantester-firewall
 # dyski sieciowe (NFS) – nieużywane, a nasłuchują na porcie 111
 sudo systemctl disable -q --now rpcbind.socket rpcbind.service nfs-blkmap.service 2>/dev/null || true
-# szybszy start (2026-12-19): cloud-init (konfiguracja z Imagera, potrzebna tylko przy pierwszym uruchomieniu) stał na drodze startu
+# szybszy start (2026-12-19): bez szukania kamery i ekranu DSI (ekran idzie przez nakładkę DPI) – sondowanie po I2C przed startem jądra
+if [ -f "$BOOTCFG" ] && grep -qE '^(camera|display)_auto_detect=1' "$BOOTCFG"; then
+  sudo sed -i 's/^camera_auto_detect=1/camera_auto_detect=0/; s/^display_auto_detect=1/display_auto_detect=0/' "$BOOTCFG"
+fi
+# bez initramfs (2026-12-19): jądro Pi ma wbudowane SD i ext4, a 18,5 MB initramfs (głównie plymouth i baza udev) bootloader czytał ok. 3,7 s
+# z karty (ok. 5 MB/s); sprawdzone przez tryboot, ARM startuje 4 s wcześniej, jądro 1,2 s szybciej
+if [ -f "$BOOTCFG" ] && grep -q '^auto_initramfs=1' "$BOOTCFG"; then
+  sudo sed -i 's/^auto_initramfs=1/auto_initramfs=0/' "$BOOTCFG"
+fi
+# cloud-init (konfiguracja z Imagera, potrzebna tylko przy pierwszym uruchomieniu) stał na drodze startu
 # ok. 2,7 s; PackageKit (sprawdzanie aktualizacji z panelu) przy każdym starcie pobierał listy pakietów – w sieci klienta tester ma tylko słuchać,
 # a aktualizacje i tak idą przez update.sh / apt
 [ -d /etc/cloud ] && [ ! -e /etc/cloud/cloud-init.disabled ] && sudo touch /etc/cloud/cloud-init.disabled

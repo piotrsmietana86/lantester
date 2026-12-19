@@ -103,11 +103,13 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
   (kolor, „12 × OK” lub lista problemów, czas, prędkość, switch, port) jest na kafelku LAN; 12 kafelków dopiero po wejściu w LAN,
   bez ponownego testu. Wpięcie kabla w innym trybie (Wi-Fi/BT) → test czeka na powrót na ekran główny (`lan_due`).
   Do testów wypięcia kabla nie używać `ip link set eth0 down` – włącza z powrotem EEE; uśpić PHY (BMCR 0x0800).
-- **Czas od włączenia do testu** (2026-12-19, kabel wpięty): było ok. 42 s + bootloader (test czekał na wpisanie PIN-u), jest **ok. 22,6 s** + bootloader:
-  jądro 2,8 s, lightdm 12,2 s, labwc 13,5 s, autostart 17,5 s (pulpit), aplikacja gotowa ok. 21,9 s, test 22,6 s. Test rusza w tle także przy ekranie PIN-u
-  (`pin_open`; spis i wybrane urządzenia czekają w `on_finished` na sejf). `install.sh` wyłącza cloud-init (`/etc/cloud/cloud-init.disabled`, ok. 2,7 s
-  na drodze startu) i maskuje PackageKit (panel przy każdym starcie pobierał listy pakietów – ruch w sieci klienta). Dalsze zyski tylko w pulpicie (ok. 4 s
-  labwc → autostart) i bootloaderze (`NET_INSTALL_AT_POWER_ON=1` – niezmierzone).
+- **Czas od włączenia do testu** (2026-12-19, kabel wpięty; `sudo vclog -m` = dziennik firmware z czasem od włączenia, „Starting ARM” = start jądra):
+  było ok. 43 s do ekranu PIN-u (stoper Piotra) i test dopiero po PIN-ie; jest ARM 10,8 s + ok. 21,7 s do testu = **ok. 32 s**. Zmiany:
+  test rusza w tle przy ekranie PIN-u (`pin_open`; spis i wybrane czekają w `on_finished` na sejf); EEPROM `NET_INSTALL_AT_POWER_ON=0`,
+  `NET_INSTALL_ENABLED=0` (ten sam obraz 2026-05-17, firmware rusza po 3,0 zamiast 8,0 s); `config.txt` `auto_initramfs=0` (jądro ma wbudowane SD i ext4;
+  18,5 MB initramfs to głównie plymouth – bootloader czyta kartę ok. 5 MB/s, −4 s; sprawdzone najpierw przez `reboot "0 tryboot"`), `camera_auto_detect=0`,
+  `display_auto_detect=0` (kopia `config.txt.przed-2026-12-19`); `install.sh` wyłącza cloud-init i maskuje PackageKit (panel pobierał listy pakietów –
+  ruch w sieci klienta). Zostaje: jądro z karty i rozpakowanie ok. 5 s, system do pulpitu ok. 12 s, pulpit → autostart ok. 4 s, aplikacja ok. 4 s.
 - **Autostart aplikacji**: `~/.config/autostart/lantester.desktop` (z `install.sh`); druga instancja sama się zamyka
   (`lantester-gui.lock`), więc po aktualizacji najpierw zamknąć starą (Ctrl+Q).
 - **Link < 1000: kabel czy port?** Na kablu 2-parowym switch (USW-Flex-Mini) 3× próbuje 1 Gb/s, potem przestaje go
