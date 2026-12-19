@@ -1363,8 +1363,9 @@ class NeighborsPage(ListPage):
         super().__init__(app, "Sąsiedzi")
         self.back_cb = app.go_results
         self.foot.hide()
-        foot, (self.add_btn, _, _) = button_footer(
-            "Enter: ping", ("Dodaj / usuń (D)", self.pick), ("Wpisz adres (W)", self.type_addr), ("Wybrane (C)", app.open_targets))
+        foot, (self.add_btn, *_) = button_footer(
+            "Enter: ping", ("Dodaj/usuń (D)", self.pick), ("Wpisz (W)", self.type_addr), ("Wybrane (C)", app.open_targets),
+            ("Szukaj (S)", app.start_quick))
         self.layout().addWidget(foot)
         self.net, self.del_at, self.keep = None, (None, 0.0), None
 
@@ -1414,12 +1415,38 @@ class NeighborsPage(ListPage):
                                            f"ostatnio {spis.date_text(x.get('last'))}", x["mac"])),
                         "color": TILE_EDGE["UWAGA"] if x["stable"] else TILE_EDGE["POMINIĘTO"]})
         out.sort(key=lambda x: x.get("rank", 9))    # sortowanie stabilne: w grupie zostaje kolejność adresów
+        out += self.other_entries()
         for m in self.app.manual:
             out.append({"key": "m" + m["addr"], "addr": m["addr"], "name": m["addr"], "right": m.get("status", ""),
                         "sub": " · ".join(x for x in ("wpisane ręcznie", m.get("text")) if x),
                         "color": TILE_EDGE[m["status"]] if m.get("status") else "#8b98a5", "manual": m})
+        if "inne_sieci" not in self.app.extra:
+            out.append({"key": "s", "name": "Szukaj innych adresacji… (S)", "right": "", "color": LINE, "search": True,
+                        "sub": "urządzenia ze stałymi adresami z innej sieci na tym samym kablu, ok. 30 s"})
         out.append({"key": "+", "name": "Wpisz adres…", "right": "", "sub": "gdy urządzenia nie ma na liście: adres IP, nazwa, port albo strona",
                     "color": LINE, "type": True})
+        return out
+
+    def other_entries(self):
+        """Wynik szukania S: urządzenia z inną adresacją – Enter = ping z dodatkowego adresu w ich sieci."""
+        d = self.app.extra.get("inne_sieci")
+        if not d:
+            return []
+        nets = d.get("nets") or {}
+        mine = {h["mac"] for h in self.app.lan_hosts() or []}      # z IPv6 odpowiada też własna sieć – ta jest już wyżej
+        hosts = [h for h in d.get("hosts") or [] if h["ip"][0].isdigit() or h["mac"] not in mine]
+        n = len(hosts)
+        head = ("Inna adresacja: " + ", ".join(f"{k} · {v}" for k, v in list(nets.items())[:3])
+                + (f" i {len(nets) - 3} więcej" if len(nets) > 3 else "")) if nets else "Inna adresacja: nic nie znaleziono"
+        out = [{"key": "o", "name": head, "right": "", "info": True, "color": "#a371f7",
+                "sub": (f"{n} urz. · " if n else "") + f"szukanie {d.get('time', '')}, {d.get('secs', 0)} s"
+                       + (" (przerwane)" if d.get("ended") == "przerwane" else "") + " · S: szukaj od nowa"}]
+        for h in hosts:
+            v6 = not h["ip"][0].isdigit()
+            out.append({"key": "o" + h["ip"] + h["mac"], "addr": "" if v6 else h["ip"], "name": h.get("vendor") or "producent nieznany",
+                        "mac": h["mac"], "other": True, "v6": v6, "right": "tylko IPv6" if v6 else h["ip"],
+                        "sub": " · ".join(x for x in ("inna sieć" if not v6 else "adres IPv4 nieznany", h["mac"], h.get("how")) if x),
+                        "color": "#a371f7"})
         return out
 
     def reload(self, keep=None):
@@ -1454,6 +1481,14 @@ class NeighborsPage(ListPage):
         self.keep = x["key"]
         if x.get("type"):
             self.type_addr()
+        elif x.get("search"):
+            self.app.start_quick()
+        elif x.get("info"):
+            self.app.show_overlay("Urządzenia z inną adresacją niż tester.\nEnter na urządzeniu = ping\n(tester dokłada na chwilę adres w jego sieci)", 4500)
+        elif x.get("v6"):
+            self.app.show_overlay("Odpowiada tylko po IPv6\nadresu IPv4 nie znaleziono w typowych zakresach", 3500)
+        elif x.get("other"):
+            self.app.ping_other(x)
         elif x.get("own"):
             self.app.show_overlay("To ten tester", 1500)
         elif cele.parse(x["addr"])["kind"] == "ping":
@@ -2539,6 +2574,8 @@ class DiscPage(QWidget):
         foot, _ = button_footer("Esc: przerwij (znalezione zostają)", ("Przerwij (Esc)", app.stop_discover))
         lay.addWidget(foot)
 
+    quick = False                          # S z listy Sąsiedzi (inna adresacja) zamiast etapu C
+
     def show_progress(self, m):
         pct = float(m.get("pct") or 0)
         self.labs[0].setText(f"Zakres {m.get('step', 1)} z {m.get('steps', 4)}: {m.get('range', '')}")
@@ -2548,7 +2585,10 @@ class DiscPage(QWidget):
         nets = ", ".join(m.get("nets") or [])
         self.labs[2].setText(f"Znaleziono: {n} {'urządzenie' if n == 1 else 'urządzenia' if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14 else 'urządzeń'}"
                              + (f"\nSieci: {nets}" if nets else ""))
-        self.labs[3].setText("Zapytania ARP z 0.0.0.0 – tester nie zajmuje żadnego adresu. Całość ok. 25 min; kończy sama, gdy każde "
+        self.labs[3].setText("Zapytania ARP z 0.0.0.0 o ok. 14 tys. typowych adresów, ping IPv6, mDNS, BACnet – ok. 30 s. Własna sieć "
+                             "testera pominięta (jest na liście). Esc przerywa – wynik to, co znaleziono do tej pory."
+                             if self.quick else
+                             "Zapytania ARP z 0.0.0.0 – tester nie zajmuje żadnego adresu. Całość ok. 25 min; kończy sama, gdy każde "
                              "urządzenie z odpowiedzią IPv6 ma już adres IPv4. Esc przerywa – wynik to, co znaleziono do tej pory.")
 
 
@@ -2610,6 +2650,8 @@ class App(QMainWindow):
         self.record_page, self.recordings_page = RecordPage(self), RecordingsPage(self)
         self.tdr_page, self.settings_page = TdrPage(self), ListPage(self, "Ustawienia")
         self.disc_page, self.disc_proc = DiscPage(self), None
+        self.alias = None                          # dodatkowy adres do pingu urządzenia z inną adresacją: {"net", "ip"}
+        QProcess.startDetached("sudo", ["-n", "/usr/bin/python3", ADDR, "--alias-clear"])   # pozostałość po awarii
         self.tdr_proc, self.tdr_last, self.settings = None, None, load_settings()
         self.name_for = self.name_back = None      # zapisywany wynik i strona, na którą wrócić
         self.sending = False
@@ -2962,6 +3004,11 @@ class App(QMainWindow):
     def on_quit(self):
         self.screen_on()
         self.ping_page.stop()
+        if self.disc_proc:
+            self.disc_proc.write(b"stop\n")
+            self.disc_proc.waitForFinished(5000)
+        if self.alias:
+            self.clear_alias()
         self.speed_page.stop()
         self.record_page.stop(wait=True)
         self.set_radio(True)                       # bez aplikacji (Ctrl+Q) Wi-Fi działa normalnie
@@ -3114,6 +3161,8 @@ class App(QMainWindow):
             self.wait_ip_until, self.lan_due = None, False
             self.speed_page.stop("kabel odłączony")
             self.mndp = {}                         # następne gniazdo = inni sąsiedzi
+            if self.alias:
+                self.clear_alias()
             if self.static_on:                     # następne gniazdo może mieć DHCP; ostatni adres zostaje do podpowiedzi
                 self.static_on = False
                 QProcess.startDetached("sudo", ["-n", "/usr/bin/python3", ADDR, "--clear"])
@@ -3625,6 +3674,8 @@ class App(QMainWindow):
         self.ping_page.setFocus()
 
     def leave_ping(self):
+        if self.alias:
+            self.clear_alias()
         if self.ping_back is self.neighbors_page:
             self.neighbors_page.back_here()
         elif self.ping_back is self.results_page:
@@ -4098,6 +4149,7 @@ class App(QMainWindow):
             return
         p = QProcess(self)
         self.disc_proc, st = p, {"buf": b"", "last": None}
+        self.disc_page.quick = False
         self.disc_page.show_progress({"range": "IPv6, mDNS, BACnet – kto w ogóle jest", "pct": 0})
         self.stack.setCurrentWidget(self.disc_page)
         log_event("szukanie dalej: start")
@@ -4139,8 +4191,116 @@ class App(QMainWindow):
         if self.disc_proc:
             self.disc_proc.write(b"stop\n")
             self.disc_page.labs[0].setText("Kończę – zbieram ostatnie odpowiedzi…")
+        elif self.disc_page.quick:
+            self.neighbors_page.back_here()
         else:
             self.go_results()
+
+    # --- inna adresacja na tym kablu (S na liście Sąsiedzi, 2026-12-19)
+    def start_quick(self):
+        if self.disc_proc or self.tdr_proc or self.blink_proc or not self._can_measure():
+            return
+        if not self._carrier():
+            self.show_overlay("Brak kabla", 2000)
+            return
+        if self.ping_page.running():
+            self.show_overlay("Najpierw zakończ ping", 2000)
+            return
+        p = QProcess(self)
+        self.disc_proc, st = p, {"buf": b"", "last": None}
+        self.disc_page.quick = True
+        self.disc_page.show_progress({"range": "IPv6, mDNS, BACnet – kto w ogóle jest", "step": 1, "steps": 2, "pct": 0})
+        self.stack.setCurrentWidget(self.disc_page)
+        log_event("szukanie innej adresacji: start")
+
+        def on_out():
+            st["buf"] += bytes(p.readAllStandardOutput())
+            *lines, st["buf"] = st["buf"].split(b"\n")
+            for ln in lines:
+                try:
+                    m = json.loads(ln)
+                except json.JSONDecodeError:
+                    continue
+                st["last"] = m
+                if m.get("type") == "disc_progress":
+                    self.disc_page.show_progress(m)
+
+        def done(_code, _st):
+            on_out()
+            err = bytes(p.readAllStandardError()).decode(errors="replace").strip()
+            self.disc_proc = None
+            m = st["last"] or {}
+            self.neighbors_page.back_here()
+            if m.get("type") != "disc_found":
+                log_event("szukanie innej adresacji: błąd")
+                self.show_overlay("Szukanie nie zadziałało\n" + ("uruchom ponownie install.sh" if not err or "sudo" in err.lower()
+                                                                   else err[-80:]), 5000, danger=True)
+                return
+            hosts = m.get("hosts") or []
+            log_event(f"szukanie innej adresacji: {m.get('ended')}, {len(hosts)} urz.")    # bez adresów – dziennik jest jawny
+            self.attach("inne_sieci", {**{k: v for k, v in m.items() if k != "type"}, "time": time.strftime("%H:%M")})
+            self.neighbors_page.reload("o")
+            nets, n = m.get("nets") or {}, len(self.neighbors_page.other_entries()) - 1
+            self.show_overlay(f"Inna adresacja: {len(nets)} {'sieć' if len(nets) == 1 else 'sieci'}, {n} urz.\nsą na liście na dole"
+                              if n > 0 else "Nie znaleziono urządzeń\nz inną adresacją", 3500)
+        p.readyReadStandardOutput.connect(on_out)
+        p.finished.connect(done)
+        p.start("sudo", ["-n", "/usr/bin/python3", ENGINE, "--discover-quick"])
+
+    def ping_other(self, x):
+        """Ping urządzenia z innej sieci: dodatkowy adres w jego sieci (wolny, sprawdzony arping -D) obok adresu z DHCP;
+        zdejmowany po wyjściu z pingu, po wypięciu kabla i przy zamykaniu aplikacji."""
+        import ipaddress
+        if not self._can_measure() or self.disc_proc:
+            return
+        if not self.link_up:
+            self.show_overlay("Brak kabla", 2000)
+            return
+        ip = ipaddress.IPv4Address(x["addr"])
+        net = ipaddress.IPv4Network(f"{ip}/{16 if ip in ipaddress.IPv4Network('169.254.0.0/16') else 24}", strict=False)
+        dev = {"addr": x["addr"], "name": x["name"]}
+        if self.alias and self.alias["net"] == str(net):
+            self.open_ping({**dev, "name": f"{x['name']} (z {self.alias['ip']})"})
+            return
+        taken = [h["ip"] for h in (self.extra.get("inne_sieci") or {}).get("hosts") or []
+                 if h["ip"][0].isdigit() and ipaddress.IPv4Address(h["ip"]) in net]
+        path = f"/run/user/{os.getuid()}/lantester-alias.json"
+        try:
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w") as f:
+                json.dump({"target": str(ip), "taken": taken}, f)
+        except OSError as e:
+            self.show_overlay(f"Nie mogę zapisać prośby\n{e}", 4000, danger=True)
+            return
+        self.show_overlay(f"Dokładam adres w sieci {net}\nsprawdzam, czy wolny…", 0)
+        p = QProcess(self)
+
+        def done(code, _st):
+            out = bytes(p.readAllStandardOutput()).decode(errors="replace").strip().splitlines()
+            err = bytes(p.readAllStandardError()).decode(errors="replace").strip()
+            try:
+                res = json.loads(out[-1])
+            except (IndexError, json.JSONDecodeError):
+                res = {"ok": False, "msg": "brak uprawnień – uruchom ponownie install.sh" if "sudo" in err.lower() else (err[-200:] or f"kod {code}")}
+            self.overlay.hide()
+            if not res.get("ok"):
+                self.alias = None
+                self.show_overlay("Nie dołożono adresu\n" + str(res.get("msg", "")), 6000, danger=True)
+                return
+            if self.stack.currentWidget() is not self.neighbors_page or not self.link_up:
+                self.clear_alias()
+                return
+            self.alias = {"net": str(net), "ip": res["msg"].split("/")[0]}
+            log_event("drugi adres: ustawiony")          # bez adresu – dziennik jest jawny
+            self.open_ping({**dev, "name": f"{x['name']} (z {self.alias['ip']})"})
+        p.finished.connect(done)
+        p.start("sudo", ["-n", "/usr/bin/python3", ADDR, "--alias"])
+
+    def clear_alias(self):
+        if self.alias:
+            log_event("drugi adres: zdjęty")
+        self.alias = None
+        QProcess.startDetached("sudo", ["-n", "/usr/bin/python3", ADDR, "--alias-clear"])
 
     # --- ustawienia
     def open_settings(self):
@@ -4484,6 +4644,8 @@ class App(QMainWindow):
                 cur.type_addr()
             elif k == Qt.Key.Key_C:
                 self.open_targets()
+            elif k == Qt.Key.Key_S:
+                self.start_quick()
             else:
                 return False
             return True

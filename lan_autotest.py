@@ -17,6 +17,7 @@ import argparse
 import concurrent.futures as cf
 import csv
 import fcntl
+import ipaddress
 import json
 import os
 import random
@@ -1290,7 +1291,7 @@ def _ping6_all(ifname, count=3):
         s.close()
 
 
-def discover(ifname, targets=None, pps=DISCOVER_PPS, tail=2.0, calls=True, progress=None, stop_ev=None):
+def discover(ifname, targets=None, pps=DISCOVER_PPS, tail=2.0, calls=True, progress=None, stop_ev=None, every=5000):
     """Szuka urządzeń bez własnego adresu IPv4. Zwraca {mac: {"ips": set, "how": set}}."""
     mac = _mac_of(ifname)
     if len(mac) != 6:
@@ -1356,7 +1357,7 @@ def discover(ifname, targets=None, pps=DISCOVER_PPS, tail=2.0, calls=True, progr
             if i % 500 == 0:
                 if stop_ev is not None and stop_ev.is_set():
                     break
-                if progress and i % 5000 == 0:
+                if progress and i % every == 0:
                     progress(i, found)
             try:
                 tx.send(_arp_probe(mac, ip))
@@ -1514,6 +1515,60 @@ def discover_full(ifname, emit, stop_ev):
     r = address_result(found, ifname, how)
     r.short = shorten(r)
     emit({"type": "disc_done", "ended": ended, **asdict(r)})
+
+
+def own_nets(ifname):
+    """Sieci adresów testera na karcie (bez dodatkowego adresu do pingu, etykieta eth0:lt)."""
+    nets = []
+    for ln in run(["ip", "-4", "-o", "addr", "show", "dev", ifname])[1].splitlines():
+        m = re.search(r"inet (\S+)", ln)
+        if m and not re.search(r"\s\S+:lt\b", ln):
+            try:
+                nets.append(ipaddress.IPv4Interface(m.group(1)).network)
+            except ValueError:
+                pass
+    return nets
+
+
+def discover_quick(ifname, emit, stop_ev):
+    """Szukanie na żądanie (S na liście Sąsiedzi, 2026-12-19): urządzenia z inną adresacją na tym samym kablu – także
+    gdy tester ma adres z DHCP. To samo co bez DHCP (typowe adresy + znalezione sieci /24 w całości), bez własnej sieci."""
+    t0 = time.monotonic()
+    own = own_nets(ifname)
+    mine = lambda ip: any(ipaddress.IPv4Address(ip) in n for n in own)
+    targets = [ip for ip in discover_targets() if not mine(ip)]
+    total = len(targets)
+
+    def prog(i, f):
+        ips = {ip for d in f.values() for ip in d["ips"] if not mine(ip)}
+        emit({"type": "disc_progress", "range": "typowe adresy w 192.168.x, 10.x, 172.16–31.x", "step": 1, "steps": 2,
+              "pct": round(90 * i / max(total, 1), 1), "found": len({m for m, d in f.items() if any(not mine(ip) for ip in d["ips"])}),
+              "nets": sorted({_net_of(ip)[0] for ip in ips})[:4]})
+    prog(0, {})
+    found = discover(ifname, targets, progress=prog, stop_ev=stop_ev, every=1000)
+    swept = {f"{n.network_address}".rsplit(".", 1)[0] for n in own if n.prefixlen >= 24}
+    for n in own:                                           # własna sieć większa niż /24: jej /24 też pomijamy
+        if 16 <= n.prefixlen < 24:
+            swept |= {str(s.network_address).rsplit(".", 1)[0] for s in n.subnets(new_prefix=24)}
+    if not stop_ev.is_set():
+        emit({"type": "disc_progress", "range": "znalezione sieci – adres po adresie", "step": 2, "steps": 2, "pct": 92,
+              "found": 0, "nets": []})
+        sweep_found(ifname, found, swept)
+    hosts, nets = [], {}
+    for m, d in sorted(found.items()):
+        ips = sorted((ip for ip in d["ips"] if not mine(ip)), key=lambda x: tuple(int(p) for p in x.split(".")))
+        if not ips and d["ips"]:
+            continue                                          # urządzenie z własnej sieci – jest już na liście
+        vendor = oui_vendor(m)[:24]
+        how = "/".join(sorted(d["how"]))
+        for ip in ips or ["brak IPv4"]:
+            hosts.append({"ip": ip, "mac": m, "vendor": vendor, "how": how})
+            if ip[0].isdigit():
+                nets.setdefault(_net_of(ip)[0], set()).add(ip)
+    hosts.sort(key=lambda h: (h["ip"] == "brak IPv4", tuple(int(p) for p in h["ip"].split(".")) if h["ip"][0].isdigit() else ()))
+    emit({"type": "disc_found", "ended": "przerwane" if stop_ev.is_set() else "koniec", "secs": round(time.monotonic() - t0),
+          "asked": total, "nets": {k: len(v) for k, v in sorted(nets.items(), key=lambda kv: -len(kv[1]))},
+          "own": [str(n) for n in own], "hosts": hosts})
 
 
 def t_address(ctx):
@@ -2324,6 +2379,8 @@ def main():
     ap.add_argument("--tdr", action="store_true", help="pomiar kabla bez linku (długość, przerwy, zwarcia)")
     ap.add_argument("--discover-full", action="store_true",
                     help="sieć bez DHCP: szukanie urządzeń w całych zakresach prywatnych (linia „stop” na wejściu przerywa)")
+    ap.add_argument("--discover-quick", action="store_true",
+                    help="szukanie urządzeń z inną adresacją na tym kablu, także przy adresie z DHCP (linia „stop” przerywa)")
     ap.add_argument("--lldp-wait", type=int, default=LLDP_WAIT_S,
                     help=f"ile sekund czekać na LLDP (domyślnie {LLDP_WAIT_S})")
     args = ap.parse_args()
@@ -2342,7 +2399,7 @@ def main():
     if args.tdr:
         tdr(args.interface, out)
         return
-    if args.discover_full:
+    if args.discover_full or args.discover_quick:
         stop_ev = threading.Event()
 
         def watch_stdin():
@@ -2351,7 +2408,7 @@ def main():
                     stop_ev.set()
                     return
         threading.Thread(target=watch_stdin, daemon=True).start()
-        discover_full(args.interface, out, stop_ev)
+        (discover_full if args.discover_full else discover_quick)(args.interface, out, stop_ev)
         return
 
     if args.stream:
