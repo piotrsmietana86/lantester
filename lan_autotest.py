@@ -261,6 +261,20 @@ class Mii:
     def __call__(self, reg, val=None):
         return self._io(0x8948 if val is None else 0x8949, reg, val or 0)[3]
 
+    def shadow(self, sel, val=None):
+        """Rejestr „cień” 0x1C układu Broadcom (np. 0x0A = automatyczne uśpienie, 0x05 = SCR3): 10 bitów danych."""
+        if val is not None:
+            self(0x1C, 0x8000 | (sel << 10) | (val & 0x3FF))
+            return val
+        self(0x1C, sel << 10)
+        return self(0x1C) & 0x3FF
+
+
+# Automatyczne uśpienie portu bez kabla (APD): BCM54213PE ma je włączone po starcie (rejestr 0x0A = 0x021: APD + budzenie
+# co 84 ms; SCR3 pozwala uśpić DLL) – sprawdzone 2026-12-19 na prośbę Piotra. Reset układu w pomiarze kabla (TDR) mógłby je
+# skasować, dlatego tdr() zapisuje oba rejestry przed pomiarem i przywraca po nim.
+APD_SHADOWS = (0x0A, 0x05)
+
 
 
 # ---------------------------------------------------------------- TDR (długość kabla, przerwy, zwarcia)
@@ -335,9 +349,10 @@ def tdr(ifname, emit, rounds=TDR_ROUNDS):
     if sysfs(f"/sys/class/net/{ifname}/carrier", "0") == "1":
         emit({"type": "tdr_done", "error": "link jest – pomiar kabla tylko bez linku (wolny albo przerwany kabel)"})
         return
-    got = []
+    got, keep = [], {}
     try:
         mii = Mii(ifname)
+        keep = {sel: mii.shadow(sel) for sel in APD_SHADOWS}
         for n in range(rounds):
             got.append(tdr_round(mii))
             emit({"type": "tdr_progress", "n": n + 1, "of": rounds})
@@ -345,6 +360,11 @@ def tdr(ifname, emit, rounds=TDR_ROUNDS):
         emit({"type": "tdr_done", "error": f"rejestry karty niedostępne ({e.strerror})"})
         return
     finally:
+        try:
+            for sel, val in keep.items():
+                mii.shadow(sel, val)
+        except OSError:
+            pass
         restore_speed(ifname)
     emit({"type": "tdr_done", **tdr_summary(got), "raw": got})
 

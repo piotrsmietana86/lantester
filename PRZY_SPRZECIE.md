@@ -28,6 +28,9 @@ Rzeczy, których nie da się zrobić zdalnie. Dopisywać na bieżąco, zrobione 
 - [x] **Prędkość 1 Gb/s**: laptop z iperf3 na kablu – 2026-12-15 zdalnie: 934 / 941 Mb/s, 0 retransmisji. Zostaje: powtórzyć na ekranie (LAN → T).
 - [x] **TDR (długość kabla)** – 2026-12-16: kafelek „Kabel”, kabel 8,1 m z wolnym końcem; mnożnik poprawiony z 7,7–7,8 m na ok. 8,1 m. Z urządzeniem na końcu wyniku nie ma (tylko bez linku). Pusty port: 4 × OPEN z długością 0 → „Nic nie jest wpięte w tester” (poprawione 2026-12-16).
 - [ ] **Wi-Fi**: porównanie Twojej sieci głównej i sieci smart home.
+- [ ] **Pełne rozładowanie z obecnymi ustawieniami ekranu** (30% / 5% po minucie / wygaszenie po 3 min): od odłączenia ładowarki do samoczynnego wyłączenia – pewny czas pracy (szacunek 2026-12-19: 3,5–4 h).
+- [ ] **Bluetooth wyłączany poza skanem** (2026-12-19): po skanie BT i wyjściu z listy radio ma zgasnąć po ok. 10 s; ponowny skan ma działać normalnie.
+- [ ] **Pomiar kabla (Kabel) po zmianie 2026-12-19**: pomiar ma działać jak dawniej, a po nim wpięcie kabla od razu startuje test LAN.
 
 ## Lutowanie (odcięcie zasilania)
 - [ ] Zmierzyć napięcie na stykach przycisku (gdzie plus), zrobić zdjęcie, sprawdzić 2× klik z ładowarką.
@@ -71,7 +74,6 @@ Rzeczy, których nie da się zrobić zdalnie. Dopisywać na bieżąco, zrobione 
 ## Do ogarnięcia w aplikacji (zdalnie, gdy Piotr wróci do tematu)
 - [x] ~~**Raport PDF przy 1–2 gniazdach** na jednej stronie~~ – 2026-12-15: gdy całość się mieści, jedna strona z mniejszymi odstępami (1–2 gniazda), inaczej jak dawniej.
 
-- **Przystawka:** zmierzyć suwmiarką otwór w pleckach (szer., wys., położenie względem GPIO) i głębokość od plecków do wierzchu złącza GPIO; przelutować przewody miernika baterii (piny 1/3/5/6) od spodu płytki Pi.
 
 ## Funkcje z Nmapa (2026-12-19) – do sprawdzenia przy okazji
 - [x] **Usługi urządzenia** – 2026-12-19 w sieci Piotra działa (też kamera z innej adresacji przez drugi adres). Zostaje u klienta: lista Sąsiedzi, zaznaczyć urządzenie, przycisk A. Najciekawsze u klienta: kamery, rejestratory, sterowniki BMS (Modbus, BACnet, SNMP).

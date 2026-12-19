@@ -77,6 +77,7 @@ BAT_MAP = [(8, 0), (10, 1.9), (15, 5.6), (20, 9.8), (25, 14.2), (30, 19.1), (35,
 BAT_JUMP_V = 0.10                      # podłączenie ładowarki podnosi napięcie o ok. 0,3 V, koniec testu najwyżej o 0,04 V
 SHUTDOWN_COUNTDOWN_S = 30
 WIFI_OFF_DELAY_S = 10                  # tyle po wyjściu z trybu Wi-Fi radio jeszcze działa
+BT_OFF_DELAY_S = 10                    # tyle po skanie Bluetooth radio BT jeszcze działa
 # Wyświetlacz pokazuje obraz ok. 3 s po włączeniu (zmierzone 2026-12-15: 5 s wygaszenia → obraz po ok. 8 s).
 # Do tego czasu dotyk i klawisze tylko budzą – inaczej klika się w niewidoczny ekran.
 WAKE_IGNORE_S = 4.0
@@ -2923,6 +2924,7 @@ class App(QMainWindow):
         self.probing = False              # silnik sprawdza kabel – link chwilowo znika
         self.blink_proc = None            # trwa mruganie portem – check_link wtedy nie reaguje
         self.bt_live = False              # trwa skan Bluetooth i lista czeka na wyniki
+        self.bt_on, self.bt_idle_at = None, time.monotonic()      # None = nie wiadomo – po starcie wyłączamy
         self.wifi_session = None          # {"prev": nazwa, "connect_s": s} gdy łączyliśmy się sami
         self.pending_net = None
         self.radio = None                 # Wi-Fi: True / False, None = jeszcze nie wiadomo
@@ -4517,8 +4519,24 @@ class App(QMainWindow):
         except (OSError, subprocess.SubprocessError):
             pass
 
+    def set_bt(self, on):
+        """Bluetooth wyłączony, gdy nie trwa skan Bluetooth (prośba Piotra 2026-12-19); silnik skanu sam go włącza.
+        Stan rfkill system pamięta po restarcie."""
+        self.bt_on = on
+        try:
+            r = subprocess.run(["sudo", "-n", "/usr/sbin/rfkill", "unblock" if on else "block", "bluetooth"],
+                               capture_output=True, text=True, timeout=8)
+            if r.returncode:
+                log_event(f"Bluetooth: nie udało się {'włączyć' if on else 'wyłączyć'}: {r.stderr.strip()[-100:]}")
+        except (OSError, subprocess.SubprocessError):
+            pass
+
     def check_radio(self):
-        """Co sekundę: po wyjściu z trybu Wi-Fi, gdy nic już z niego nie korzysta, radio gaśnie."""
+        """Co sekundę: po wyjściu z trybu Wi-Fi, gdy nic już z niego nie korzysta, radio gaśnie. Bluetooth gaśnie po skanie."""
+        if self.bt_live:
+            self.bt_on, self.bt_idle_at = True, time.monotonic()      # skan włączył radio Bluetooth
+        elif self.bt_on is not False and time.monotonic() - self.bt_idle_at > BT_OFF_DELAY_S:
+            self.set_bt(False)
         busy = (self.wifi_mode or self.wifi_session or self.wifi_connecting or self.dark_pending
                 or (self._running() and self.kind == "wifi")
                 or (self.scan_proc and self.scan_proc.state() != QProcess.ProcessState.NotRunning))
@@ -4974,6 +4992,7 @@ class App(QMainWindow):
         self.dark_notice("Skan Bluetooth", f"{DARK_S} s", self.begin_bt_scan)
 
     def begin_bt_scan(self):
+        self.bt_on, self.bt_idle_at = True, time.monotonic()
         self.show_overlay("Skanuję Bluetooth…", 0)
         self.screen_off(DARK_S)
         p = QProcess(self)

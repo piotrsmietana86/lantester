@@ -26,7 +26,7 @@ Właściciel: Piotr (inżynier, elektronik-hobbysta; **nie programuje** – rozm
   Port otwierać tylko surowo, bez echa (zwykłe ustawienia odsyłały znaki i zapchały bufor); nigdy 1200 bodów (tryb wgrywania).
   W spoczynku klawiatura daje ok. 1100 przerwań/s (port dwc2) – nie do zmiany programem.
 - Wi-Fi/BT: CYW43455 (jedno radio, jedna antena). 2,4/5 GHz, 802.11ac 1×1, brak trybu monitora.
-- Radiator Geekworm P165-B (pełna osłona) – zamówiony; bez niego ok. 55–70°C.
+- Radiator Geekworm P165-B (pełna osłona) – zamontowany (2026-12-19); w spoczynku ok. 50–55°C (bez niego bywało 55–70°C).
 - System: oficjalny **Raspberry Pi OS (Debian 13 trixie), jądro 6.18**, Wayland (labwc). Host `lan-tester`,
   użytkownik `piotr`. Dostęp zdalny: SSH i Raspberry Pi Connect.
 - Wyłączanie: `sudo poweroff`, poczekać aż zielona dioda przestanie mrugać, potem 2× przycisk zasilania
@@ -327,9 +327,10 @@ Pełny opis: `docs/przystawka/specyfikacja.md` i `docs/przystawka/projekt-elektr
   U siebie IPv6 nie włączamy i nie pytamy operatora (decyzja Piotra 2026-12-14).
 - **Oszczędzanie energii – inspekcja 2026-12-19**: w spoczynku procesor zajęty ok. 0,2% (aplikacja < 1%), 91% czasu na 600 MHz;
   USB 3 usypia się samo, drugie HDMI wyłączone, usługi w tle nic nie robią – programem niewiele do zyskania. Około połowy z 6 W to sam Pi.
-  Zrobione: jasność i przygaszanie ekranu (Ustawienia → Ekran). Do decyzji Piotra: Bluetooth wyłączany poza trybem BT (< 1%), usypianie PHY bez
-  kabla (auto power-down BCM54213PE w rejestrach – `ethtool` go nie obsługuje; zysk niepewny, kilka %, trzeba zmierzyć ok. 20 min na baterii
-  bez kabla i sprawdzić, czy wpięcie kabla dalej od razu startuje test).
+  Zrobione: jasność i przygaszanie ekranu (Ustawienia → Ekran). **Bluetooth wyłączony poza skanem BT** (decyzja Piotra 2026-12-19): `set_bt` przez
+  `sudo rfkill block/unblock bluetooth` (sudoers), 10 s po skanie i po starcie aplikacji; silnik skanu sam go włącza; stan rfkill przeżywa restart.
+  **Usypianie portu bez kabla** (APD BCM54213PE): okazało się włączone od startu (shadow 0x0A = 0x021, SCR3 pozwala uśpić DLL, odczyt 2026-12-19);
+  jedyny reset układu (TDR) zapisuje i przywraca te rejestry (`Mii.shadow`, `APD_SHADOWS`). Zysk nie zmierzony (wymaga odpięcia kabla, a SSH idzie po kablu).
 - **Bateria**: ekran gaśnie po 3 min bez dotykania, tylko na baterii (`check_idle`, `IDLE_DARK_S`); budzi klawisz, dotyk (czytany wprost z
   `/dev/input`), zmiana linku, każdy komunikat i ładowarka. Długi ping idzie dalej po ciemku. Wyświetlacz pokazuje obraz ok. 3 s po `wlopm --on` (zmierzone 2026-12-15), dlatego przez `WAKE_IGNORE_S` = 4 s po przebudzeniu dotyk i klawisze nic nie wybierają (wcześniej 0,4 s – Piotr klikał w niewidoczny ekran). Zmierzone 2026-12-14 skokami napięcia (5× wł./wył., całość ok. 187 mV ≈ 6 W): ekran 39 mV (21%),
   Wi-Fi 15 mV (8%), Bluetooth < 1%, LAN 1000→100 6 mV (3%), LAN bez kabla 16 mV (9%), procesor 100% +194 mV (pobór ×2).

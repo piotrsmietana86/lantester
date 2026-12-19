@@ -33,6 +33,7 @@ RULE5="$USR ALL=(root) NOPASSWD: /usr/bin/python3 $DEST/lan_autotest.py --discov
 RULE6="$USR ALL=(root) NOPASSWD: /usr/bin/python3 $DEST/lan_autotest.py --discover-quick"  # S na liście Sąsiedzi: inna adresacja
 printf '%s\n' "$RULE" "$RULE2" "$RULE3" "$RULE4" "$RULE5" "$RULE6" "$R --wifi-scan" "$R --wifi-stream" "$R --bt-scan" \
   "$USR ALL=(root) NOPASSWD: /usr/bin/nmcli radio wifi on" "$USR ALL=(root) NOPASSWD: /usr/bin/nmcli radio wifi off" \
+  "$USR ALL=(root) NOPASSWD: /usr/sbin/rfkill block bluetooth" "$USR ALL=(root) NOPASSWD: /usr/sbin/rfkill unblock bluetooth" \
   "$USR ALL=(root) NOPASSWD: /usr/bin/tcpdump -i eth0 -Z $USR -B 65536 -n -U -w -" \
   "$USR ALL=(root) NOPASSWD: /usr/bin/python3 $DEST/adres.py --apply" "$USR ALL=(root) NOPASSWD: /usr/bin/python3 $DEST/adres.py --clear" \
   "$USR ALL=(root) NOPASSWD: /usr/bin/python3 $DEST/adres.py --alias" "$USR ALL=(root) NOPASSWD: /usr/bin/python3 $DEST/adres.py --alias-clear" \
