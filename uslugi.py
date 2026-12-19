@@ -116,15 +116,17 @@ def _http_get(ip, port, tls, path="/", depth=0):
     st = int(m.group(1))
     hdr = {k.lower(): v.strip() for k, v in re.findall(r"(?m)^([\w-]+):(.*)$", hs)}
     loc = hdr.get("location", "")
-    if 300 <= st < 400 and loc and depth == 0:
-        lm = re.match(r"(?:(https?)://([^/:]+)(?::(\d+))?)?(/[^\s]*)", loc)
+    if 300 <= st < 400 and loc and depth < 2:
+        lm = re.match(r"(?:(https?)://([^/:]+)(?::(\d+))?)?(/\S*)?$", loc)
         if lm and (not lm.group(2) or lm.group(2) == ip):
             sch = lm.group(1)
             ntls = tls if not sch else sch == "https"
             nport = int(lm.group(3)) if lm.group(3) else (port if not sch else 443 if ntls else 80)
-            r = _http_get(ip, nport, ntls, lm.group(4), 1)
+            path = lm.group(4) or "/"
+            r = _http_get(ip, nport, ntls, path, depth + 1)
             if r:
-                r["redirect"] = f"{'https' if ntls else 'http'}://{ip}:{nport}{lm.group(4)}"[:80]
+                if not r.get("redirect"):              # przy kilku przekierowaniach pokazujemy ostatnie
+                    r["redirect"] = f"{'https' if ntls else 'http'}://{ip}:{nport}{path}"[:80]
                 return r
     text = body.decode("utf-8", "replace")
     t = re.search(r"<title[^>]*>(.*?)</title>", text, re.I | re.S)
@@ -227,7 +229,9 @@ def probe_smb(ip, port):
         except OSError:
             return {"smb1": False}
         b = _recv(s, 512, 2.0)
-    v1 = len(b) > 13 and b[4:8] == b"\xffSMB" and b[9:13] == bytes(4)
+    # odmowa też przychodzi w SMB 1: 1 słowo i numer dialektu 0xFFFF (dysk Ugreen, 2026-12-19) – liczy się tylko zgoda (17 słów)
+    v1 = (len(b) > 38 and b[4:8] == b"\xffSMB" and b[9:13] == bytes(4) and b[36] >= 13
+          and struct.unpack("<H", b[37:39])[0] != 0xFFFF)
     return {"smb1": v1, "info": "przyjmuje SMB 1 (przestarzały)" if v1 else "SMB 2/3"}
 
 
