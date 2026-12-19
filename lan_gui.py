@@ -2644,6 +2644,7 @@ class App(QMainWindow):
         self.pw_page = PasswordPage(self)
         self.name_page, self.sockets_page = NamePage(self), SocketsPage(self)
         self.targets_page, self.targets, self.targets_busy = TargetsPage(self), [], False   # targets: wybrane urządzenia w bieżącym teście
+        self.targets_locked = False                # wybrane czytane przy zamkniętym sejfie (PIN podany w trakcie testu)
         self.neighbors_page, self.manual = NeighborsPage(self), []      # manual: adresy wpisane z ręki, do wypięcia kabla
         self.form_page, self.pdf_rec = FormPage(self), None      # pdf_rec: ostatni raport, do skopiowania na pendrive
         self.ping_page, self.speed_page, self.ping_back = PingPage(self), SpeedPage(self), None
@@ -2744,7 +2745,7 @@ class App(QMainWindow):
         self.sd_timer = QTimer(self)
         self.sd_timer.timeout.connect(self.shutdown_tick)
 
-        self.pin_busy = False
+        self.pin_busy, self.pin_open = False, False     # pin_open: ekran PIN-u jest na wierzchu (test LAN i tak rusza)
         self.go_home()
         if sejf.locked():
             self.ask_pin()
@@ -3183,14 +3184,15 @@ class App(QMainWindow):
             self.wait_ip_until = None
         # test rusza sam na ekranie głównym i na wynikach LAN; gdzie indziej czeka na powrót
         cur = self.stack.currentWidget()
-        lan_ctx = at_home or (self.kind == "lan" and (cur in (self.results_page, self.neighbors_page) or (
+        pin = self.pin_open and cur is self.form_page      # po włączeniu: test rusza od razu, PIN wpisuje się w tym czasie
+        lan_ctx = at_home or pin or (self.kind == "lan" and (cur in (self.results_page, self.neighbors_page) or (
             cur is self.detail and self.detail.back_cb == self.go_results)))
         busy = (self._running() or self.ping_page.running() or self.speed_page.running() or self.dark_pending or self.bt_live or self.shutdown_left is not None
                 or (self.scan_proc and self.scan_proc.state() != QProcess.ProcessState.NotRunning))
         self.check_radio()
         self.check_idle(busy and not self.ping_page.running())
         if self.lan_due and up and not self.wait_ip_until and lan_ctx and not busy:
-            self.start_test("lan", show=not at_home)
+            self.start_test("lan", show=not (at_home or pin))
         self.update_home()
 
     # --- bateria
@@ -3411,6 +3413,7 @@ class App(QMainWindow):
             self.lan_due, self.lan_saved, self.lan_note = False, None, ""
         self.cut_after = False
         self.targets = [t for t in cele.load() if t["on"]] if kind == "lan" else []
+        self.targets_locked = kind == "lan" and sejf.locked()
         self.results_page.bar.title.setText("LAN" if kind == "lan" else "Wi-Fi")
         self.results_page.blink_btn.setVisible(kind == "lan")
         self.results_page.ping_btn.setVisible(kind == "lan")
@@ -3465,6 +3468,12 @@ class App(QMainWindow):
             self.screen_on()                       # pomiary czułe na zakłócenia już są
 
     def on_finished(self, code, _status):
+        if self.kind == "lan" and self.pin_open and sejf.locked() and not self.aborted:
+            QTimer.singleShot(500, lambda: self.on_finished(code, _status))   # spis i wybrane urządzenia są w sejfie
+            return
+        if self.kind == "lan" and self.targets_locked and not sejf.locked():
+            self.targets = [t for t in cele.load() if t["on"]]                 # PIN podany w trakcie testu
+        self.targets_locked = False
         link = self.results.get(0, {}).get("status") != "BŁĄD"
         hosts = self.lan_hosts() if self.kind == "lan" else None
         use_spis = hosts is not None and not sejf.locked()          # spis jest w sejfie
@@ -3794,8 +3803,10 @@ class App(QMainWindow):
 
     def ask_pin(self, then=None):
         back = self.stack.currentWidget()
+        self.pin_open = True
 
         def leave(go=None):
+            self.pin_open = False
             if back is self.home:
                 self.go_home()
             else:
