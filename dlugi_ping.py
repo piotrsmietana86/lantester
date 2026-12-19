@@ -176,8 +176,9 @@ def checksum(b):
 
 
 class Pinger:
-    def __init__(self, ifname):
-        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_ICMP)
+    def __init__(self, ifname, family=socket.AF_INET):
+        self.v6 = family == socket.AF_INET6        # IPv6: urządzenie znane tylko z adresu fe80 (2026-12-19)
+        self.sock = socket.socket(family, socket.SOCK_DGRAM, socket.IPPROTO_ICMPV6 if self.v6 else socket.IPPROTO_ICMP)
         self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, ifname.encode())
         self.sock.setsockopt(socket.SOL_SOCKET, SO_TIMESTAMPNS, 1)      # chwila odbioru z jądra, nie z Pythona
         self.sock.setblocking(False)
@@ -185,12 +186,14 @@ class Pinger:
 
     def send(self, target, seq):
         body = self.token + struct.pack("!I", seq) + bytes(36)
-        head = struct.pack("!BBHHH", 8, 0, 0, 0, seq & 0xFFFF)
-        pkt = head[:2] + struct.pack("!H", checksum(head + body)) + head[4:] + body
+        head = struct.pack("!BBHHH", 128 if self.v6 else 8, 0, 0, 0, seq & 0xFFFF)
+        # ICMPv6: sumę liczy jądro (pseudo-nagłówek z adresami)
+        pkt = head if self.v6 else head[:2] + struct.pack("!H", checksum(head + body)) + head[4:]
+        pkt += body
         for _ in range(2):                    # pierwszy błąd może dotyczyć jeszcze poprzedniego pakietu
             try:
                 t0 = time.time_ns()
-                self.sock.sendto(pkt, (target, 0))
+                self.sock.sendto(pkt, target if isinstance(target, tuple) else (target, 0))
                 return t0
             except OSError:
                 continue
@@ -208,7 +211,7 @@ class Pinger:
                 if lvl == socket.SOL_SOCKET and typ == SO_TIMESTAMPNS and len(val) >= 16:
                     sec, ns = struct.unpack("qq", val[:16])
                     now = sec * 1_000_000_000 + ns
-            if len(data) >= 20 and data[0] == 0 and data[8:16] == self.token:
+            if len(data) >= 20 and data[0] == (129 if self.v6 else 0) and data[8:16] == self.token:
                 yield struct.unpack("!I", data[16:20])[0], now
 
 
@@ -231,19 +234,23 @@ def carrier(ifname):
 
 
 def measure(ifname, count, emit, device=None):
+    fam, dest = socket.AF_INET, None
     if device:
+        fam = socket.AF_INET6 if ":" in device else socket.AF_INET
         try:                                  # nazwa → adres raz, na początku
-            device = socket.getaddrinfo(device, None, socket.AF_INET, socket.SOCK_STREAM)[0][4][0]
+            dest = socket.getaddrinfo(device, None, fam, socket.SOCK_DGRAM)[0][4]
         except OSError:
-            emit({"type": "error", "text": "Nazwa nieznana (DNS)."})
+            emit({"type": "error", "text": "Nazwa nieznana (DNS)." if fam == socket.AF_INET else "Zły adres IPv6."})
             return 1
+        device = dest[0]
+        dest = dest if fam == socket.AF_INET6 else device
     try:
-        pg, pn = Pinger(ifname), Pinger(ifname)
+        pg, pn = Pinger(ifname, fam), Pinger(ifname)
     except PermissionError:
         emit({"type": "error", "text": "System nie pozwala na ping bez uprawnień roota."})
         return 1
-    gw, up, inet = device or gateway(ifname), carrier(ifname), None if device else INTERNET
-    emit({"type": "start", "interface": ifname, "gateway": gw, "internet": inet})
+    gw, up, inet = dest or gateway(ifname), carrier(ifname), None if device else INTERNET
+    emit({"type": "start", "interface": ifname, "gateway": device or gw, "internet": inet})
     for target, p in ((gw, pg), (inet, pn)):      # rozgrzewka: ARP i nauka MAC w switchu, nie liczona
         if target:
             p.send(target, 0)

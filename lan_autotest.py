@@ -1300,10 +1300,12 @@ def discover(ifname, targets=None, pps=DISCOVER_PPS, tail=2.0, calls=True, progr
     found = {}
     stop = threading.Event()
 
-    def note(m, ip, how):
+    def note(m, ip, how, ip6=None):
         if m == mac or m[0] & 1:
             return
         d = found.setdefault(m.hex(":"), {"ips": set(), "how": set()})
+        if ip6:                                             # adres lokalny fe80 – ping po IPv6 bez adresu IPv4 (2026-12-19)
+            d.setdefault("ip6", set()).add(ip6)
         if ip and ip != "0.0.0.0" and not 224 <= int(ip.split(".")[0]) and not ip.startswith("127."):
             d["ips"].add(ip)
         d["how"].add(how)
@@ -1340,7 +1342,7 @@ def discover(ifname, targets=None, pps=DISCOVER_PPS, tail=2.0, calls=True, progr
                     how = {5353: "mDNS", 47808: "BACnet"}.get(sport, how)
                 note(src, socket.inet_ntoa(f[26:30]), how)
             elif et == 0x86DD and len(f) >= 54:
-                note(src, None, "IPv6")
+                note(src, None, "IPv6", socket.inet_ntop(socket.AF_INET6, f[22:38]) if f[22:24] == b"\xfe\x80" else None)
 
     th = threading.Thread(target=listen, daemon=True)
     th.start()
@@ -1427,6 +1429,8 @@ def _merge(found, more):
         e = found.setdefault(m, {"ips": set(), "how": set()})
         e["ips"] |= d["ips"]
         e["how"] |= d["how"]
+        if d.get("ip6"):
+            e.setdefault("ip6", set()).update(d["ip6"])
 
 
 def sweep_found(ifname, found, swept, limit=4):
@@ -1566,7 +1570,7 @@ def discover_quick(ifname, emit, stop_ev):
         vendor = oui_vendor(m)[:24]
         how = "/".join(sorted(d["how"]))
         for ip in ips or ["brak IPv4"]:
-            hosts.append({"ip": ip, "mac": m, "vendor": vendor, "how": how})
+            hosts.append({"ip": ip, "mac": m, "vendor": vendor, "how": how, **({"ip6": min(d["ip6"])} if d.get("ip6") else {})})
             if ip[0].isdigit():
                 nets.setdefault(_net_of(ip)[0], set()).add(ip)
     hosts.sort(key=lambda h: (h["ip"] == "brak IPv4", tuple(int(p) for p in h["ip"].split(".")) if h["ip"][0].isdigit() else ()))

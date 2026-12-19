@@ -1367,6 +1367,7 @@ class NeighborsPage(ListPage):
             "Enter: ping", ("Dodaj/usuń (D)", self.pick), ("Wpisz (W)", self.type_addr), ("Wybrane (C)", app.open_targets),
             ("Szukaj (S)", app.start_quick))
         self.layout().addWidget(foot)
+        self.hint = foot.findChild(QLabel)           # podpowiedź zależy od zaznaczonego wiersza
         self.net, self.del_at, self.keep = None, (None, 0.0), None
 
     def entries(self):
@@ -1435,19 +1436,51 @@ class NeighborsPage(ListPage):
         nets = d.get("nets") or {}
         mine = {h["mac"] for h in self.app.lan_hosts() or []}      # z IPv6 odpowiada też własna sieć – ta jest już wyżej
         hosts = [h for h in d.get("hosts") or [] if h["ip"][0].isdigit() or h["mac"] not in mine]
-        n = len(hosts)
+        n6 = sum(1 for h in hosts if not h["ip"][0].isdigit())
+        n4 = len(hosts) - n6
+        only6 = f"{n6} {'urządzenie odpowiada' if n6 == 1 else 'urządzenia odpowiadają' if 2 <= n6 % 10 <= 4 and not 12 <= n6 % 100 <= 14 else 'urządzeń odpowiada'} tylko po IPv6"
         head = ("Inna adresacja: " + ", ".join(f"{k} · {v}" for k, v in list(nets.items())[:3])
-                + (f" i {len(nets) - 3} więcej" if len(nets) > 3 else "")) if nets else "Inna adresacja: nic nie znaleziono"
-        out = [{"key": "o", "name": head, "right": "", "info": True, "color": "#a371f7",
-                "sub": (f"{n} urz. · " if n else "") + f"szukanie {d.get('time', '')}, {d.get('secs', 0)} s"
-                       + (" (przerwane)" if d.get("ended") == "przerwane" else "") + " · S: szukaj od nowa"}]
+                + (f" i {len(nets) - 3} więcej" if len(nets) > 3 else "")) if nets else "Innej adresacji nie znaleziono"
+        sub = [f"{n4} urz." if n4 else "", only6 if n6 else "",
+               f"szukanie {d.get('time', '')}, {d.get('secs', 0)} s" + (" (przerwane)" if d.get("ended") == "przerwane" else "")]
+        out = [{"key": "o", "name": head, "right": "", "info": True, "color": "#a371f7", "sub": " · ".join(x for x in sub if x)}]
         for h in hosts:
             v6 = not h["ip"][0].isdigit()
-            out.append({"key": "o" + h["ip"] + h["mac"], "addr": "" if v6 else h["ip"], "name": h.get("vendor") or "producent nieznany",
+            a6 = f"{h['ip6']}%{IFNAME}" if v6 and h.get("ip6") else ""
+            out.append({"key": "o" + h["ip"] + h["mac"], "addr": a6 if v6 else h["ip"], "name": h.get("vendor") or "producent nieznany",
                         "mac": h["mac"], "other": True, "v6": v6, "right": "tylko IPv6" if v6 else h["ip"],
-                        "sub": " · ".join(x for x in ("inna sieć" if not v6 else "adres IPv4 nieznany", h["mac"], h.get("how")) if x),
+                        "sub": " · ".join(x for x in ("inna sieć" if not v6 else "adres IPv4 nieznany" + (", ping po IPv6" if a6 else ""),
+                                                      h["mac"], h.get("how")) if x),
                         "color": "#a371f7"})
         return out
+
+    def update_hint(self):
+        """Podpowiedź w stopce dla zaznaczonego wiersza (wcześniej zawsze „Enter: ping”, także na nagłówku, 2026-12-19)."""
+        if not self.rows:
+            self.hint.setText("S: szukaj")
+            return
+        x = self.payloads[self.current()]
+        if x.get("search"):
+            t = "Enter: szukaj"
+        elif x.get("type"):
+            t = "Enter: wpisz adres"
+        elif x.get("info"):
+            t = "Enter: wyjaśnienie"
+        elif x.get("v6"):
+            t = "Enter: ping IPv6" if x.get("addr") else "Enter: wyjaśnienie"
+        elif x.get("own"):
+            t = "to ten tester"
+        else:
+            try:
+                ping = x.get("other") or cele.parse(x.get("addr") or "")["kind"] == "ping"
+            except ValueError:
+                ping = True
+            t = "Enter: ping" if ping else "Enter: sprawdź"
+        self.hint.setText(t)
+
+    def move(self, dy):
+        super().move(dy)              # bez zapętlenia (ListPage zatrzymuje się na końcach)
+        self.update_hint()
 
     def reload(self, keep=None):
         arp = self.app.results.get(ARP_IDX) or {}
@@ -1456,6 +1489,7 @@ class NeighborsPage(ListPage):
                        items, self.open_row, "")
         i = next((i for i, p in enumerate(self.payloads) if p["key"] == keep), 0)
         self.rows[i].setFocus()
+        self.update_hint()
         if i:
             QTimer.singleShot(0, lambda r=self.rows[i]: r in self.rows and self.scroll.ensureWidgetVisible(r, 0, 60))
 
@@ -1469,8 +1503,6 @@ class NeighborsPage(ListPage):
     def open_item(self, x):
         self.open_row(x)
 
-    # bez własnego move(): lista zatrzymuje się na pierwszym i ostatnim wierszu, jak każda inna (prośba Piotra 2026-12-19)
-
     def open_row(self, x):
         self.keep = x["key"]
         if x.get("type"):
@@ -1478,9 +1510,12 @@ class NeighborsPage(ListPage):
         elif x.get("search"):
             self.app.start_quick()
         elif x.get("info"):
-            self.app.show_overlay("Urządzenia z inną adresacją niż tester.\nEnter na urządzeniu = ping\n(tester dokłada na chwilę adres w jego sieci)", 4500)
+            self.app.show_overlay("Urządzenia z inną adresacją niż tester.\nEnter na urządzeniu = ping\n(tester dokłada na chwilę adres w jego sieci;\n"
+                                  "„tylko IPv6” = ping po adresie IPv6)", 5000)
+        elif x.get("v6") and x.get("addr"):
+            self.app.open_ping({"addr": x["addr"], "name": f"{x['name']} (IPv6)"})
         elif x.get("v6"):
-            self.app.show_overlay("Odpowiada tylko po IPv6\nadresu IPv4 nie znaleziono w typowych zakresach", 3500)
+            self.app.show_overlay("Odpowiada tylko po IPv6\nadresu IPv4 nie znaleziono w typowych zakresach,\na adresu IPv6 nie zapamiętano – S: szukaj od nowa", 4500)
         elif x.get("other"):
             self.app.ping_other(x)
         elif x.get("own"):
