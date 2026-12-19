@@ -2769,7 +2769,7 @@ class App(QMainWindow):
 
         # pilnowanie baterii
         self.bat_streak, self.bat_warned, self.snooze_until = 0, False, 0.0
-        self.shutdown_left = None
+        self.shutdown_left, self.manual_off = None, False      # manual_off: wyłączanie z Ustawień, nie z baterii
         self.bat_timer = QTimer(self)
         self.bat_timer.timeout.connect(self.check_battery)
         self.bat_timer.start(10_000)
@@ -3250,7 +3250,7 @@ class App(QMainWindow):
         state = bat_state(b["soc"], b["v"], b.get("rate_avg"), b.get("v_min"))
         if state == "charging":
             self.bat_streak = 0
-            if self.shutdown_left is not None:
+            if self.shutdown_left is not None and not self.manual_off:
                 log_event(f"wyłączanie odwołane – ładowarka ({b['v']:.2f} V)")
                 self.sd_timer.stop()
                 self.shutdown_left = None
@@ -3273,15 +3273,17 @@ class App(QMainWindow):
     def shutdown_tick(self):
         if self.shutdown_left is None:
             return
-        if self.shutdown_left <= 10:
+        if self.shutdown_left <= 10 and not self.manual_off:
             self.check_battery()                              # ostatnia szansa, żeby zauważyć ładowarkę
             if self.shutdown_left is None:
                 return
         if self.shutdown_left <= 0:
             self.sd_timer.stop()
             self.show_overlay("Wyłączam system… Gdy zielona dioda Pi przestanie mrugać,\nnaciśnij 2× przycisk (odcina baterię)", 0, danger=True)
-            log_event("wyłączam system (pusta bateria)")
+            log_event("wyłączam system (" + ("z menu" if self.manual_off else "pusta bateria") + ")")
             self.ping_page.stop()                             # zapisuje dotychczasowy wynik
+            self.speed_page.stop()
+            self.record_page.stop(wait=True)                  # nagranie domknięte, zanim system zniknie
             QApplication.processEvents()
             os.sync()
             r = subprocess.run(["sudo", "-n", "/usr/bin/systemctl", "poweroff"],
@@ -3289,14 +3291,30 @@ class App(QMainWindow):
             if r.returncode != 0:
                 subprocess.Popen(["systemctl", "poweroff"])
             return
-        self.show_overlay(f"Bateria prawie pusta\nwyłączam system za {self.shutdown_left} s"
-                          "  ·  Esc: anuluj", 0, danger=True)
+        self.show_overlay(("Wyłączam tester" if self.manual_off else "Bateria prawie pusta\nwyłączam system")
+                          + f" za {self.shutdown_left} s  ·  Esc: anuluj", 0, danger=True)
         self.shutdown_left -= 1
+
+    def power_off(self):
+        """Wyłączenie z Ustawień (prośba Piotra 2026-12-19): 5 s na rozmyślenie (Esc), potem jak przy pustej baterii."""
+        if self.shutdown_left is not None:
+            return
+        if self._running():
+            self.show_overlay("Poczekaj na koniec testu", 2000)
+            return
+        self.manual_off, self.shutdown_left = True, 5
+        log_event("wyłączanie z menu: odliczanie")
+        self.sd_timer.start(1000)
+        self.shutdown_tick()
 
     def cancel_shutdown(self):
         log_event("wyłączanie anulowane (Esc)")
         self.sd_timer.stop()
         self.shutdown_left = None
+        if self.manual_off:
+            self.manual_off = False
+            self.show_overlay("Wyłączanie anulowane", 2000)
+            return
         self.snooze_until = time.monotonic() + 300            # wróci za 5 min
         self.bat_streak = 0
         self.show_overlay("Wyłączanie anulowane\npodłącz ładowarkę", 3000, danger=True)
@@ -4375,12 +4393,18 @@ class App(QMainWindow):
         sp = self.settings_page
         items = [{"title": "Wygaszanie ekranu na baterii", "right": dark_text(self.settings["dark_s"]),
                   "sub": "po tylu minutach bez dotykania; z ładowarką ekran nie gaśnie · Enter: zmień",
-                  "color": ACCENT, "payload": {"key": "dark_s"}}]
+                  "color": ACCENT, "payload": {"key": "dark_s"}},
+                 {"title": "Wyłącz tester", "right": "", "color": STATUS_BG["BŁĄD"],
+                  "sub": "zamyka system (5 s na Esc); gdy zielona dioda przestanie mrugać – 2× przycisk zasilania",
+                  "payload": {"key": "off"}}]
         sp.set_items("Ustawienia testera. Kolejne dopiszemy tutaj.", items, self.change_setting,
                      "↑↓ wybór · Enter: zmień · Esc: wstecz")
         self.stack.setCurrentWidget(sp)
 
     def change_setting(self, item):
+        if item["key"] == "off":
+            self.power_off()
+            return
         if item["key"] == "dark_s":
             ch = DARK_CHOICES
             self.settings["dark_s"] = ch[(ch.index(self.settings["dark_s"]) + 1) % len(ch)]
