@@ -2735,6 +2735,7 @@ class App(QMainWindow):
         self.link_timer = QTimer(self)
         self.link_timer.timeout.connect(self.check_link)
         self.link_timer.start(1000)
+        QTimer.singleShot(200, self.check_link)    # pierwszy test po włączeniu bez czekania na pełną sekundę
 
         # pilnowanie baterii
         self.bat_streak, self.bat_warned, self.snooze_until = 0, False, 0.0

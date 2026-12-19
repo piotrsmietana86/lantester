@@ -192,6 +192,11 @@ sudo systemctl enable -q lantester-firewall
 sudo systemctl restart lantester-firewall
 # dyski sieciowe (NFS) – nieużywane, a nasłuchują na porcie 111
 sudo systemctl disable -q --now rpcbind.socket rpcbind.service nfs-blkmap.service 2>/dev/null || true
+# szybszy start (2026-12-19): cloud-init (konfiguracja z Imagera, potrzebna tylko przy pierwszym uruchomieniu) stał na drodze startu
+# ok. 2,7 s; PackageKit (sprawdzanie aktualizacji z panelu) przy każdym starcie pobierał listy pakietów – w sieci klienta tester ma tylko słuchać,
+# a aktualizacje i tak idą przez update.sh / apt
+[ -d /etc/cloud ] && [ ! -e /etc/cloud/cloud-init.disabled ] && sudo touch /etc/cloud/cloud-init.disabled
+sudo systemctl mask -q packagekit.service 2>/dev/null || true
 # avahi: nazwy .local zna, ale własnej nie ogłasza (do testera łączyć się po adresie z ekranu)
 ACONF=/etc/avahi/avahi-daemon.conf
 if [ -f "$ACONF" ] && ! grep -q '^disable-publishing=yes' "$ACONF"; then
