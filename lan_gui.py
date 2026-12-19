@@ -4977,6 +4977,9 @@ def nm_restore(prev):
 
 
 def main():
+    # Pulpit ustawia QT_QPA_PLATFORMTHEME=qt5ct: Qt ładuje wtedy GTK, a GTK przy starcie budzi Xwayland –
+    # przy włączaniu testera ok. 2,7 s czekania. Wygląd i tak ustala QSS, więc zwykły motyw (2026-12-19).
+    os.environ["QT_QPA_PLATFORMTHEME"] = "generic"
     app = QApplication(sys.argv)
     app.setStyleSheet(QSS)
     f = QFont("DejaVu Sans")

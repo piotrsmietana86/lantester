@@ -19,6 +19,8 @@ sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
 echo "== 2/6 Program do $DEST (właściciel root, żeby nikt go nie podmienił)"
 sudo install -d -o root -g root -m 755 "$DEST"
 sudo install -o root -g root -m 644 lan_autotest.py lan_gui.py radio_autotest.py battery_log.py pomiary.py dlugi_ping.py predkosc.py nagrywanie.py raport_pdf.py cele.py sejf.py adres.py spis.py nazwy.py "$DEST/"
+# skompilowany kod obok (użytkownik nie może zapisać __pycache__ w /opt) – aplikacja nie kompiluje modułów przy każdym starcie
+sudo python3 -m compileall -q "$DEST" >/dev/null || true
 
 echo "== 3/6 Zgoda sudo tylko na silnik testów, bez hasła"
 SUDO_TMP=$(mktemp)
@@ -206,6 +208,39 @@ fi
 # a aktualizacje i tak idą przez update.sh / apt
 [ -d /etc/cloud ] && [ ! -e /etc/cloud/cloud-init.disabled ] && sudo touch /etc/cloud/cloud-init.disabled
 sudo systemctl mask -q packagekit.service 2>/dev/null || true
+# Szybszy start, etap 2 (2026-12-19; test od startu jądra 20,8 → ok. 14 s):
+# - logowanie nie czeka na sieć (systemd-user-sessions ma After=network.target, a NetworkManager wstaje ok. 3 s)
+USU=/etc/systemd/system/systemd-user-sessions.service
+if [ ! -f "$USU" ] && [ -f /usr/lib/systemd/system/systemd-user-sessions.service ]; then
+  sed 's/^After=.*/After=remote-fs.target nss-user-lookup.target home.mount/' /usr/lib/systemd/system/systemd-user-sessions.service | sudo tee "$USU" >/dev/null
+  sudo systemctl daemon-reload
+fi
+# - wymiana tylko w RAM (zram), bez pliku /var/swap na karcie (jego przygotowanie stało na drodze startu ok. 1 s; RAM zajęty w ok. 20%)
+sudo install -d /etc/rpi/swap.conf.d
+printf '[Main]\nMechanism=zram\n' | sudo tee /etc/rpi/swap.conf.d/lantester.conf >/dev/null
+# - bez dźwięku (pipewire, wireplumber ładował przy starcie kamerę i kodeki BT) i bez portali pulpitu (budziły Xwayland, a bez pipewire portal wlr
+#   wywracał się w kółko); tester nie gra i nie udostępnia ekranu
+sudo systemctl --global mask -q pipewire.socket pipewire.service pipewire-pulse.socket pipewire-pulse.service wireplumber.service \
+  filter-chain.service mpris-proxy.service xdg-desktop-portal.service xdg-desktop-portal-gtk.service xdg-desktop-portal-wlr.service 2>/dev/null || true
+# - pulpit rysuje procesor (pixman): ekran 640×480, a wczytanie sterownika 3D z karty zabierało labwc ok. 2,2 s przed autostartem
+LENV="$HOME/.config/labwc/environment"
+mkdir -p "$(dirname "$LENV")"; touch "$LENV"
+grep -q '^WLR_RENDERER=' "$LENV" || echo 'WLR_RENDERER=pixman' >> "$LENV"
+# - najpierw aplikacja, panel, ikony pulpitu i agent polkit 20 s później (inaczej czytały kartę razem z nią)
+LAUTO=/etc/xdg/labwc/autostart
+if [ -f "$LAUTO" ] && ! grep -q '^# lantester' "$LAUTO"; then
+  sudo cp -n "$LAUTO" /etc/xdg/labwc/autostart.przed-lantester
+  sudo tee "$LAUTO" >/dev/null <<'EOF'
+# lantester: aplikacja najpierw, panel, pulpit i agent polkit 20 s później (krótszy start; oryginał w autostart.przed-lantester)
+/usr/bin/kanshi &
+/usr/bin/lxsession-xdg-autostart &
+(sleep 20; exec /usr/bin/lwrespawn /usr/bin/wf-panel-pi) &
+(sleep 20; exec /usr/bin/lwrespawn /usr/bin/pcmanfm-pi) &
+(sleep 20; exec /usr/libexec/polkit-mate-authentication-agent-1) &
+EOF
+fi
+printf '[Desktop Entry]\nType=Application\nName=polkit (lantester: start z opóźnieniem w autostarcie labwc)\nHidden=true\n' \
+  | install -D -m 644 /dev/stdin "$HOME/.config/autostart/polkit-mate-authentication-agent-1.desktop"
 # avahi: nazwy .local zna, ale własnej nie ogłasza (do testera łączyć się po adresie z ekranu)
 ACONF=/etc/avahi/avahi-daemon.conf
 if [ -f "$ACONF" ] && ! grep -q '^disable-publishing=yes' "$ACONF"; then
