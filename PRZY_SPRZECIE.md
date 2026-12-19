@@ -62,7 +62,7 @@ Rzeczy, których nie da się zrobić zdalnie. Dopisywać na bieżąco, zrobione 
 - [ ] Switch **Cisco / Extreme** – czy pokazuje nazwę i port.
 - [ ] **Sieć bez DHCP, cicha (obiekt z BMS)** – kabel z komputera BMS w tester; po teście kafelek Adres IP ma pokazać „znaleziono sieć …” (ok. 30 s),
   Enter → Ustaw → nowy test z listą Sąsiedzi. Zapisać gniazdo. Porównać z adresami, które znasz z komputera BMS.
-- [ ] **Inna adresacja przy DHCP** (jak u klienta 2026-12-18): LAN → Sąsiedzi → **S** (ok. 30 s) → na dole sekcja „Inna adresacja”; Enter na urządzeniu
+- [x] **Inna adresacja przy DHCP** – 2026-12-19 w sieci Piotra: kamera Hikvision 192.168.254.x znaleziona (S i protokół SADP), ping i usługi przez drugi adres OK. (jak u klienta 2026-12-18): LAN → Sąsiedzi → **S** (ok. 30 s) → na dole sekcja „Inna adresacja”; Enter na urządzeniu
   = ping (tester dokłada na chwilę adres w jego sieci, po Esc go zdejmuje). Zapisać gniazdo.
 - [ ] Sieć **bez DHCP** (np. kamery): kafelek Adres IP → Enter → propozycja adresu → Ustaw; po wypięciu kabla tester sam wraca do DHCP.
 - [ ] **Porównanie sąsiadów**: z PIN-em test LAN w domu dziś i jutro (po 12 h) – kafelek Sąsiedzi „nowe / brak”, a na liście zaznaczone nowe i brakujące.
@@ -74,7 +74,7 @@ Rzeczy, których nie da się zrobić zdalnie. Dopisywać na bieżąco, zrobione 
 - **Przystawka:** zmierzyć suwmiarką otwór w pleckach (szer., wys., położenie względem GPIO) i głębokość od plecków do wierzchu złącza GPIO; przelutować przewody miernika baterii (piny 1/3/5/6) od spodu płytki Pi.
 
 ## Funkcje z Nmapa (2026-12-19) – do sprawdzenia przy okazji
-- **Usługi urządzenia:** lista Sąsiedzi, zaznaczyć urządzenie, przycisk A. Najciekawsze u klienta: kamery, rejestratory, sterowniki BMS (Modbus, BACnet, SNMP).
-- **Porty wychodzące:** kafelek „DNS i porty”, przycisk L – najlepiej w sieci firmowej z zaporą.
+- [x] **Usługi urządzenia** – 2026-12-19 w sieci Piotra działa (też kamera z innej adresacji przez drugi adres). Zostaje u klienta: lista Sąsiedzi, zaznaczyć urządzenie, przycisk A. Najciekawsze u klienta: kamery, rejestratory, sterowniki BMS (Modbus, BACnet, SNMP).
+- [x] **Porty wychodzące** – 2026-12-19 w sieci Piotra wszystkie przechodzą. Zostaje: kafelek „DNS i porty”, przycisk L w sieci firmowej z zaporą.
 - **PPPoE i DHCPv6:** sprawdzone tylko na udawanych serwerach. Przy okazji wpiąć tester w kabel z modemu/ONT z PPPoE (kafelek Serwery DHCP ma pokazać „łącze PPPoE”) i w sieć z IPv6.
 - **Kamery ONVIF:** w sieci Piotra żadne urządzenie nie odpowiedziało na WS-Discovery – u klienta z kamerami sprawdzić, czy lista Sąsiedzi pokazuje model.
