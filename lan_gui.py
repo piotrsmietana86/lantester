@@ -19,15 +19,18 @@ Testy wykonuje lan_autotest.py jako root (przez regułę sudo z install.sh),
 a ten program działa jako zwykły użytkownik i tylko wyświetla wyniki.
 """
 
+import fcntl
 import glob
 import html
 import json
 import os
 import re
+import select
 import signal
 import socket
 import subprocess
 import sys
+import termios
 import threading
 import time
 
@@ -78,15 +81,54 @@ WAKE_IGNORE_S = 4.0
 IDLE_DARK_S = 180                      # na baterii ekran gaśnie po tylu sekundach bez dotykania (21% poboru)
 SETTINGS = os.path.expanduser("~/.config/lantester/ustawienia.json")   # jawne: tylko ustawienia testera, bez danych klienta
 DARK_CHOICES = (60, 180, 300, 600, 0)  # wygaszanie na baterii; 0 = nigdy
+# Ekran (prośba Piotra 2026-12-19): jasność podstawowa, oszczędna i czas przejścia w tryb oszczędny (na baterii)
+BRIGHT_CHOICES = (30, 40, 50, 60, 70, 80, 90, 100)
+ECO_BRIGHT_CHOICES = (5, 10, 15, 20, 30, 40, 50)
+ECO_CHOICES = (30, 60, 120, 180, 300, 0)              # 0 = nigdy
+SETTINGS_DEFAULT = {"dark_s": IDLE_DARK_S, "bright": 80, "eco_bright": 20, "eco_s": 60}
+SETTINGS_CHOICES = {"dark_s": DARK_CHOICES, "bright": BRIGHT_CHOICES, "eco_bright": ECO_BRIGHT_CHOICES, "eco_s": ECO_CHOICES}
+KBD_TTY = "/dev/ttyACM0"               # port programu klawiatury (system/klawiatura): tam jest sterowanie podświetleniem
 
 
 def load_settings():
     try:
         with open(SETTINGS) as f:
             d = json.load(f)
-        return {"dark_s": d["dark_s"] if d.get("dark_s") in DARK_CHOICES else IDLE_DARK_S}
-    except (OSError, ValueError, AttributeError, KeyError, TypeError):
-        return {"dark_s": IDLE_DARK_S}
+        if not isinstance(d, dict):
+            d = {}
+    except (OSError, ValueError):
+        d = {}
+    return {k: d[k] if d.get(k) in SETTINGS_CHOICES[k] else v for k, v in SETTINGS_DEFAULT.items()}
+
+
+def kbd_backlight(percent):
+    """Ustawia podświetlenie ekranu przez program klawiatury: „B<n>” → „PT35 B=<n>”. Zwraca ustawiony procent albo None
+    (brak klawiatury, fabryczny program bez tej funkcji, port zajęty wgrywaniem). Najwyżej ok. 0,3 s."""
+    try:
+        fd = os.open(KBD_TTY, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+    except OSError:
+        return None
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)         # pt35-kbd trzyma blokadę w czasie wgrywania
+        a = termios.tcgetattr(fd)
+        a[0] = a[1] = a[3] = 0                                  # surowo, bez echa: echo zapycha klawiaturze bufor
+        a[2] = termios.CS8 | termios.CREAD | termios.CLOCAL
+        a[4] = a[5] = termios.B115200                           # nigdy 1200 bodów (tryb wgrywania RP2040)
+        termios.tcsetattr(fd, termios.TCSANOW, a)
+        termios.tcflush(fd, termios.TCIFLUSH)
+        os.write(fd, f"B{int(percent)}\n".encode())
+        buf, end = b"", time.monotonic() + 0.3
+        while time.monotonic() < end:
+            m = re.search(rb"PT35 B=(\d+)\r?\n", buf)
+            if m:
+                return int(m.group(1))
+            if select.select([fd], [], [], 0.05)[0]:
+                buf += os.read(fd, 256)
+        return None
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
 
 
 def save_settings(d):
@@ -97,7 +139,7 @@ def save_settings(d):
 
 
 def dark_text(sec):
-    return "nigdy" if not sec else f"{sec // 60} min"
+    return "nigdy" if not sec else f"{sec} s" if sec < 60 else f"{sec // 60} min"
 DARK_NOTICE_S, DARK_S = 4, 30          # komunikat, potem wygaszony ekran (skan Bluetooth)
 DARK_WIFI_S = 60                       # test Wi-Fi: ekran wraca po pomiarach, najpóźniej po tym czasie
 WIFI_L34 = range(7, 12)                # testy Wi-Fi czułe na zakłócenia: Adres IP … DNS i porty
@@ -757,7 +799,7 @@ class HomePage(QWidget):
         self.bt = HalfTile("3", "Bluetooth", "skan urządzeń")
         self.bt.clicked.connect(app.start_bt_scan)
         self.settings = HalfTile("6", "Ustawienia", "")
-        self.settings.clicked.connect(app.open_settings)
+        self.settings.clicked.connect(lambda *_: app.open_settings())
         self.tiles = [self.lan, self.wifi_scan, self.bt, self.tdr, self.wifi_test, self.settings]   # kolejność = klawisze 1–6
         for i, t in enumerate(self.tiles):
             grid.addWidget(t, i // 3, i % 3)
@@ -2697,6 +2739,11 @@ class App(QMainWindow):
         self.scan_proc = None
         self.dark = self.dark_pending = False      # ekran wygaszony / zaraz zgaśnie
         self.woke_at, self.active_at = 0.0, time.monotonic()
+        # podświetlenie (program klawiatury): eco = przygaszony ekran na baterii; bl_ok False = klawiatura nie odpowiada
+        self.eco, self.bl_ok, self.bl_fail, self.settings_screen = False, None, 0, False
+        self.bl_preview = QTimer(self, singleShot=True)
+        self.bl_preview.timeout.connect(lambda: self.set_backlight(self.settings["bright"]))
+        QTimer.singleShot(0, lambda: self.set_backlight(self.settings["bright"]))
         self.dark_v = self.touch_notifier = None   # napięcie w chwili wygaszenia z bezczynności
         self.dark_go = self.dark_cancel = None
         self.notice_timer = QTimer(self)
@@ -2897,7 +2944,7 @@ class App(QMainWindow):
             self.home.tdr.set_view(t["status"], f"{t['time'][11:16]} · {t['text']}")
         else:
             self.home.tdr.set_view(None, "długość kabla, przerwy,\nzwarcia · bez linku")
-        self.home.settings.set_view(None, f"wygaszanie ekranu: {dark_text(self.settings['dark_s'])}")
+        self.home.settings.set_view(None, f"ekran {self.settings['bright']}% · gaśnie po {dark_text(self.settings['dark_s'])}")
         self.home.save_btn.setEnabled(self.can_save_socket())
         locked = sejf.locked()
         self.home.bar.title.setText("Tester sieci · bez zapisu" if locked else "Tester sieci")
@@ -2965,6 +3012,7 @@ class App(QMainWindow):
             self._drop_guard()
             return                                 # bez wygaszania skan też działa, tylko słabiej
         self.dark = True
+        self.set_backlight(5)                      # najciemniej, jak pozwala klawiatura – gdyby panel świecił bez obrazu
         self.listen_touch()
         if seconds:
             self.dark_timer.start(seconds * 1000)
@@ -2992,12 +3040,42 @@ class App(QMainWindow):
             return
         self.screen_on()
 
+    def set_backlight(self, percent):
+        """Jasność przez program klawiatury. Po 3 próbach bez odpowiedzi przestaje próbować (wraca przy wejściu w ustawienia ekranu)."""
+        if self.bl_ok is False:
+            return
+        r = kbd_backlight(percent)
+        if r is None:
+            self.bl_fail += 1
+            if self.bl_fail >= 3:
+                self.bl_ok = False
+                log_event("klawiatura nie odpowiada na polecenie jasności")
+        else:
+            self.bl_ok, self.bl_fail = True, 0
+
+    def eco_off(self):
+        if self.eco:
+            self.eco = False
+            if not self.dark:
+                self.set_backlight(self.settings["bright"])
+
     def check_idle(self, busy):
-        """Na baterii, bez dotykania i bez trwającego testu ekran gaśnie. Długi ping może iść dalej po ciemku."""
+        """Na baterii, bez dotykania i bez trwającego testu ekran najpierw przygasa (tryb oszczędny), potem gaśnie.
+        Długi ping może iść dalej po ciemku."""
         now, b = time.monotonic(), SysStats._bat
-        dark_s = self.settings["dark_s"]
+        dark_s, eco_s = self.settings["dark_s"], self.settings["eco_s"]
+        on_bat = bool(b and b["rate"] < -10)
         if busy or self.blink_proc or self.tdr_proc or self.speed_page.running():
             self.active_at = now
+        if not self.dark and not self.bl_preview.isActive():
+            if eco_s and on_bat and now - self.active_at >= eco_s:
+                if not self.eco:
+                    self.eco = True
+                    self.set_backlight(self.settings["eco_bright"])
+            else:
+                self.eco_off()
+        if busy or self.blink_proc or self.tdr_proc or self.speed_page.running():
+            pass
         elif dark_s and not self.dark and now - self.active_at >= dark_s and b and b["rate"] < -10:
             self.overlay.hide()
             self.dark_v = b["v"]
@@ -3020,6 +3098,8 @@ class App(QMainWindow):
             return
         self.dark, self.woke_at, self.dark_v = False, time.monotonic(), None
         self.active_at = self.woke_at
+        self.eco = False
+        self.set_backlight(self.settings["bright"])
         self.swipe_from = None                     # gest zaczęty po ciemku nie może cofnąć ekranu
         if self.touch_notifier:
             self.touch_notifier.setEnabled(False)
@@ -3036,6 +3116,8 @@ class App(QMainWindow):
 
     def on_quit(self):
         self.screen_on()
+        self.bl_preview.stop()
+        self.eco_off()
         self.ping_page.stop()
         if self.disc_proc:
             self.disc_proc.write(b"stop\n")
@@ -3055,6 +3137,7 @@ class App(QMainWindow):
 
     def show_overlay(self, text, ms=4000, danger=False):
         self.screen_on()                           # każdy komunikat musi być widoczny
+        self.eco_off()
         self.active_at = time.monotonic()
         bg, edge = ("#5c1e1b", "#f85149") if danger else (PANEL2, ACCENT)
         self.overlay.setStyleSheet(f"background:{bg}; color:{TEXT}; border:2px solid {edge};"
@@ -4389,11 +4472,38 @@ class App(QMainWindow):
         QProcess.startDetached("sudo", ["-n", "/usr/bin/python3", ADDR, "--alias-clear"])
 
     # --- ustawienia
-    def open_settings(self):
+    def screen_summary(self):
+        st = self.settings
+        eco = f"oszczędna {st['eco_bright']}% po {dark_text(st['eco_s'])}" if st["eco_s"] else "bez przygaszania"
+        return f"{st['bright']}% · {eco} · gaśnie po {dark_text(st['dark_s'])}"
+
+    def open_settings(self, screen=False, row=None):
         sp = self.settings_page
-        items = [{"title": "Wygaszanie ekranu na baterii", "right": dark_text(self.settings["dark_s"]),
-                  "sub": "po tylu minutach bez dotykania; z ładowarką ekran nie gaśnie · Enter: zmień",
-                  "color": ACCENT, "payload": {"key": "dark_s"}},
+        self.settings_screen = screen
+        sp.bar.title.setText("Ustawienia ekranu" if screen else "Ustawienia")
+        sp.back_cb = self.open_settings if screen else self.go_home
+        if screen:
+            st, bat = self.settings, "tylko na baterii; z ładowarką ekran ma jasność podstawową"
+            if self.bl_ok is False:
+                self.bl_ok, self.bl_fail = None, 0         # spróbuj jeszcze raz
+            items = [{"title": "Jasność podstawowa", "right": f"{st['bright']}%", "color": ACCENT,
+                      "sub": "zwykła jasność ekranu · ←→ lub Enter: zmień", "payload": {"key": "bright"}},
+                     {"title": "Jasność oszczędna", "right": f"{st['eco_bright']}%", "color": ACCENT,
+                      "sub": "przygaszony ekran (pokaz 2 s) · ←→ lub Enter: zmień", "payload": {"key": "eco_bright"}},
+                     {"title": "Przejście w tryb oszczędny", "right": dark_text(st["eco_s"]), "color": ACCENT,
+                      "sub": f"po tym czasie bez dotykania; {bat}", "payload": {"key": "eco_s"}},
+                     {"title": "Wygaszanie ekranu", "right": dark_text(st["dark_s"]), "color": ACCENT,
+                      "sub": f"podświetlenie całkiem wyłączone; {bat}", "payload": {"key": "dark_s"}}]
+            summary = ("Dotyk albo klawisz przywraca jasność podstawową." if self.bl_ok is not False else
+                       "Klawiatura nie odpowiada na polecenie jasności – zmienisz ją tylko Fn + minus / Fn + równa się.")
+            sp.set_items(summary, items, self.change_setting, "↑↓ wybór · ←→ / Enter: zmień · Esc: wstecz")
+            if row is not None:
+                for _ in range(row):
+                    sp.move(1)
+            self.stack.setCurrentWidget(sp)
+            return
+        items = [{"title": "Ekran", "right": "", "sub": self.screen_summary() + " · Enter: otwórz",
+                  "color": ACCENT, "payload": {"key": "screen"}},
                  {"title": "Wyłącz tester", "right": "", "color": STATUS_BG["BŁĄD"],
                   "sub": "zamyka system (5 s na Esc); gdy zielona dioda przestanie mrugać – 2× przycisk zasilania",
                   "payload": {"key": "off"}}]
@@ -4401,18 +4511,31 @@ class App(QMainWindow):
                      "↑↓ wybór · Enter: zmień · Esc: wstecz")
         self.stack.setCurrentWidget(sp)
 
-    def change_setting(self, item):
-        if item["key"] == "off":
+    def change_setting(self, item, step=1, wrap=True):
+        key = item["key"]
+        if key == "off":
             self.power_off()
             return
-        if item["key"] == "dark_s":
-            ch = DARK_CHOICES
-            self.settings["dark_s"] = ch[(ch.index(self.settings["dark_s"]) + 1) % len(ch)]
+        if key == "screen":
+            self.open_settings(screen=True)
+            return
+        ch = SETTINGS_CHOICES[key]
+        i = ch.index(self.settings[key]) + step            # „nigdy” (0) stoi na końcu list czasów
+        if not wrap and not 0 <= i < len(ch):
+            return
+        self.settings[key] = ch[i % len(ch)]
         try:
             save_settings(self.settings)
         except OSError as e:
             self.show_overlay(f"Nie udało się zapisać\n{e.strerror}", 3000)
-        self.open_settings()
+        if key == "bright":
+            self.bl_preview.stop()
+            self.set_backlight(self.settings["bright"])
+        elif key == "eco_bright":                          # pokaz przygaszenia, potem z powrotem jasność podstawowa
+            self.set_backlight(self.settings["eco_bright"])
+            self.bl_preview.start(2000)
+        row = ("bright", "eco_bright", "eco_s", "dark_s").index(key)
+        self.open_settings(screen=True, row=row)
 
     def open_wifi(self):
         self.wifi_mode = True
@@ -4649,6 +4772,7 @@ class App(QMainWindow):
     def eventFilter(self, obj, e):
         if e.type() in (QEvent.Type.KeyPress, QEvent.Type.MouseButtonPress, QEvent.Type.TouchBegin):
             self.active_at = time.monotonic()
+            self.eco_off()                         # przygaszony ekran widać – dotyk działa normalnie, tylko wraca jasność
             if self.dark or time.monotonic() - self.woke_at < WAKE_IGNORE_S:
                 self.screen_on()                   # ten dotyk / klawisz tylko budzi ekran
                 return True
@@ -4872,10 +4996,12 @@ class App(QMainWindow):
             sp = self.settings_page
             if k in (Qt.Key.Key_Down, Qt.Key.Key_Up):
                 sp.move(1 if k == Qt.Key.Key_Down else -1)
+            elif self.settings_screen and k in (Qt.Key.Key_Left, Qt.Key.Key_Right):
+                self.change_setting(sp.payloads[sp.current()], 1 if k == Qt.Key.Key_Right else -1, wrap=False)
             elif k in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space, Qt.Key.Key_Right):
                 sp.open_current()
             elif k in (Qt.Key.Key_Escape, Qt.Key.Key_Backspace, Qt.Key.Key_Left):
-                self.go_home()
+                sp.back_cb()
             else:
                 return False
             return True

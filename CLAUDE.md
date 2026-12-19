@@ -105,7 +105,9 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
   Test Wi-Fi w aplikacji też gasi ekran (do końca pomiarów L3/L4); `report.sh` uruchamia silnik bez gaszenia. Wi-Fi nie wpływa wyraźnie na skan BT.
 - **Ekran główny: 6 kafelków w 3 kolumnach** (decyzja Piotra 2026-12-16): LAN / Kabel (TDR), Wi-Fi skan / Wi-Fi test, Bluetooth / Ustawienia;
   klawisze 1–3 górny rząd, 4–6 dolny, K = pomiar kabla. Kafelek LAN ma pół wysokości – najwyżej 4 wiersze, problemy przed switchem.
-  Ustawienia (`~/.config/lantester/ustawienia.json`, jawne): na razie czas wygaszania ekranu na baterii (1/3/5/10 min/nigdy).
+  Ustawienia (`~/.config/lantester/ustawienia.json`, jawne): Ekran (prośba Piotra 2026-12-19) – jasność podstawowa (30–100%), oszczędna (5–50%),
+  czas do przygaszenia (30 s – 5 min / nigdy) i do wygaszenia (1/3/5/10 min / nigdy); oba czasy tylko na baterii, dotyk/klawisz/komunikat wraca do
+  podstawowej; jasność przez program klawiatury (`kbd_backlight`, port `/dev/ttyACM0`), przy wygaszeniu 5%. Wyłącz tester (5 s, Esc anuluje).
 - **Ekran główny jest domyślny** (decyzja Piotra): po wpięciu kabla test LAN idzie w tle, a wynik
   (kolor, „12 × OK” lub lista problemów, czas, prędkość, switch, port) jest na kafelku LAN; 12 kafelków dopiero po wejściu w LAN,
   bez ponownego testu. Wpięcie kabla w innym trybie (Wi-Fi/BT) → test czeka na powrót na ekran główny (`lan_due`).
