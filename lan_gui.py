@@ -1469,13 +1469,7 @@ class NeighborsPage(ListPage):
     def open_item(self, x):
         self.open_row(x)
 
-    def move(self, dy):
-        i, n = self.current() + dy, len(self.rows)
-        if i < 0 or i >= n:                        # z pierwszego w górę = od razu na koniec
-            self.rows[i % n].setFocus()
-            self.scroll.ensureWidgetVisible(self.rows[i % n], 0, 20)
-        else:
-            super().move(dy)
+    # bez własnego move(): lista zatrzymuje się na pierwszym i ostatnim wierszu, jak każda inna (prośba Piotra 2026-12-19)
 
     def open_row(self, x):
         self.keep = x["key"]
