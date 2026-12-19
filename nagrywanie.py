@@ -305,13 +305,17 @@ def delete(rec):
 def usb_partition(tree=None):
     """Pierwsza partycja z systemem plików na nośniku USB: {path, mountpoint, label} albo None."""
     if tree is None:
-        tree = json.loads(subprocess.run(["lsblk", "--json", "-o", "PATH,TRAN,FSTYPE,MOUNTPOINT,LABEL"],
+        tree = json.loads(subprocess.run(["lsblk", "--json", "-o", "PATH,TRAN,FSTYPE,MOUNTPOINT,LABEL,PKNAME"],
                                          capture_output=True, text=True, timeout=5).stdout)
+    # lsblk z Debiana 13 podaje listę płaską, a TRAN=usb ma tylko sam dysk, nie partycja (2026-12-19: pendrive niewidoczny);
+    # starsze podawały drzewo z „children” – obsługujemy oba
+    flat = []
     for d in tree["blockdevices"]:
-        if d.get("tran") == "usb":
-            for p in [d, *d.get("children", [])]:
-                if p.get("fstype"):
-                    return p
+        flat += [d, *[dict(c, pkname=c.get("pkname") or os.path.basename(d.get("path") or "")) for c in d.get("children", [])]]
+    usb = {os.path.basename(d.get("path") or "") for d in flat if d.get("tran") == "usb"}
+    for p in flat:
+        if p.get("fstype") and (p.get("tran") == "usb" or p.get("pkname") in usb):
+            return p
     return None
 
 
