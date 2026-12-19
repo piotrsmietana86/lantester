@@ -6,7 +6,7 @@ Rzeczy, których nie da się zrobić zdalnie. Dopisywać na bieżąco, zrobione 
 - [x] ~~**Ustawić PIN**~~ – ustawiony 2026-12-14 (zapisać go w domu, nie da się odzyskać).
 - [x] ~~**Nowy klucz do repozytorium raportów**~~ – 2026-12-14: nowy powstał już w sejfie, stary usunięty z GitHuba i z karty, wolne miejsce zgłoszone karcie (`fstrim`).
 - [x] **Po ustawieniu PIN-u**: wyłączyć i włączyć tester, podać PIN, sprawdzić, czy są zapisane gniazda. – 2026-12-19 OK.
-- [x] **Pendrive** – 2026-12-19: po poprawce wykrywania raport PDF skopiowany i otwarty na komputerze. Zostaje: kopia nagrania ruchu (N → L → K).
+- [x] **Pendrive** – 2026-12-19: po poprawce wykrywania raport PDF skopiowany i otwarty na komputerze. Nagranie ruchu też skopiowane i otwarte w Wiresharku.
 - [x] ~~**Wysyłka gniazda i raportu PDF** na GitHub~~ – działa, 2026-12-14.
 - [x] **Dotyk na zgaszonym ekranie**: tester na baterii, 3 min bez dotykania, potem palec – ekran ma się zapalić. – 2026-12-15: budzi się, przez 4 s nic nie wybiera (OK).
 - [ ] **Sąsiedzi**: LAN → kafelek Sąsiedzi → dotknąć urządzenia (ping), D = dodaj do wybranych. Dodać rejestrator i drukarkę, powtórzyć test (R).
@@ -29,6 +29,7 @@ Rzeczy, których nie da się zrobić zdalnie. Dopisywać na bieżąco, zrobione 
 - [x] **TDR (długość kabla)** – 2026-12-16: kafelek „Kabel”, kabel 8,1 m z wolnym końcem; mnożnik poprawiony z 7,7–7,8 m na ok. 8,1 m. Z urządzeniem na końcu wyniku nie ma (tylko bez linku). Pusty port: 4 × OPEN z długością 0 → „Nic nie jest wpięte w tester” (poprawione 2026-12-16).
 - [ ] **Wi-Fi**: porównanie Twojej sieci głównej i sieci smart home.
 - [x] **Pełne rozładowanie z obecnymi ustawieniami ekranu** (30% / 5% po minucie / wygaszenie po 3 min) – 2026-12-19: od odłączenia ładowarki (ok. 18:30, 93%) do samoczynnego wyłączenia (21:53, 8%) **3 h 23 min** przy intensywnych próbach (kilka restartów, testy, skany, kopie na pendrive); ostrzeżenie 26% o 21:19, czyli 34 min przed końcem.
+- [ ] **Przyciski po porządkach (2026-12-19)**: na 12 kafelkach R = nagrywanie; w Gniazdach Y = PDF na pendrive; Ustawienia → „PIN i zapisane dane”; hasło Wi-Fi: X pokazuje; litery z klawiatury inne niż L R X Y A B nic nie robią; napisy na ekranach podają tylko te przyciski.
 - [ ] **Bluetooth wyłączany poza skanem** (2026-12-19): po skanie BT i wyjściu z listy radio ma zgasnąć po ok. 10 s; ponowny skan ma działać normalnie.
 - [ ] **Pomiar kabla (Kabel) po zmianie 2026-12-19**: pomiar ma działać jak dawniej, a po nim wpięcie kabla od razu startuje test LAN.
 
