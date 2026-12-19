@@ -253,6 +253,9 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
 ## Przystawka PoE i mapa gniazd (sprzęt, od 2026-12-16)
 Projekt elektryczny gotowy, następny etap: dobór elementów z magazynu JLCPCB → schemat w KiCadzie → płytka.
 Pełny opis: `docs/przystawka/specyfikacja.md` i `docs/przystawka/projekt-elektryczny.md` (przeczytać przed pracą).
+- **Budowa pod znakiem zapytania** (2026-12-19, `docs/przystawka/oplacalnosc-2026-12-19.md`): do 2 sprawnych pełnych płytek potrzeba do ok. 10 tys. zł,
+  hobbystycznie Piotr uznał to za bezsensowne; gotowe urządzenia i ceny są w tym pliku. Decyzja otwarta – bez zgody Piotra nie zaczynać schematu
+  w KiCadzie i nic nie zamawiać.
 - **Osobna rozmowa i osobny folder**: sprzętem zajmuje się rozmowa w `~/projekty/lantester-hw` (druga kopia repo), oprogramowaniem
   ta w `~/projekty/lantester`. Rozmowa sprzętowa zmienia tylko `hardware/` (projekt KiCad), `docs/przystawka/` i ten rozdział.
 - Piotr nie jest elektronikiem: decyzje techniczne podejmujesz sam i tłumaczysz je prosto; od niego tylko kierunek.
