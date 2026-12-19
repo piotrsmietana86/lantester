@@ -16,6 +16,7 @@ table inet lantester {
 		udp sport 10001 udp dport 10002 accept comment "odpowiedzi Ubiquiti: nazwy urządzeń UniFi"
 		udp dport 10003 accept comment "odpowiedzi UPnP/SSDP: nazwy i modele urządzeń"
 		udp dport 10004 accept comment "odpowiedzi WS-Discovery: kamery ONVIF, drukarki"
+		udp dport { 37020, 37810, 34569, 63321, 63323 } accept comment "odpowiedzi producentów: Hikvision, Dahua, XMeye, Netgear (producenci.py)"
 		icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-advert, packet-too-big, echo-reply } accept
 		icmp type echo-reply accept
 	}

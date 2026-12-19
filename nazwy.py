@@ -27,6 +27,7 @@ import urllib.parse
 import uuid
 
 import lan_autotest as lan
+import producenci
 
 WAIT_S = 2.0
 MDNS = ("224.0.0.251", 5353)
@@ -390,14 +391,16 @@ def local_servers(dns, gateway, own_ip, prefix):
     return out
 
 
-def find(hosts, ifname, own_ip, prefix, dns=None, gateway=None, models=None):
+def find(hosts, ifname, own_ip, prefix, dns=None, gateway=None, models=None, devices=None):
     """{ip: nazwa} dla urządzeń z listy; kolejność ważności: Ubiquiti (nazwa z UniFi), router (nazwa z DHCP), mDNS,
-    WS-Discovery, UPnP, NetBIOS. models (słownik) dostaje {ip: model} z UPnP i WS-Discovery."""
+    protokoły producentów, WS-Discovery, UPnP, NetBIOS. models (słownik) dostaje {ip: model} z UPnP, WS-Discovery
+    i protokołów producentów; devices (lista) – wszystkie urządzenia z protokołów producentów, także z innej adresacji."""
     import concurrent.futures as cf
     ips = [h["ip"] for h in hosts if h.get("ip") and h["ip"] != own_ip]
     if not ips:
         return {}
-    with cf.ThreadPoolExecutor(6) as ex:
+    with cf.ThreadPoolExecutor(7) as ex:
+        pr = ex.submit(producenci.probe, ifname)
         p = ex.submit(by_ptr, ips, local_servers(dns, gateway, own_ip, prefix), ifname)
         m = ex.submit(by_mdns, ips, ifname, own_ip)
         n = ex.submit(by_netbios, ips, ifname)
@@ -405,14 +408,22 @@ def find(hosts, ifname, own_ip, prefix, dns=None, gateway=None, models=None):
         sd = ex.submit(by_ssdp, ips, ifname, own_ip)
         wd = ex.submit(by_wsd, ips, ifname, own_ip)
         ssdp, wsd = sd.result(), wd.result()
+        try:
+            devs = pr.result()
+        except OSError:
+            devs = []
+        vend = {d["ip"]: {"name": clean(d["name"]), "model": d["model"]} for d in devs if d["ip"] in ips}
         res = [n.result(), {ip: d["name"] for ip, d in ssdp.items() if d["name"]},
-               {ip: d["name"] for ip, d in wsd.items() if d["name"]}, m.result(), p.result(), u.result()]
+               {ip: d["name"] for ip, d in wsd.items() if d["name"]}, m.result(), p.result(),
+               {ip: d["name"] for ip, d in vend.items() if d["name"]}, u.result()]
     out = {}
     for part in res:                                   # późniejsze nadpisują wcześniejsze
         out.update(part)
     if models is not None:
-        for part in (ssdp, wsd):                       # model z ONVIF dokładniejszy niż z UPnP
+        for part in (ssdp, wsd, vend):                 # model z ONVIF dokładniejszy niż z UPnP, a producenta – od obu
             models.update({ip: d["model"] for ip, d in part.items() if d.get("model")})
+    if devices is not None:
+        devices.extend(devs)
     return out
 
 

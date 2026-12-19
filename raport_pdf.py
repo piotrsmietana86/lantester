@@ -77,9 +77,16 @@ def extra_rows(r):
     if eg:
         txt = ("zablokowane: " + ", ".join(map(str, eg["blocked"])) if eg.get("blocked") else "wszystkie sprawdzone przechodzą")
         rows.append(("Porty wychodzące", eg.get("status", ""), txt + (f" ({eg['error']})" if eg.get("error") else "")))
+    done = set()
     for ip, u in sorted((ex.get("uslugi") or {}).items()):
         if u.get("warnings"):
+            done.add(ip)
             rows.append((f"Bezpieczeństwo: {u.get('name') or ip} ({ip})", "UWAGA", "; ".join(u["warnings"])))
+    for v in ex.get("producenci") or []:           # rozpoznane protokołem producenta (Hikvision…), bez numeru seryjnego
+        if v.get("warnings") and v["ip"] not in done:
+            done.add(v["ip"])
+            rows.append((f"Bezpieczeństwo: {v['vendor']} {v.get('model') or ''} ({v['ip']})".replace("  ", " "), "UWAGA",
+                         "; ".join(v["warnings"])))
     return rows
 
 

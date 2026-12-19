@@ -52,6 +52,7 @@ import sejf
 import nazwy
 import spis
 import uslugi
+import producenci
 from pomiary import fmt_long
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -1505,6 +1506,9 @@ class NeighborsPage(ListPage):
             own, clash = "ten tester" in v, "KONFLIKT" in v
             mark = (f"! inny MAC – był tu: {repl[h['mac']]['old_vendor'] or 'inne urządzenie'}" if h["mac"] in repl else
                     "● nowe" if h["mac"] in new else f"był {moved[h['mac']]}" if h["mac"] in moved else "")
+            vd = self.app.vendor_dev(h["ip"])
+            if vd and vd["warnings"]:
+                mark = " · ".join(x for x in (mark, f"! uwagi: {len(vd['warnings'])} (A)") if x)
             out.append({"key": h["ip"] + h["mac"], "addr": h["ip"], "name": h.get("name") or v or "producent nieznany", "mac": h["mac"], "own": own,
                         "right": h["ip"], "sub": " · ".join(x for x in (mark, h.get("model") or (v if h.get("name") else ""), h["mac"],
                                                                          "router (brama)" if h["ip"] == gw else "") if x),
@@ -1532,28 +1536,42 @@ class NeighborsPage(ListPage):
 
     def other_entries(self):
         """Wynik szukania S: urządzenia z inną adresacją – Enter = ping z dodatkowego adresu w ich sieci."""
-        d = self.app.extra.get("inne_sieci")
-        if not d:
-            return []
-        nets = d.get("nets") or {}
+        d = self.app.extra.get("inne_sieci") or {}
         mine = {h["mac"] for h in self.app.lan_hosts() or []}      # z IPv6 odpowiada też własna sieć – ta jest już wyżej
         hosts = [h for h in d.get("hosts") or [] if h["ip"][0].isdigit() or h["mac"] not in mine]
+        nets = dict(d.get("nets") or {})
+        # urządzenia, które przedstawiły się protokołem producenta (Hikvision, Dahua…) – słychać je z każdej adresacji
+        known = {h["ip"] for h in hosts} | {h["ip"] for h in self.app.lan_hosts() or []}
+        for v in self.app.extra.get("producenci") or []:
+            if v.get("own") or v["ip"] in known:
+                continue
+            known.add(v["ip"])
+            hosts.append({"ip": v["ip"], "mac": v["mac"], "vendor": v["vendor"], "how": v["proto"]})
+            net = v["ip"].rsplit(".", 1)[0] + ".0/24"
+            if not d.get("nets"):
+                nets[net] = nets.get(net, 0) + 1
+        if not hosts:
+            return []
         n6 = sum(1 for h in hosts if not h["ip"][0].isdigit())
         n4 = len(hosts) - n6
         only6 = f"{n6} {'urządzenie odpowiada' if n6 == 1 else 'urządzenia odpowiadają' if 2 <= n6 % 10 <= 4 and not 12 <= n6 % 100 <= 14 else 'urządzeń odpowiada'} tylko po IPv6"
         head = ("Inna adresacja: " + ", ".join(f"{k} · {v}" for k, v in list(nets.items())[:3])
                 + (f" i {len(nets) - 3} więcej" if len(nets) > 3 else "")) if nets else "Innej adresacji nie znaleziono"
         sub = [f"{n4} urz." if n4 else "", only6 if n6 else "",
-               f"szukanie {d.get('time', '')}, {d.get('secs', 0)} s" + (" (przerwane)" if d.get("ended") == "przerwane" else "")]
+               (f"szukanie {d.get('time', '')}, {d.get('secs', 0)} s" + (" (przerwane)" if d.get("ended") == "przerwane" else ""))
+               if d else "rozpoznane protokołem producenta – Y: szukaj wszystkich"]
         # nagłówek tylko przy znalezionej innej sieci – „nic nie znaleziono” nad samymi urządzeniami IPv6 mylił (Piotr, 2026-12-19)
         out = [{"key": "o", "name": head, "right": "", "info": True, "color": "#a371f7", "sub": " · ".join(x for x in sub if x)}] if nets else []
         for h in hosts:
             v6 = not h["ip"][0].isdigit()
             a6 = f"{h['ip6']}%{IFNAME}" if v6 and h.get("ip6") else ""
-            out.append({"key": "o" + h["ip"] + h["mac"], "addr": a6 if v6 else h["ip"], "name": h.get("vendor") or "producent nieznany",
+            vd = None if v6 else self.app.vendor_dev(h["ip"], h["mac"])
+            warn = f"! uwagi: {len(vd['warnings'])} (A)" if vd and vd["warnings"] else ""
+            out.append({"key": "o" + h["ip"] + h["mac"], "addr": a6 if v6 else h["ip"],
+                        "name": (vd and (vd["name"] or f"{vd['vendor']} {vd['model']}".strip())) or h.get("vendor") or "producent nieznany",
                         "mac": h["mac"], "other": True, "v6": v6, "right": "tylko IPv6" if v6 else h["ip"],
-                        "sub": " · ".join(x for x in ("inna sieć" if not v6 else "adres IPv4 nieznany" + (", ping po IPv6" if a6 else ""),
-                                                      h["mac"], h.get("how")) if x),
+                        "sub": " · ".join(x for x in (warn, "inna sieć" if not v6 else "adres IPv4 nieznany" + (", ping po IPv6" if a6 else ""),
+                                                      vd and vd["name"] and vd["model"], h["mac"], vd["proto"] if vd else h.get("how")) if x),
                         "color": "#a371f7"})
         return out
 
@@ -1630,14 +1648,18 @@ class NeighborsPage(ListPage):
 
     def services(self):
         """A: jakie usługi ma zaznaczone urządzenie (porty, strona, certyfikat, SNMP…) – prośba Piotra 2026-12-19."""
-        if not self.rows:
-            return
-        x = self.payloads[self.current()]
+        if self.rows:
+            self.services_for(self.payloads[self.current()])
+
+    def services_for(self, x):
         addr = x.get("addr") or ""
         if x.get("own"):
             self.app.show_overlay("To ten tester", 1500)
-        elif x.get("other") or x.get("v6") or not re.fullmatch(r"\d+\.\d+\.\d+\.\d+", addr):
-            self.app.show_overlay("Usługi sprawdzam dla urządzeń\nz adresem IPv4 w sieci testera", 2500)
+        elif x.get("v6") or not re.fullmatch(r"\d+\.\d+\.\d+\.\d+", addr):
+            self.app.show_overlay("Usługi sprawdzam dla urządzeń z adresem IPv4" + ("\n(to urządzenie odpowiada tylko po IPv6)" if x.get("v6") else ""), 3000)
+        elif x.get("other"):                       # inna adresacja: na czas sprawdzania drugi adres w jego sieci (jak przy pingu)
+            self.keep = x["key"]
+            self.app.with_alias(x, lambda: self.app.scan_services(addr, x["name"], alias=True))
         else:
             self.keep = x["key"]
             self.app.scan_services(addr, x["name"])
@@ -3751,10 +3773,10 @@ class App(QMainWindow):
             net = None
 
         def job():
-            names, models = {}, {}
+            names, models, devs = {}, {}, []
             if hosts:
                 try:
-                    names = nazwy.find(hosts, IFNAME, addr.get("ip"), addr.get("prefix"), addr.get("dns"), addr.get("gateway"), models)
+                    names = nazwy.find(hosts, IFNAME, addr.get("ip"), addr.get("prefix"), addr.get("dns"), addr.get("gateway"), models, devs)
                 except (OSError, ValueError) as e:
                     log_event(f"nazwy urządzeń: {type(e).__name__}")
             sn = swd.get("system_name")                 # najbliższy switch zna się z LLDP (UniFi nie odpowiada na pytania)
@@ -3771,7 +3793,7 @@ class App(QMainWindow):
                     ch = spis.update(named, net, sw)
                 except (OSError, ValueError, KeyError, TypeError) as e:
                     log_event(f"spis urządzeń: {type(e).__name__}")
-            return res, ch, names, models
+            return res, ch, names, models, devs
 
         def done(out):
             self.targets_busy = False
@@ -3779,8 +3801,10 @@ class App(QMainWindow):
             if isinstance(out, Exception):
                 log_event(f"wybrane urządzenia: {type(out).__name__}")
                 out = ({"targets": [{"name": t["name"], "addr": t["addr"], "status": "BŁĄD", "text": f"błąd: {out}"} for t in targets],
-                        "duration_s": 0} if targets else None, None, {}, {})
-            res, ch, names, models = out
+                        "duration_s": 0} if targets else None, None, {}, {}, [])
+            res, ch, names, models, devs = out
+            if devs and not cut:
+                self.add_vendor_devs(devs)
             if cut and res:                # bez kabla wybrane urządzenia „nie odpowiadają” – taki wynik byłby fałszywy
                 res, self.lan_note = None, "bez wybranych urządzeń"
             for h in ((self.results.get(ARP_IDX) or {}).get("details") or {}).get("hosts") or []:
@@ -3878,16 +3902,47 @@ class App(QMainWindow):
         self.results_page.state.setText("Zapisano: " + self._write_json(self.kind, data))
 
     # ================================================================ długi ping
-    def scan_services(self, ip, name):
-        if not self._can_measure():
+    def vendor_dev(self, ip, mac=None):
+        """Urządzenie rozpoznane protokołem producenta (po adresie, a przy innej adresacji też po MAC-u)."""
+        for v in self.extra.get("producenci") or []:
+            if v["ip"] == ip and (not mac or not v["mac"] or v["mac"] == mac):
+                return v
+        return None
+
+    def add_vendor_devs(self, devs):
+        import ipaddress
+        a = next(((r.get("details") or {}) for r in self.results.values() if r.get("name") == "Adres IP"), {}) if self.kind == "lan" else {}
+        try:
+            own = ipaddress.IPv4Network(f"{a['ip']}/{a['prefix']}", strict=False)
+        except (KeyError, ValueError, TypeError):
+            own = None
+        cur = {(v["proto"], v["mac"] or v["ip"]): v for v in self.extra.get("producenci") or []}
+        for v in devs:
+            v = dict(v, own=bool(own and ipaddress.IPv4Address(v["ip"]) in own))
+            cur[(v["proto"], v["mac"] or v["ip"])] = v
+        self.attach("producenci", list(cur.values()))
+        log_event(f"protokoły producentów: {len(devs)} urz.")          # bez adresów i modeli – dziennik jest jawny
+
+    def scan_services(self, ip, name, alias=False):
+        if not alias and not self._can_measure():
             return
         if not self.link_up:
+            if alias:
+                self.clear_alias()
             self.show_overlay("Brak kabla\npodłącz kabel, żeby sprawdzać", 3000)
             return
         self.show_overlay(f"Sprawdzam usługi {ip}…\nok. 5 s", 0)
 
         def done(r):
             self.overlay.hide()
+            if alias:
+                self.clear_alias()                 # drugi adres był tylko na czas sprawdzania
+            if not isinstance(r, Exception):
+                vd = self.vendor_dev(ip)
+                if vd:
+                    r["vendor"] = producenci.describe(vd)
+                    r["warnings"] = vd["warnings"] + [w for w in r["warnings"] if w not in vd["warnings"]]
+                    r["status"] = "UWAGA" if r["warnings"] else r["status"]
             if isinstance(r, Exception):
                 self.show_overlay(f"Nie udało się sprawdzić usług\n{type(r).__name__}", 3000, danger=True)
                 return
@@ -3902,6 +3957,8 @@ class App(QMainWindow):
         det = {}
         if r["warnings"]:
             det["Uwagi"] = "\n".join("• " + w for w in r["warnings"])
+        for k, v in (r.get("vendor") or {}).items():
+            det[k] = v
         if r["notes"]:
             det["Do sprawdzenia"] = "\n".join("• " + w for w in r["notes"])
         for x in r["open"]:
@@ -3918,7 +3975,8 @@ class App(QMainWindow):
         disp = {"status": r["status"], "summary": summ, "details": det, "duration_s": r["duration_s"]}
         self.detail.show_result("L4", f"Usługi · {name}", disp, back=self.neighbors_page.back_here,
                                 hint="↑↓ przewijanie   Select: lista", header=f"{r['ip']} · {summ} · {fmt_dur(r['duration_s'])}")
-        self.detail.foot.set_keys([("A", "Sprawdź ponownie", lambda: self.scan_services(r["ip"], name))])
+        x = next((x for x in self.neighbors_page.entries() if x.get("addr") == r["ip"]), None)
+        self.detail.foot.set_keys([("A", "Sprawdź ponownie", lambda: x and self.neighbors_page.services_for(x))])
         self.stack.setCurrentWidget(self.detail)
 
     def check_egress(self):
@@ -4599,19 +4657,26 @@ class App(QMainWindow):
             hosts = m.get("hosts") or []
             log_event(f"szukanie innej adresacji: {m.get('ended')}, {len(hosts)} urz.")    # bez adresów – dziennik jest jawny
             self.attach("inne_sieci", {**{k: v for k, v in m.items() if k != "type"}, "time": time.strftime("%H:%M")})
-            rows = [x for x in self.neighbors_page.other_entries() if not x.get("info")]
-            self.neighbors_page.reload("o" if rows else None)
-            if rows and not m.get("nets"):
-                self.neighbors_page.reload(rows[0]["key"])
-            nets, n = m.get("nets") or {}, len(rows)
-            n6 = sum(1 for x in rows if x.get("v6"))
-            if nets:
-                txt = f"Inna adresacja: {len(nets)} {'sieć' if len(nets) == 1 else 'sieci'}, {n} urz.\nsą na liście na dole"
-            elif n6:
-                txt = f"Innej adresacji nie znaleziono\n{n6} urz. odpowiada tylko po IPv6\n– na dole listy, Start = ping IPv6"
-            else:
-                txt = "Nie znaleziono urządzeń\nz inną adresacją"
-            self.show_overlay(txt, 3500)
+            self.show_overlay("Pytam o protokoły producentów…", 0)
+
+            def fin(devs):                          # Hikvision, Dahua… odpowiadają z każdej adresacji (2026-12-19)
+                self.overlay.hide()
+                if isinstance(devs, list) and devs:
+                    self.add_vendor_devs(devs)
+                rows = [x for x in self.neighbors_page.other_entries() if not x.get("info")]
+                self.neighbors_page.reload("o" if rows else None)
+                if rows and not m.get("nets"):
+                    self.neighbors_page.reload(rows[0]["key"])
+                nets, n = m.get("nets") or {x["addr"].rsplit(".", 1)[0] + ".0/24": 1 for x in rows if not x.get("v6")}, len(rows)
+                n6 = sum(1 for x in rows if x.get("v6"))
+                if nets:
+                    txt = f"Inna adresacja: {len(nets)} {'sieć' if len(nets) == 1 else 'sieci'}, {n} urz.\nsą na liście na dole"
+                elif n6:
+                    txt = f"Innej adresacji nie znaleziono\n{n6} urz. odpowiada tylko po IPv6\n– na dole listy, Start = ping IPv6"
+                else:
+                    txt = "Nie znaleziono urządzeń\nz inną adresacją"
+                self.show_overlay(txt, 3500)
+            self.run_bg(lambda: producenci.probe(IFNAME), fin)
         p.readyReadStandardOutput.connect(on_out)
         p.finished.connect(done)
         p.start("sudo", ["-n", "/usr/bin/python3", ENGINE, "--discover-quick"])
@@ -4619,6 +4684,11 @@ class App(QMainWindow):
     def ping_other(self, x):
         """Ping urządzenia z innej sieci: dodatkowy adres w jego sieci (wolny, sprawdzony arping -D) obok adresu z DHCP;
         zdejmowany po wyjściu z pingu, po wypięciu kabla i przy zamykaniu aplikacji."""
+        dev = {"addr": x["addr"], "name": x["name"]}
+        self.with_alias(x, lambda: self.open_ping({**dev, "name": f"{x['name']} (z {self.alias['ip']})"}))
+
+    def with_alias(self, x, then):
+        """Dokłada drugi adres w sieci urządzenia x (inna adresacja) i woła then(); ping i sprawdzanie usług."""
         import ipaddress
         if not self._can_measure() or self.disc_proc:
             return
@@ -4627,9 +4697,8 @@ class App(QMainWindow):
             return
         ip = ipaddress.IPv4Address(x["addr"])
         net = ipaddress.IPv4Network(f"{ip}/{16 if ip in ipaddress.IPv4Network('169.254.0.0/16') else 24}", strict=False)
-        dev = {"addr": x["addr"], "name": x["name"]}
         if self.alias and self.alias["net"] == str(net):
-            self.open_ping({**dev, "name": f"{x['name']} (z {self.alias['ip']})"})
+            then()
             return
         taken = [h["ip"] for h in (self.extra.get("inne_sieci") or {}).get("hosts") or []
                  if h["ip"][0].isdigit() and ipaddress.IPv4Address(h["ip"]) in net]
@@ -4656,12 +4725,12 @@ class App(QMainWindow):
                 self.alias = None
                 self.show_overlay("Nie dołożono adresu\n" + str(res.get("msg", "")), 6000, danger=True)
                 return
-            if self.stack.currentWidget() is not self.neighbors_page or not self.link_up:
+            if self.stack.currentWidget() not in (self.neighbors_page, self.detail) or not self.link_up:
                 self.clear_alias()
                 return
             self.alias = {"net": str(net), "ip": res["msg"].split("/")[0]}
             log_event("drugi adres: ustawiony")          # bez adresu – dziennik jest jawny
-            self.open_ping({**dev, "name": f"{x['name']} (z {self.alias['ip']})"})
+            then()
         p.finished.connect(done)
         p.start("sudo", ["-n", "/usr/bin/python3", ADDR, "--alias"])
 
