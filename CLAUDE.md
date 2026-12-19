@@ -133,6 +133,9 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
   z netplan do plików NM nic nie dało (NM i tak uruchamia `netplan generate` + przeładowanie systemd ok. 1 s) – cofnięte. Sprawdzanie: `systemd-analyze`,
   `journalctl -b -o short-monotonic | grep -E 'alias-clear|--stream'` (start aplikacji / testu), `labwc -d` (czasy pulpitu).
   Zostaje: jądro z karty i rozpakowanie ok. 5 s (własne odchudzone jądro: ok. −3 s, nie zrobione), aplikacja ok. 2,5 s (importy 1,3 s, okna 1 s).
+  **Dalsze skracanie odpuszczone** (decyzja Piotra 2026-12-19, stoper: ok. 24 s): własne jądro trzeba by przebudowywać przy każdej aktualizacji,
+  a tester ma być aktualizowany i bezpieczny; NVMe tylko przez USB 3 na zewnątrz (Pi 4 nie ma PCIe), zysk najwyżej 2–4 s, a pobór 1–3 W;
+  karta Samsung EVO+ nie przyspieszy (obecna: 44 MB/s, 2256 odczytów 4k/s – karta to ok. 2 s startu).
 - **Autostart aplikacji**: `~/.config/autostart/lantester.desktop` (z `install.sh`); druga instancja sama się zamyka
   (`lantester-gui.lock`), więc po aktualizacji najpierw zamknąć starą (Ctrl+Q).
 - **Link < 1000: kabel czy port?** Na kablu 2-parowym switch (USW-Flex-Mini) 3× próbuje 1 Gb/s, potem przestaje go
@@ -230,6 +233,10 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
 - **Komputer z kablem i Wi-Fi w jednej podsieci** (Linux, `arp_ignore=0`) odpowiada każdą kartą na oba adresy: `multi_homed` = adresy połączone
   wspólnymi MAC-ami, 2 ≤ kart ≤ adresów ≤ 4 → „dwie karty jednego urządzenia”, nie konflikt – także gdy jedna odpowiedź zginęła (2026-12-16: fałszywy
   konflikt na adresie Wi-Fi laptopa). Spis trzyma dla takiej karty zapisany adres (`_fixed`), żeby nie liczyć zmiany adresu.
+- **Listy kończą się na ostatnim wierszu** (prośba Piotra 2026-12-19): strzałki nie przeskakują z końca na początek – na żadnej liście
+  (`ListPage.move`; Sąsiedzi mieli własne zawijanie, usunięte).
+- **PIN po włączeniu**: kursor od razu w polu, bez klikania (prośba Piotra 2026-12-19). Siatka wyników ustawia zaznaczenie na kafelku tylko,
+  gdy jest widoczna – test w tle zabierał kursor z pola PIN-u ok. 0,5 s po starcie; znak wpisany bez kursora i tak trafia do pola.
 - **Gest „wstecz”** (prośba Piotra 2026-12-14): przesunięcie w poziomie ≥ 90 px w dowolną stronę = Esc (`track_swipe`), także z kafelka lub wiersza listy; cofa
   też dotknięcie tytułu w pasku. Dotyk dochodzi jako mysz (labwc `mouseEmulation`).
 - **GUI da się obejrzeć na laptopie** bez testera: `QT_QPA_PLATFORM=offscreen` + PySide6 (koło z PyPI) i `w.grab().save()`.
@@ -308,6 +315,11 @@ Pełny opis: `docs/przystawka/specyfikacja.md` i `docs/przystawka/projekt-elektr
 - **Pendrive**: sprawdzić kopiowanie nagrania na prawdziwy pendrive (dotąd tylko wykrywanie na sucho i zgoda polkit).
 - **IPv6 na żywo**: sprawdzić test przy okazji w cudzej sieci z IPv6 (dotąd tylko symulacja w `ip netns`); Piotr zapisze tam gniazdo.
   U siebie IPv6 nie włączamy i nie pytamy operatora (decyzja Piotra 2026-12-14).
+- **Oszczędzanie energii – inspekcja 2026-12-19**: w spoczynku procesor zajęty ok. 0,2% (aplikacja < 1%), 91% czasu na 600 MHz;
+  USB 3 usypia się samo, drugie HDMI wyłączone, usługi w tle nic nie robią – programem niewiele do zyskania. Około połowy z 6 W to sam Pi.
+  Zrobione: jasność i przygaszanie ekranu (Ustawienia → Ekran). Do decyzji Piotra: Bluetooth wyłączany poza trybem BT (< 1%), usypianie PHY bez
+  kabla (auto power-down BCM54213PE w rejestrach – `ethtool` go nie obsługuje; zysk niepewny, kilka %, trzeba zmierzyć ok. 20 min na baterii
+  bez kabla i sprawdzić, czy wpięcie kabla dalej od razu startuje test).
 - **Bateria**: ekran gaśnie po 3 min bez dotykania, tylko na baterii (`check_idle`, `IDLE_DARK_S`); budzi klawisz, dotyk (czytany wprost z
   `/dev/input`), zmiana linku, każdy komunikat i ładowarka. Długi ping idzie dalej po ciemku. Wyświetlacz pokazuje obraz ok. 3 s po `wlopm --on` (zmierzone 2026-12-15), dlatego przez `WAKE_IGNORE_S` = 4 s po przebudzeniu dotyk i klawisze nic nie wybierają (wcześniej 0,4 s – Piotr klikał w niewidoczny ekran). Zmierzone 2026-12-14 skokami napięcia (5× wł./wył., całość ok. 187 mV ≈ 6 W): ekran 39 mV (21%),
   Wi-Fi 15 mV (8%), Bluetooth < 1%, LAN 1000→100 6 mV (3%), LAN bez kabla 16 mV (9%), procesor 100% +194 mV (pobór ×2).
