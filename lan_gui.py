@@ -34,7 +34,7 @@ import termios
 import threading
 import time
 
-from PySide6.QtCore import QEvent, QLockFile, QObject, QProcess, QSize, QSocketNotifier, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QLockFile, QObject, QProcess, QRectF, QSize, QSocketNotifier, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QKeyEvent, QKeySequence, QPainter, QPen, QShortcut
 from PySide6.QtWidgets import (
     QAbstractButton,
@@ -659,6 +659,54 @@ class KeyButton(QPushButton):
         p.end()
 
 
+class HintLabel(QLabel):
+    """Podpowiedź w stopce: klawisze (Start, Select, strzałki) rysowane jak znaczki przycisków L R X Y A B – niebieskie
+    tło (prośba Piotra 2026-12-19). Tekst jak dawniej: „↑↓ wybór   Start: szczegóły   ← / Select: kafelki”."""
+    KEY = re.compile(r"^((?:Start|Select|Enter|Esc|Tab|[A-Z]|[↑↓←→]+)(?:\s*(?:/|lub)\s*(?:Start|Select|Enter|Esc|[A-Z]|[↑↓←→]+))*)(?::\s*|\s+)(.+)$")
+    ARROW = re.compile(r"^([↑↓←→]+)\s+(.+)$")
+
+    def __init__(self, text=""):
+        super().__init__(text)
+        self.setStyleSheet(f"font-size:11px; color:{MUTED};")
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+
+    def parts(self):
+        out = []
+        for item in re.split(r"\s{2,}|\s+·\s+", self.text().strip()):
+            m = self.KEY.match(item) if (":" in item or self.ARROW.match(item)) else None
+            if m and (":" in item or self.ARROW.match(item)):
+                out.append(([k for k in re.split(r"\s*(?:/|lub)\s*", m.group(1)) if k], m.group(2)))
+            elif item:
+                out.append(([], item))
+        return out
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        fk, ft = QFont(self.font()), QFont(self.font())
+        fk.setBold(True)
+        fk.setPixelSize(11)
+        ft.setPixelSize(11)
+        mk, mt = QFontMetrics(fk), QFontMetrics(ft)
+        h, x, y = 18, 0, (self.height() - 18) // 2
+        for keys, label in self.parts():
+            for k in keys:
+                w = max(h, mk.horizontalAdvance(k) + 10)
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QColor(ACCENT))
+                p.drawRoundedRect(QRectF(x, y, w, h), 4, 4)
+                p.setFont(fk)
+                p.setPen(QColor("#0d1117"))
+                p.drawText(QRectF(x, y, w, h), Qt.AlignmentFlag.AlignCenter, k)
+                x += w + 3
+            x += 3 if keys else 0
+            p.setFont(ft)
+            p.setPen(QColor(MUTED))
+            p.drawText(QRectF(x, 0, self.width() - x, self.height()), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, label)
+            x += mt.horizontalAdvance(label) + 14
+        p.end()
+
+
 class Footer(QFrame):
     def __init__(self, text):
         super().__init__()
@@ -666,8 +714,7 @@ class Footer(QFrame):
         self.setFixedHeight(28)
         lay = QHBoxLayout(self)
         lay.setContentsMargins(14, 0, 14, 0)
-        lab = QLabel(text)
-        lab.setStyleSheet(f"font-family:'{MONO}'; font-size:11px; color:{MUTED};")
+        lab = HintLabel(text)
         lay.addWidget(lab, 1)
         self.keys = []
 
@@ -706,8 +753,7 @@ def button_footer(hint, *buttons):
     fl = QHBoxLayout(foot)
     fl.setContentsMargins(10, 4, 10, 4)
     fl.setSpacing(8)
-    lab = QLabel(hint)
-    lab.setStyleSheet(f"font-family:'{MONO}'; font-size:11px; color:{MUTED};")
+    lab = HintLabel(hint)
     fl.addWidget(lab, 1)
     lab.setVisible(bool(hint))
     res = []
@@ -968,8 +1014,7 @@ class ResultsPage(QWidget):
         fl = QHBoxLayout(foot)
         fl.setContentsMargins(10, 4, 10, 4)
         fl.setSpacing(8)
-        hint = QLabel("Start: szczegóły")
-        hint.setStyleSheet(f"font-family:'{MONO}'; font-size:11px; color:{MUTED};")
+        hint = HintLabel("Start: szczegóły")
         fl.addWidget(hint, 1)
         # ping i prędkość są w szczegółach Bramy i Internetu (decyzja Piotra 2026-12-19)
         self.sockets_btn = KeyButton("L", "Gniazda")
