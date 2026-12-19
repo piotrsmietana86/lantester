@@ -4615,6 +4615,13 @@ class App(QMainWindow):
             self.list_page.summary.setText(self.list_page.summary.text() + f"<br>Zapisano: {path}")
 
     # --- klawiatura (filtr na całą aplikację: listy i przyciski nie "zjadają" klawiszy)
+    def changeEvent(self, e):
+        super().changeEvent(e)
+        # po włączeniu okno dostaje klawiaturę dopiero po zbudowaniu ekranu PIN-u – kursor od razu w polu (prośba Piotra 2026-12-19)
+        if e.type() == QEvent.Type.ActivationChange and self.isActiveWindow() and self.stack.currentWidget() is self.form_page \
+                and not any(ed.hasFocus() for _, ed in self.form_page.rows):
+            QTimer.singleShot(0, self.form_page.focus)
+
     def eventFilter(self, obj, e):
         if e.type() in (QEvent.Type.KeyPress, QEvent.Type.MouseButtonPress, QEvent.Type.TouchBegin):
             self.active_at = time.monotonic()
@@ -4697,6 +4704,11 @@ class App(QMainWindow):
                 return True
             if k in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
                 cur.enter()
+                return True
+            if e.text().strip() and not any(ed.hasFocus() for _, ed in cur.rows):
+                # pole bez kursora (np. PIN po włączeniu, zanim okno dostało klawiaturę): znak trafia do pierwszego pola
+                cur.focus()
+                QApplication.sendEvent(cur.rows[0][1], QKeyEvent(e.type(), e.key(), e.modifiers(), e.text()))
                 return True
             return False                          # resztę klawiszy dostają pola
         if cur is self.neighbors_page:
