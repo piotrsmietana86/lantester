@@ -1026,7 +1026,9 @@ class ResultsPage(QWidget):
         self.save_btn.clicked.connect(app.save_report)
         self.again_btn = KeyButton("A", "Powtórz")
         self.again_btn.clicked.connect(lambda: app.start_test(app.kind))
-        for b in (self.sockets_btn, self.blink_btn, self.save_btn, self.again_btn):
+        self.record_btn = KeyButton("R", "Nagraj")       # wcześniej tylko litera N (prośba Piotra 2026-12-19)
+        self.record_btn.clicked.connect(app.open_record)
+        for b in (self.sockets_btn, self.record_btn, self.blink_btn, self.save_btn, self.again_btn):
             fl.addWidget(b)
         lay.addWidget(foot)
         self.tiles, self._plan = [], []
@@ -1352,8 +1354,9 @@ class SocketsPage(ListPage):
     def __init__(self, app):
         super().__init__(app, "Gniazda")
         self.foot.hide()
-        foot, (self.note_btn, self.pdf_btn, self.send_btn) = button_footer(
-            "Start: szczegóły", ("L|Uwagi", app.ask_note), ("R|Raport PDF", app.ask_report), ("X|Wyślij na GitHub", app.send_sockets))
+        foot, (self.note_btn, self.pdf_btn, self.send_btn, self.usb_btn) = button_footer(
+            "Start: szczegóły", ("L|Uwagi", app.ask_note), ("R|Raport PDF", app.ask_report), ("X|Na GitHub", app.send_sockets),
+            ("Y|PDF na pendrive", app.copy_report))
         self.layout().addWidget(foot)
 
     def show_records(self, recs):
@@ -1475,7 +1478,7 @@ class TargetsPage(ListPage):
             return
         if self.del_at[0] != items[i]["name"] or time.monotonic() - self.del_at[1] > 4:
             self.del_at = (items[i]["name"], time.monotonic())
-            self.app.show_overlay(f"Usunąć „{items[i]['name']}”?\nU jeszcze raz: usuń", 3500)
+            self.app.show_overlay(f"Usunąć „{items[i]['name']}”?\nR jeszcze raz: usuń", 3500)
             return
         self.app.overlay.hide()
         del items[i]
@@ -1575,7 +1578,7 @@ class NeighborsPage(ListPage):
                         "sub": " · ".join(x for x in ("wpisane ręcznie", m.get("text")) if x),
                         "color": TILE_EDGE[m["status"]] if m.get("status") else "#8b98a5", "manual": m})
         if "inne_sieci" not in self.app.extra:
-            out.append({"key": "s", "name": "Szukaj innych adresacji… (S)", "right": "", "color": LINE, "search": True,
+            out.append({"key": "s", "name": "Szukaj innych adresacji… (Y)", "right": "", "color": LINE, "search": True,
                         "sub": "urządzenia ze stałymi adresami z innej sieci na tym samym kablu, ok. 30 s"})
         out.append({"key": "+", "name": "Wpisz adres…", "right": "", "sub": "gdy urządzenia nie ma na liście: adres IP, nazwa, port albo strona",
                     "color": LINE, "type": True})
@@ -1625,7 +1628,7 @@ class NeighborsPage(ListPage):
     def update_hint(self):
         """Podpowiedź w stopce dla zaznaczonego wiersza (wcześniej zawsze „Enter: ping”, także na nagłówku, 2026-12-19)."""
         if not self.rows:
-            self.hint.setText("S: szukaj")
+            self.hint.setText("Y: szukaj")
             return
         x = self.payloads[self.current()]
         if x.get("search"):
@@ -1683,7 +1686,7 @@ class NeighborsPage(ListPage):
         elif x.get("v6") and x.get("addr"):
             self.app.open_ping({"addr": x["addr"], "name": f"{x['name']} (IPv6)"})
         elif x.get("v6"):
-            self.app.show_overlay("Odpowiada tylko po IPv6\nadresu IPv4 nie znaleziono w typowych zakresach,\na adresu IPv6 nie zapamiętano – S: szukaj od nowa", 4500)
+            self.app.show_overlay("Odpowiada tylko po IPv6\nadresu IPv4 nie znaleziono w typowych zakresach,\na adresu IPv6 nie zapamiętano – Y: szukaj od nowa", 4500)
         elif x.get("other"):
             self.app.ping_other(x)
         elif x.get("own"):
@@ -1770,13 +1773,13 @@ class NeighborsPage(ListPage):
         if x.get("target"):
             if self.del_at[0] != x["target"] or time.monotonic() - self.del_at[1] > 4:
                 self.del_at = (x["target"], time.monotonic())
-                app.show_overlay(f"Usunąć „{x['target']}” z wybranych?\nD jeszcze raz: usuń", 3500)
+                app.show_overlay(f"Usunąć „{x['target']}” z wybranych?\nL jeszcze raz: usuń", 3500)
                 return
             app.overlay.hide()
             self.store([t for t in items if t["name"] != x["target"]], None)
             return
         if len(items) >= cele.MAX:
-            app.show_overlay(f"Najwyżej {cele.MAX} wybranych\nusuń któreś w „Wybrane” (C)", 3000)
+            app.show_overlay(f"Najwyżej {cele.MAX} wybranych\nusuń któreś w „Wybrane” (X)", 3000)
             return
         maker = re.sub(r"^(KONFLIKT IP · )", "", x["name"]) if x.get("mac") and x["name"] != "producent nieznany" else ""
         taken = {t["name"].lower() for t in items}
@@ -2652,7 +2655,7 @@ class RecordingsPage(ListPage):
         rec, now = self.payloads[self.current()], time.monotonic()
         if self.ask[0] != rec["file"] or now - self.ask[1] > 5:
             self.ask = rec["file"], now
-            self.app.show_overlay(f"Usunąć nagranie {rec['time']}?\nnaciśnij U jeszcze raz", 5000, danger=True)
+            self.app.show_overlay(f"Usunąć nagranie {rec['time']}?\nnaciśnij R jeszcze raz", 5000, danger=True)
             return
         self.ask = None, 0.0
         self.app.overlay.hide()
@@ -2685,9 +2688,8 @@ class PasswordPage(QWidget):
         self.edit.setStyleSheet(f"font:18px '{MONO}'; padding:8px; background:{PANEL2};"
                                 f" color:{TEXT}; border:1px solid {ACCENT}; border-radius:6px;")
         self.edit.returnPressed.connect(app.wifi_password_entered)
-        self.show_btn = QPushButton("Pokaż")       # dotykiem, bez szukania Tab na małej klawiaturze (prośba Piotra 2026-12-16)
-        self.show_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)    # pisanie idzie dalej do pola hasła
-        self.show_btn.setMinimumWidth(96)
+        self.show_btn = KeyButton("X", "Pokaż")    # przycisk X albo dotyk (pisanie idzie dalej do pola hasła)
+        self.show_btn.setMinimumWidth(110)
         self.show_btn.clicked.connect(self.toggle_echo)
         row = QHBoxLayout()
         row.setSpacing(8)
@@ -2700,7 +2702,7 @@ class PasswordPage(QWidget):
         box.addWidget(self.note)
         box.addStretch()
         lay.addLayout(box, 1)
-        lay.addWidget(Footer("Start: połącz i testuj · Tab albo „Pokaż”: hasło widoczne · Select: wstecz"))
+        lay.addWidget(Footer("Start: połącz i testuj · Select: wstecz"))
 
     def ask(self, net):
         self.label.setText(f"Sieć: <b>{html.escape(net['ssid'])}</b> · {net['security']}<br>"
@@ -2708,14 +2710,14 @@ class PasswordPage(QWidget):
         self.note.setText(self.NOTE)              # po poprzedniej próbie mógł tu zostać błąd
         self.edit.clear()
         self.edit.setEchoMode(QLineEdit.EchoMode.Password)
-        self.show_btn.setText("Pokaż")
+        self.show_btn.label("Pokaż")
         self.edit.setFocus()
 
     def toggle_echo(self):
         pw = QLineEdit.EchoMode.Password
         hidden = self.edit.echoMode() == pw
         self.edit.setEchoMode(QLineEdit.EchoMode.Normal if hidden else pw)
-        self.show_btn.setText("Ukryj" if hidden else "Pokaż")
+        self.show_btn.label("Ukryj" if hidden else "Pokaż")
         self.edit.setFocus()
 
 
@@ -3093,7 +3095,7 @@ class App(QMainWindow):
                 return "…", "link jest", ["test ruszy po", "zakończeniu bieżącego"]
             if self.lan_saved:
                 return summary(self.lan_saved["results"], self.lan_saved["done_s"], len(self.lan_saved["plan"]))
-            return "…", self.lan_note or "link jest", ["R: uruchom test"]
+            return "…", self.lan_note or "link jest", ["Start: uruchom test"]
         lines = ["wpnij kabel –", "test ruszy sam"]
         if self.lan_note:
             lines = [self.lan_note, ""] + lines
@@ -3136,6 +3138,7 @@ class App(QMainWindow):
             self.kind, self.plan, self.results, self.done_s = "lan", sv["plan"], sv["results"], sv["done_s"]
             rp.bar.title.setText("LAN")
             rp.blink_btn.setVisible(True)
+            rp.record_btn.setVisible(True)
             rp.sockets_btn.setVisible(True)
             rp.set_rows([], {})
             rp.set_rows(self.plan, self.results)
@@ -3740,6 +3743,7 @@ class App(QMainWindow):
         self.targets_locked = kind == "lan" and sejf.locked()
         self.results_page.bar.title.setText("LAN" if kind == "lan" else "Wi-Fi")
         self.results_page.blink_btn.setVisible(kind == "lan")
+        self.results_page.record_btn.setVisible(kind == "lan")
         self.results_page.sockets_btn.setVisible(kind == "lan")
         self.results_page.blink_btn.setEnabled(False)
         self.plan, self.results, self.buf, self.done_s = [], {}, "", None
@@ -4394,7 +4398,7 @@ class App(QMainWindow):
             self.pdf_rec = {"path": path, "file": os.path.basename(path), "size": os.path.getsize(path)}
             log_event(f"raport PDF: gniazda {socks}, strony {pages}")      # dziennik jest jawny: bez nazwy klienta
             self.back_to_list(i)
-            self.show_overlay(f"Raport gotowy · gniazda: {socks} · strony: {pages}\nK: na pendrive   W: wyślij na GitHub", 8000)
+            self.show_overlay(f"Raport gotowy · gniazda: {socks} · strony: {pages}\nY: na pendrive   X: wyślij na GitHub", 8000)
         self.form_page.ask("Raport PDF", f"Gniazda z dnia <b>{raport_pdf.day_text(day)}</b>: {n}. Inny dzień: wybierz gniazdo z tego dnia.",
                            [("Klient / obiekt:", conf.get("klient", ""), 60), ("Wykonawca (tester zapamięta):", conf.get("wykonawca", ""), 60)],
                            "Utwórz raport", done, lambda: self.back_to_list(i))
@@ -4411,7 +4415,7 @@ class App(QMainWindow):
     def copy_report(self):
         rec = self.pdf_rec
         if not rec or self.sending:
-            self.show_overlay("Najpierw utwórz raport (P)", 2500)
+            self.show_overlay("Najpierw utwórz raport (R)", 2500)
             return
         self.sending = True
         self.show_overlay("Kopiuję na pendrive…\nnie wyjmuj go", 0)
@@ -4835,8 +4839,11 @@ class App(QMainWindow):
                     sp.move(1)
             self.stack.setCurrentWidget(sp)
             return
+        pin = ("zapisane dane zamknięte – Start: podaj PIN" if sejf.locked() else
+               "otwarte – Start: zmień PIN" if sejf.configured() else "PIN nie jest ustawiony – Start: ustaw")
         items = [{"title": "Ekran", "right": "", "sub": self.screen_summary() + " · Start: otwórz",
                   "color": ACCENT, "payload": {"key": "screen"}},
+                 {"title": "PIN i zapisane dane", "right": "", "sub": pin, "color": ACCENT, "payload": {"key": "pin"}},
                  {"title": "Wyłącz tester", "right": "", "color": STATUS_BG["BŁĄD"],
                   "sub": "zamyka system (5 s na Select); gdy zielona dioda przestanie mrugać – 2× przycisk zasilania",
                   "payload": {"key": "off"}}]
@@ -4848,6 +4855,9 @@ class App(QMainWindow):
         key = item["key"]
         if key == "off":
             self.power_off()
+            return
+        if key == "pin":                          # wcześniej tylko litera B na ekranie głównym (2026-12-19)
+            self.open_pin()
             return
         if key == "screen":
             self.open_settings(screen=True)
@@ -5180,6 +5190,16 @@ class App(QMainWindow):
         if self.shutdown_left is not None and k == Qt.Key.Key_Escape:
             self.cancel_shutdown()
             return True
+        # Litery z klawiatury (prośba Piotra 2026-12-19): L R X Y A B działają jak przyciski nad klawiaturą, reszta nic nie
+        # robi – dawne skróty (N, K, P…) były niewidoczne i robiły co innego niż przycisk z tą samą literą. Pola do
+        # wpisywania (PIN, hasło, nazwa, adres) dostają litery normalnie.
+        t = e.text()
+        if (len(t) == 1 and t.isalpha() and not e.modifiers() & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier)
+                and cur not in (self.pw_page, self.name_page, self.form_page)
+                and not isinstance(QApplication.focusWidget(), QLineEdit)):
+            if t.upper() in "LRXYAB":
+                self.pad_key(t.upper())
+            return True
         if cur is self.pw_page:
             if k == Qt.Key.Key_Escape:
                 self.back_to_wifi_list()
@@ -5218,14 +5238,6 @@ class App(QMainWindow):
                 cur.open_current()
             elif k in (Qt.Key.Key_Escape, Qt.Key.Key_Backspace, Qt.Key.Key_Left):
                 cur.back_cb()
-            elif k == Qt.Key.Key_D:
-                cur.pick()
-            elif k == Qt.Key.Key_W:
-                cur.type_addr()
-            elif k == Qt.Key.Key_C:
-                self.open_targets()
-            elif k == Qt.Key.Key_S:
-                self.start_quick()
             else:
                 return False
             return True
@@ -5236,14 +5248,8 @@ class App(QMainWindow):
                 cur.open_current()
             elif k in (Qt.Key.Key_Escape, Qt.Key.Key_Backspace, Qt.Key.Key_Left):
                 cur.back_cb()
-            elif k == Qt.Key.Key_D:
-                cur.edit(None)
-            elif k == Qt.Key.Key_U:
-                cur.remove()
             elif k == Qt.Key.Key_Space:
                 cur.toggle()
-            elif k == Qt.Key.Key_R:
-                cur.check()
             else:
                 return False
             return True
@@ -5255,14 +5261,6 @@ class App(QMainWindow):
                 sp.open_current()
             elif k in (Qt.Key.Key_Escape, Qt.Key.Key_Backspace, Qt.Key.Key_Left):
                 self.go_home()
-            elif k == Qt.Key.Key_W:
-                self.send_sockets()
-            elif k == Qt.Key.Key_U:
-                self.ask_note()
-            elif k == Qt.Key.Key_P:
-                self.ask_report()
-            elif k == Qt.Key.Key_K:
-                self.copy_report()
             else:
                 return False
             return True
@@ -5271,8 +5269,6 @@ class App(QMainWindow):
                 self.speed_page.back()
             elif k in (Qt.Key.Key_1, Qt.Key.Key_2):
                 self.speed_page.start("internet" if k == Qt.Key.Key_1 else "lan")
-            elif k == Qt.Key.Key_S and self.speed_page.btns[2].isEnabled():
-                self.save_socket()
             else:
                 return False
             return True
@@ -5282,8 +5278,6 @@ class App(QMainWindow):
                 rp.back()
             elif k in (Qt.Key.Key_R, Qt.Key.Key_Return, Qt.Key.Key_Enter) and rp.btns[0].isEnabled():
                 rp.toggle()
-            elif k == Qt.Key.Key_L and rp.btns[1].isEnabled():
-                self.open_recordings()
             else:
                 return False
             return True
@@ -5295,10 +5289,6 @@ class App(QMainWindow):
                 lp.open_current()
             elif k in (Qt.Key.Key_Escape, Qt.Key.Key_Backspace, Qt.Key.Key_Left):
                 self.back_to_record()
-            elif k == Qt.Key.Key_K:
-                lp.copy()
-            elif k == Qt.Key.Key_U:
-                lp.remove()
             else:
                 return False
             return True
@@ -5308,12 +5298,6 @@ class App(QMainWindow):
                 pp.back()
             elif k in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
                 pp.show_outages()
-            elif k == Qt.Key.Key_Z:
-                pp.zoom()
-            elif k == Qt.Key.Key_R:
-                pp.toggle()
-            elif k == Qt.Key.Key_S and pp.save_btn.isEnabled():
-                self.save_socket()
             else:
                 return False
             return True
@@ -5367,10 +5351,6 @@ class App(QMainWindow):
                 lp.open_current()
             elif k in (Qt.Key.Key_Escape, Qt.Key.Key_Backspace, Qt.Key.Key_Left):
                 lp.back_cb()
-            elif k == Qt.Key.Key_R:
-                (self.start_wifi_scan if self.list_kind == "wifi" else self.start_bt_scan)()
-            elif k == Qt.Key.Key_S:
-                self.save_list()
             else:
                 return False
             return True
@@ -5387,33 +5367,8 @@ class App(QMainWindow):
                 else:
                     r = 1 - r
                 tiles[r * 3 + c].setFocus()
-            elif k == Qt.Key.Key_K:
-                self.start_tdr()
             elif k in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
                 next((t for t in self.home.tiles if t.hasFocus()), self.home.tiles[0]).click()
-            elif k == Qt.Key.Key_S:
-                self.save_socket()
-            elif k == Qt.Key.Key_G:
-                self.open_sockets()
-            elif k == Qt.Key.Key_W:
-                self.send_from_anywhere()
-            elif k == Qt.Key.Key_P:
-                self.open_ping()
-            elif k == Qt.Key.Key_T:
-                self.open_speed()
-            elif k == Qt.Key.Key_N:
-                self.open_record()
-            elif k == Qt.Key.Key_C:
-                self.open_targets()
-            elif k == Qt.Key.Key_B:
-                self.open_pin()
-            elif k == Qt.Key.Key_R:
-                if self._running():
-                    pass
-                elif self.link_up:
-                    self.start_test("lan", show=False)
-                else:
-                    self.show_overlay("Brak kabla\nwpnij kabel – test ruszy sam", 3000)
             else:
                 return False
             return True
@@ -5428,34 +5383,12 @@ class App(QMainWindow):
                 self.open_detail(rp.current_index())
             elif k in (Qt.Key.Key_Escape, Qt.Key.Key_Backspace):
                 self.go_home()
-            elif k == Qt.Key.Key_R and rp.again_btn.isEnabled():
-                self.start_test(self.kind)
-            elif k == Qt.Key.Key_S:
-                self.save_report()
-            elif k == Qt.Key.Key_G and self.kind == "lan":
-                self.open_sockets()
-            elif k == Qt.Key.Key_W and self.kind == "lan":
-                self.send_from_anywhere()
-            elif k == Qt.Key.Key_M and self.kind == "lan":
-                self.start_blink()
-            elif k == Qt.Key.Key_P and self.kind == "lan":
-                self.open_ping()
-            elif k == Qt.Key.Key_T and self.kind == "lan":
-                self.open_speed()
-            elif k == Qt.Key.Key_N and self.kind == "lan":
-                self.open_record()
-            elif k == Qt.Key.Key_C and self.kind == "lan":
-                self.open_targets()
             else:
                 return False
             return True
         if cur is self.detail:
             if k in (Qt.Key.Key_Left, Qt.Key.Key_Escape, Qt.Key.Key_Backspace):
                 self.detail.back_cb()
-            elif k == Qt.Key.Key_A and self.kind == "lan" and self.detail.bar.title.text() == "Adres IP":
-                self.ask_static(self.results.get(self.last_idx))
-            elif k == Qt.Key.Key_C and self.detail.bar.title.text() in ("Adres IP", "Serwery DHCP") and self.no_ipv4():
-                self.start_discover()
             elif k in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and self.pending_net \
                     and self.detail.back_cb == self.back_to_wifi_list:
                 self.wifi_connect_chosen()
