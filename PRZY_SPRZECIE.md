@@ -28,7 +28,7 @@ Rzeczy, których nie da się zrobić zdalnie. Dopisywać na bieżąco, zrobione 
 - [x] **Prędkość 1 Gb/s**: laptop z iperf3 na kablu – 2026-12-15 zdalnie: 934 / 941 Mb/s, 0 retransmisji. Zostaje: powtórzyć na ekranie (LAN → T).
 - [x] **TDR (długość kabla)** – 2026-12-16: kafelek „Kabel”, kabel 8,1 m z wolnym końcem; mnożnik poprawiony z 7,7–7,8 m na ok. 8,1 m. Z urządzeniem na końcu wyniku nie ma (tylko bez linku). Pusty port: 4 × OPEN z długością 0 → „Nic nie jest wpięte w tester” (poprawione 2026-12-16).
 - [ ] **Wi-Fi**: porównanie Twojej sieci głównej i sieci smart home.
-- [ ] **Pełne rozładowanie z obecnymi ustawieniami ekranu** (30% / 5% po minucie / wygaszenie po 3 min): od odłączenia ładowarki do samoczynnego wyłączenia – pewny czas pracy (szacunek 2026-12-19: 3,5–4 h).
+- [x] **Pełne rozładowanie z obecnymi ustawieniami ekranu** (30% / 5% po minucie / wygaszenie po 3 min) – 2026-12-19: od odłączenia ładowarki (ok. 18:30, 93%) do samoczynnego wyłączenia (21:53, 8%) **3 h 23 min** przy intensywnych próbach (kilka restartów, testy, skany, kopie na pendrive); ostrzeżenie 26% o 21:19, czyli 34 min przed końcem.
 - [ ] **Bluetooth wyłączany poza skanem** (2026-12-19): po skanie BT i wyjściu z listy radio ma zgasnąć po ok. 10 s; ponowny skan ma działać normalnie.
 - [ ] **Pomiar kabla (Kabel) po zmianie 2026-12-19**: pomiar ma działać jak dawniej, a po nim wpięcie kabla od razu startuje test LAN.
 
