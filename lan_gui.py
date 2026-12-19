@@ -1443,7 +1443,8 @@ class NeighborsPage(ListPage):
                 + (f" i {len(nets) - 3} więcej" if len(nets) > 3 else "")) if nets else "Innej adresacji nie znaleziono"
         sub = [f"{n4} urz." if n4 else "", only6 if n6 else "",
                f"szukanie {d.get('time', '')}, {d.get('secs', 0)} s" + (" (przerwane)" if d.get("ended") == "przerwane" else "")]
-        out = [{"key": "o", "name": head, "right": "", "info": True, "color": "#a371f7", "sub": " · ".join(x for x in sub if x)}]
+        # nagłówek tylko przy znalezionej innej sieci – „nic nie znaleziono” nad samymi urządzeniami IPv6 mylił (Piotr, 2026-12-19)
+        out = [{"key": "o", "name": head, "right": "", "info": True, "color": "#a371f7", "sub": " · ".join(x for x in sub if x)}] if nets else []
         for h in hosts:
             v6 = not h["ip"][0].isdigit()
             a6 = f"{h['ip6']}%{IFNAME}" if v6 and h.get("ip6") else ""
@@ -4297,10 +4298,19 @@ class App(QMainWindow):
             hosts = m.get("hosts") or []
             log_event(f"szukanie innej adresacji: {m.get('ended')}, {len(hosts)} urz.")    # bez adresów – dziennik jest jawny
             self.attach("inne_sieci", {**{k: v for k, v in m.items() if k != "type"}, "time": time.strftime("%H:%M")})
-            self.neighbors_page.reload("o")
-            nets, n = m.get("nets") or {}, len(self.neighbors_page.other_entries()) - 1
-            self.show_overlay(f"Inna adresacja: {len(nets)} {'sieć' if len(nets) == 1 else 'sieci'}, {n} urz.\nsą na liście na dole"
-                              if n > 0 else "Nie znaleziono urządzeń\nz inną adresacją", 3500)
+            rows = [x for x in self.neighbors_page.other_entries() if not x.get("info")]
+            self.neighbors_page.reload("o" if rows else None)
+            if rows and not m.get("nets"):
+                self.neighbors_page.reload(rows[0]["key"])
+            nets, n = m.get("nets") or {}, len(rows)
+            n6 = sum(1 for x in rows if x.get("v6"))
+            if nets:
+                txt = f"Inna adresacja: {len(nets)} {'sieć' if len(nets) == 1 else 'sieci'}, {n} urz.\nsą na liście na dole"
+            elif n6:
+                txt = f"Innej adresacji nie znaleziono\n{n6} urz. odpowiada tylko po IPv6\n– na dole listy, Enter = ping IPv6"
+            else:
+                txt = "Nie znaleziono urządzeń\nz inną adresacją"
+            self.show_overlay(txt, 3500)
         p.readyReadStandardOutput.connect(on_out)
         p.finished.connect(done)
         p.start("sudo", ["-n", "/usr/bin/python3", ENGINE, "--discover-quick"])
