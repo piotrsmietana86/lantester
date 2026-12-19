@@ -51,6 +51,7 @@ import raport_pdf
 import sejf
 import nazwy
 import spis
+import uslugi
 from pomiary import fmt_long
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -236,6 +237,7 @@ LABELS = {  # polskie nazwy pól w szczegółach
     "sent": "Wysłano pakietów", "lost_seq": "Zgubione (nr pakietu)",
     "eee_local": "EEE na testerze", "eee_partner": "EEE oferowane przez switch",
     "v6_routers": "Routery IPv6", "v6_prefix": "Pula adresów", "v6_dns": "DNS z ogłoszenia", "v6_mtu": "MTU",
+    "pppoe": "Łącze PPPoE (odpowiedź)", "dhcp6": "Serwery DHCPv6", "dhcp6_note": "Uwaga o DHCPv6",
     "v6_addr": "Adres testera", "v6_tcp": "Strona po IPv6", "v6_big": "Duże pakiety", "big4": "Duże pakiety (IPv4)", "mtu4": "Największy pakiet [B]",
     "rec_file": "Plik", "rec_len": "Czas", "rec_kinds": "Rodzaje ruchu", "rec_devs": "Kto nadaje", "rec_lost": "Zgubione pakiety",
     "rec_bcast": "Rozgłoszenia", "rec_own": "Ruch testera",
@@ -1465,7 +1467,7 @@ class NeighborsPage(ListPage):
         self.foot.hide()
         foot, (self.add_btn, *_) = button_footer(
             "Start: ping", ("L|Dodaj/usuń", self.pick), ("R|Wpisz", self.type_addr), ("X|Wybrane", app.open_targets),
-            ("Y|Szukaj", app.start_quick))
+            ("Y|Szukaj", app.start_quick), ("A|Usługi", self.services))
         self.layout().addWidget(foot)
         self.hint = foot.findChild(QLabel)           # podpowiedź zależy od zaznaczonego wiersza
         self.net, self.del_at, self.keep = None, (None, 0.0), None
@@ -1504,7 +1506,7 @@ class NeighborsPage(ListPage):
             mark = (f"! inny MAC – był tu: {repl[h['mac']]['old_vendor'] or 'inne urządzenie'}" if h["mac"] in repl else
                     "● nowe" if h["mac"] in new else f"był {moved[h['mac']]}" if h["mac"] in moved else "")
             out.append({"key": h["ip"] + h["mac"], "addr": h["ip"], "name": h.get("name") or v or "producent nieznany", "mac": h["mac"], "own": own,
-                        "right": h["ip"], "sub": " · ".join(x for x in (mark, v if h.get("name") else "", h["mac"],
+                        "right": h["ip"], "sub": " · ".join(x for x in (mark, h.get("model") or (v if h.get("name") else ""), h["mac"],
                                                                          "router (brama)" if h["ip"] == gw else "") if x),
                         "rank": 0 if clash else 1 if h["mac"] in repl else 3 if h["mac"] in new else 9,
                         "color": TILE_EDGE["BŁĄD"] if clash else TILE_EDGE["UWAGA"] if h["mac"] in repl else
@@ -1625,6 +1627,20 @@ class NeighborsPage(ListPage):
             self.app.open_ping({"addr": x["addr"], "name": x["name"]})
         else:
             self.check(x)
+
+    def services(self):
+        """A: jakie usługi ma zaznaczone urządzenie (porty, strona, certyfikat, SNMP…) – prośba Piotra 2026-12-19."""
+        if not self.rows:
+            return
+        x = self.payloads[self.current()]
+        addr = x.get("addr") or ""
+        if x.get("own"):
+            self.app.show_overlay("To ten tester", 1500)
+        elif x.get("other") or x.get("v6") or not re.fullmatch(r"\d+\.\d+\.\d+\.\d+", addr):
+            self.app.show_overlay("Usługi sprawdzam dla urządzeń\nz adresem IPv4 w sieci testera", 2500)
+        else:
+            self.keep = x["key"]
+            self.app.scan_services(addr, x["name"])
 
     def check(self, x):
         """Port albo strona: jedno sprawdzenie zamiast pingu."""
@@ -3531,6 +3547,8 @@ class App(QMainWindow):
         elif self.kind == "lan" and name == "Internet":
             keys = [("L", "Ping internetu", lambda: self.open_ping(None, "net", "net")),
                     ("R", "Prędkość internetu", lambda: self.open_speed("internet"))]
+        elif self.kind == "lan" and name == "DNS i porty":
+            keys = [("L", "Porty wychodzące", self.check_egress)]
         self.detail.show_result(layer, name, r, hint="↑↓ przewijanie   Select: kafelki" if keys else None)
         self.detail.foot.set_keys(keys)
         self.stack.setCurrentWidget(self.detail)
@@ -3733,10 +3751,10 @@ class App(QMainWindow):
             net = None
 
         def job():
-            names = {}
+            names, models = {}, {}
             if hosts:
                 try:
-                    names = nazwy.find(hosts, IFNAME, addr.get("ip"), addr.get("prefix"), addr.get("dns"), addr.get("gateway"))
+                    names = nazwy.find(hosts, IFNAME, addr.get("ip"), addr.get("prefix"), addr.get("dns"), addr.get("gateway"), models)
                 except (OSError, ValueError) as e:
                     log_event(f"nazwy urządzeń: {type(e).__name__}")
             sn = swd.get("system_name")                 # najbliższy switch zna się z LLDP (UniFi nie odpowiada na pytania)
@@ -3744,7 +3762,8 @@ class App(QMainWindow):
                 for h in hosts or []:
                     if h["ip"] not in names and (h.get("mac") == (sw or "").lower() or h["ip"] in str(swd.get("mgmt_ip") or "").split(", ")):
                         names[h["ip"]] = sn[:32]
-            named = [{**h, "name": names.get(h["ip"], "")} for h in hosts or []]
+            named = [{**h, "name": names.get(h["ip"], ""), **({"model": models[h["ip"]]} if h["ip"] in models else {})}
+                     for h in hosts or []]
             res = cele.check(targets, hosts=hosts) if targets else None
             ch = None
             if use_spis:
@@ -3752,7 +3771,7 @@ class App(QMainWindow):
                     ch = spis.update(named, net, sw)
                 except (OSError, ValueError, KeyError, TypeError) as e:
                     log_event(f"spis urządzeń: {type(e).__name__}")
-            return res, ch, names
+            return res, ch, names, models
 
         def done(out):
             self.targets_busy = False
@@ -3760,13 +3779,15 @@ class App(QMainWindow):
             if isinstance(out, Exception):
                 log_event(f"wybrane urządzenia: {type(out).__name__}")
                 out = ({"targets": [{"name": t["name"], "addr": t["addr"], "status": "BŁĄD", "text": f"błąd: {out}"} for t in targets],
-                        "duration_s": 0} if targets else None, None, {})
-            res, ch, names = out
+                        "duration_s": 0} if targets else None, None, {}, {})
+            res, ch, names, models = out
             if cut and res:                # bez kabla wybrane urządzenia „nie odpowiadają” – taki wynik byłby fałszywy
                 res, self.lan_note = None, "bez wybranych urządzeń"
             for h in ((self.results.get(ARP_IDX) or {}).get("details") or {}).get("hosts") or []:
                 if names.get(h["ip"]):
                     h["name"] = names[h["ip"]]
+                if models.get(h["ip"]):                  # model z UPnP / ONVIF
+                    h["model"] = models[h["ip"]]
             self.done_s = round(engine_s + (res["duration_s"] if res else 0), 2)
             if not self.aborted:
                 if res:
@@ -3857,6 +3878,83 @@ class App(QMainWindow):
         self.results_page.state.setText("Zapisano: " + self._write_json(self.kind, data))
 
     # ================================================================ długi ping
+    def scan_services(self, ip, name):
+        if not self._can_measure():
+            return
+        if not self.link_up:
+            self.show_overlay("Brak kabla\npodłącz kabel, żeby sprawdzać", 3000)
+            return
+        self.show_overlay(f"Sprawdzam usługi {ip}…\nok. 5 s", 0)
+
+        def done(r):
+            self.overlay.hide()
+            if isinstance(r, Exception):
+                self.show_overlay(f"Nie udało się sprawdzić usług\n{type(r).__name__}", 3000, danger=True)
+                return
+            us = dict(self.extra.get("uslugi") or {})
+            us[ip] = {**r, "name": name}
+            self.attach("uslugi", us)
+            log_event(f"usługi urządzenia: {len(r['open'])} otwartych portów, {len(r['warnings'])} uwag")   # bez adresu (jawny)
+            self.show_services(r, name)
+        self.run_bg(lambda: uslugi.scan(ip), done)
+
+    def show_services(self, r, name):
+        det = {}
+        if r["warnings"]:
+            det["Uwagi"] = "\n".join("• " + w for w in r["warnings"])
+        if r["notes"]:
+            det["Do sprawdzenia"] = "\n".join("• " + w for w in r["notes"])
+        for x in r["open"]:
+            det[f"{x['port']} · {x['label']}"] = x.get("info") or "otwarty"
+        if not r["open"]:
+            det["Porty"] = f"żaden z {r['checked']} sprawdzanych nie jest otwarty"
+        if r.get("snmp"):
+            det["SNMP (hasło public)"] = "\n".join(f"{k}: {v}" for k, v in r["snmp"].items())
+        if r.get("bacnet"):
+            det["BACnet"] = "\n".join(f"{k}: {v}" for k, v in r["bacnet"].items())
+        n, w = len(r["open"]), len(r["warnings"])
+        summ = f"{n} {'usługa' if n == 1 else 'usługi' if n % 10 in (2, 3, 4) and n % 100 not in (12, 13, 14) else 'usług'}" \
+               + (f" · {w} {'uwaga' if w == 1 else 'uwagi' if w in (2, 3, 4) else 'uwag'}" if w else "")
+        disp = {"status": r["status"], "summary": summ, "details": det, "duration_s": r["duration_s"]}
+        self.detail.show_result("L4", f"Usługi · {name}", disp, back=self.neighbors_page.back_here,
+                                hint="↑↓ przewijanie   Select: lista", header=f"{r['ip']} · {summ} · {fmt_dur(r['duration_s'])}")
+        self.detail.foot.set_keys([("A", "Sprawdź ponownie", lambda: self.scan_services(r["ip"], name))])
+        self.stack.setCurrentWidget(self.detail)
+
+    def check_egress(self):
+        """Porty wychodzące do internetu (zapora klienta) – ze szczegółów „DNS i porty”."""
+        if not self._can_measure():
+            return
+        idx = self.last_idx
+        self.show_overlay("Sprawdzam porty wychodzące…\nok. 5 s", 0)
+
+        def done(r):
+            self.overlay.hide()
+            if isinstance(r, Exception):
+                self.show_overlay(f"Nie udało się sprawdzić\n{type(r).__name__}", 3000, danger=True)
+                return
+            self.attach("porty_wychodzace", r)
+            log_event(f"porty wychodzące: zablokowane {r['blocked'] or 'żaden'}")
+            det = {}
+            if r["error"]:
+                det["Uwaga"] = r["error"]
+            if r["blocked"]:
+                det["Zablokowane"] = ", ".join(map(str, r["blocked"])) + \
+                    ("\n(25 – poczta serwer do serwera – operatorzy często blokują; to zwykle normalne)" if 25 in r["blocked"] else "")
+            if r["unknown"]:
+                det["Niesprawdzone"] = ", ".join(map(str, r["unknown"])) + "\n(serwer testowy portquiz.net nie odpowiada)"
+            for x in r["rows"]:
+                det[f"{x['port']}{'/udp' if x.get('udp') else ''} · {x['label']}"] = (
+                    "niesprawdzony" if x.get("unknown") else "ZABLOKOWANY" if x["ms"] is None else f"przechodzi · {num(x['ms'], 0)} ms")
+            nb = len(r["blocked"])
+            summ = "wszystkie przechodzą" if not nb else f"zablokowane: {nb}"
+            disp = {"status": r["status"], "summary": summ, "details": det, "duration_s": r["duration_s"]}
+            self.detail.show_result("L4", "Porty wychodzące", disp, back=lambda: self.open_detail(idx),
+                                    hint="↑↓ przewijanie   Select: wstecz", header=f"{summ} · {fmt_dur(r['duration_s'])}")
+            self.detail.foot.set_keys([("A", "Sprawdź ponownie", self.check_egress)])
+            self.stack.setCurrentWidget(self.detail)
+        self.run_bg(uslugi.egress, done)
+
     def _can_measure(self):
         if self._running() or self.blink_proc or self.dark_pending or self.shutdown_left is not None:
             self.show_overlay("Poczekaj na koniec testu", 2000)

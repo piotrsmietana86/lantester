@@ -70,6 +70,19 @@ def head(text, size, top, new_page=False):
             f"<span style='font-size: {size}pt; font-weight: 600;'>{text}</span></p>")
 
 
+def extra_rows(r):
+    """Porty wychodzące i uwagi bezpieczeństwa z „Usług” (A na liście Sąsiedzi) – (etykieta, stan, tekst). 2026-12-19"""
+    ex, rows = r.get("extra") or {}, []
+    eg = ex.get("porty_wychodzace")
+    if eg:
+        txt = ("zablokowane: " + ", ".join(map(str, eg["blocked"])) if eg.get("blocked") else "wszystkie sprawdzone przechodzą")
+        rows.append(("Porty wychodzące", eg.get("status", ""), txt + (f" ({eg['error']})" if eg.get("error") else "")))
+    for ip, u in sorted((ex.get("uslugi") or {}).items()):
+        if u.get("warnings"):
+            rows.append((f"Bezpieczeństwo: {u.get('name') or ip} ({ip})", "UWAGA", "; ".join(u["warnings"])))
+    return rows
+
+
 def build_html(recs, day, client, author, compact=False):
     """compact: bez przejść do nowej strony – gdy całość mieści się na jednej (1–2 gniazda)."""
     recs = sorted(recs, key=lambda r: r["time"])
@@ -96,6 +109,7 @@ def build_html(recs, day, client, author, compact=False):
     H.append("</table>")
 
     bad = [(r, x) for r in recs for x in r["results"] if x and x["status"] in ("UWAGA", "BŁĄD")]
+    bad += [(r, {"status": st, "name": lab, "summary": txt}) for r in recs for lab, st, txt in extra_rows(r) if st in ("UWAGA", "BŁĄD")]
     if bad:
         H.append(head("Co wymaga uwagi", 12, gap(50)))
         for r, x in bad:
@@ -114,6 +128,7 @@ def build_html(recs, day, client, author, compact=False):
                             ("Uwagi", r.get("note"))):
             if text:
                 rows.append((label, "", text))
+        rows += [(a, st, public(t)) for a, st, t in extra_rows(r)]
         outs = ((r.get("extra") or {}).get("ping") or {}).get("outages") or []
         need = 4 + sum(max(1, -(-len(t) // 70), -(-len(a) // 30)) for a, _, t in rows) + (2 if outs else 0)
         H.append(head(f"{e(r['name'])} <span style='color:{COLOR[r['status']]}'>· {r['status']}</span>", 10, gap(45),

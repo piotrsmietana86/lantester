@@ -7,6 +7,10 @@
   - Ubiquiti (UDP 10001, to samo pytanie co aplikacja UniFi): router, rejestrator, kamery, punkty dostępowe podają
     nazwę nadaną w UniFi. Pytanie rozgłoszeniowe i do każdego adresu, odpowiedzi na stały port 10002 (reguła w zaporze).
     Przełączniki UniFi po adopcji nie odpowiadają (2026-12-15) – najbliższy zna się z LLDP.
+  - UPnP/SSDP (239.255.255.250:1900): routery, telewizory, dyski sieciowe, rejestratory, część kamer – nazwa i model
+    z opisu urządzenia (XML pod adresem z odpowiedzi). Odpowiedzi na stały port 10003 (reguła w zaporze).
+  - WS-Discovery (239.255.255.250:3702): kamery ONVIF (nazwa i model z „scopes”), drukarki i komputery z Windows.
+    Odpowiedzi na stały port 10004 (reguła w zaporze). UPnP i WS-Discovery: prośba Piotra 2026-12-19 (funkcje Nmapa).
 Tester tylko pyta – niczego o sobie nie ogłasza.
 
   python3 nazwy.py [eth0]     nazwy urządzeń z ostatniej tablicy ARP (do prób)
@@ -19,6 +23,8 @@ import socket
 import struct
 import sys
 import time
+import urllib.parse
+import uuid
 
 import lan_autotest as lan
 
@@ -250,6 +256,124 @@ def by_ubnt(ips, ifname):
     return out
 
 
+SSDP_PORT, WSD_PORT = 10003, 10004      # stałe porty odpowiedzi – reguły w zaporze testera
+MCAST = "239.255.255.250"
+
+
+def _mcast_socket(ifname, own_ip, port):
+    s = lan.bound_socket(ifname)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    s.bind(("", port))
+    s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 2)
+    if own_ip:
+        s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(own_ip))
+    return s
+
+
+def _tag(xml, name, n=120):
+    m = re.search(rf"<(?:\w+:)?{name}(?:\s[^>]*)?>\s*([^<]{{1,{n}}}?)\s*</(?:\w+:)?{name}>", xml)
+    return m.group(1).strip() if m else ""
+
+
+def _upnp_desc(ip, url):
+    """Opis urządzenia UPnP (XML) – tylko z adresu tego samego urządzenia, najwyżej 64 kB i 2 s."""
+    import http.client
+    u = urllib.parse.urlsplit(url)
+    if u.scheme != "http" or u.hostname != ip:
+        return {}
+    c = http.client.HTTPConnection(ip, u.port or 80, timeout=2)
+    try:
+        c.request("GET", (u.path or "/") + (f"?{u.query}" if u.query else ""), headers={"User-Agent": "lantester"})
+        xml = c.getresponse().read(65536).decode("utf-8", "replace")
+    finally:
+        c.close()
+    mk, mn, no = _tag(xml, "manufacturer"), _tag(xml, "modelName"), _tag(xml, "modelNumber")
+    model = " ".join(x for x in (mk.split()[0] if mk else "", mn, no if no and no not in mn else "") if x)
+    return {"name": _tag(xml, "friendlyName"), "model": model}
+
+
+def by_ssdp(ips, ifname, own_ip):
+    """UPnP: {ip: {"name", "model"}}."""
+    locs, out = {}, {}
+    s = _mcast_socket(ifname, own_ip, SSDP_PORT)
+    try:
+        for st in ("upnp:rootdevice", "ssdp:all"):
+            s.sendto((f'M-SEARCH * HTTP/1.1\r\nHOST: {MCAST}:1900\r\nMAN: "ssdp:discover"\r\nMX: 1\r\nST: {st}\r\n\r\n').encode(),
+                     (MCAST, 1900))
+        end = time.monotonic() + WAIT_S
+        while time.monotonic() < end:
+            r, _, _ = select.select([s], [], [], max(0.0, end - time.monotonic()))
+            if not r:
+                break
+            data, (src, _) = s.recvfrom(4096)
+            m = re.search(rb"(?im)^location:\s*(\S+)", data)
+            if src in ips and m:
+                url = m.group(1).decode("ascii", "replace")
+                if "rootdesc" in url.lower() or src not in locs:      # pierwszy adres, chyba że trafi się główny opis
+                    locs[src] = url
+    except OSError:
+        pass
+    finally:
+        s.close()
+    import concurrent.futures as cf
+    with cf.ThreadPoolExecutor(8) as ex:
+        futs = {ip: ex.submit(_upnp_desc, ip, url) for ip, url in locs.items()}
+        for ip, f in futs.items():
+            try:
+                d = f.result()
+            except (OSError, ValueError):
+                d = {}
+            d["name"] = clean(d.get("name", ""))
+            if d.get("name") or d.get("model"):
+                out[ip] = d
+    return out
+
+
+WSD_TYPES = (("NetworkVideoTransmitter", "kamera ONVIF"), ("NetworkVideoDisplay", "rejestrator ONVIF"),
+             ("PrintDevice", "drukarka"), ("ScanDevice", "skaner"), ("Computer", "komputer Windows"))
+
+
+def _wsd_probe(types=""):
+    return (f'<?xml version="1.0" encoding="UTF-8"?><e:Envelope xmlns:e="http://www.w3.org/2003/05/soap-envelope" '
+            f'xmlns:w="http://schemas.xmlsoap.org/ws/2004/08/addressing" xmlns:d="http://schemas.xmlsoap.org/ws/2005/04/discovery" '
+            f'xmlns:dn="http://www.onvif.org/ver10/network/wsdl"><e:Header><w:MessageID>uuid:{uuid.uuid4()}</w:MessageID>'
+            f'<w:To e:mustUnderstand="true">urn:schemas-xmlsoap-org:ws:2005:04:discovery</w:To>'
+            f'<w:Action e:mustUnderstand="true">http://schemas.xmlsoap.org/ws/2005/04/discovery/Probe</w:Action></e:Header>'
+            f'<e:Body><d:Probe>{f"<d:Types>{types}</d:Types>" if types else ""}</d:Probe></e:Body></e:Envelope>').encode()
+
+
+def by_wsd(ips, ifname, own_ip):
+    """WS-Discovery: {ip: {"name", "model"}} – kamery ONVIF podają nazwę i model w „scopes”."""
+    out = {}
+    s = _mcast_socket(ifname, own_ip, WSD_PORT)
+    try:
+        for msg in (_wsd_probe("dn:NetworkVideoTransmitter"), _wsd_probe()):
+            s.sendto(msg, (MCAST, 3702))
+        end = time.monotonic() + WAIT_S
+        while time.monotonic() < end:
+            r, _, _ = select.select([s], [], [], max(0.0, end - time.monotonic()))
+            if not r:
+                break
+            data, (src, _) = s.recvfrom(16384)
+            if src not in ips:
+                continue
+            xml = data.decode("utf-8", "replace")
+            scopes = _tag(xml, "Scopes", 4000)                 # odstęp dzieli zakresy, więc dekodować dopiero każdy z osobna
+            types = _tag(xml, "Types", 1000)
+            sc = {k.lower(): urllib.parse.unquote(v).strip() for k, v in re.findall(r"onvif://www\.onvif\.org/(\w+)/(\S+)", scopes)}
+            kind = next((t for k, t in WSD_TYPES if k in types), "")
+            name = clean(sc.get("name", "").replace("_", " "))
+            model = sc.get("hardware", "")
+            d = out.setdefault(src, {"name": "", "model": ""})
+            d["name"] = d["name"] or name
+            d["model"] = d["model"] or (f"{model} ({kind})" if model and kind else model or kind)
+    except OSError:
+        pass
+    finally:
+        s.close()
+    return {ip: d for ip, d in out.items() if d["name"] or d["model"]}
+
+
 def local_servers(dns, gateway, own_ip, prefix):
     """Serwery DNS z naszej podsieci + brama (routery zwykle odpowiadają na DNS). Publicznych nie pytamy."""
     try:
@@ -266,21 +390,29 @@ def local_servers(dns, gateway, own_ip, prefix):
     return out
 
 
-def find(hosts, ifname, own_ip, prefix, dns=None, gateway=None):
-    """{ip: nazwa} dla urządzeń z listy; kolejność ważności: Ubiquiti (nazwa z UniFi), router (nazwa z DHCP), mDNS, NetBIOS."""
+def find(hosts, ifname, own_ip, prefix, dns=None, gateway=None, models=None):
+    """{ip: nazwa} dla urządzeń z listy; kolejność ważności: Ubiquiti (nazwa z UniFi), router (nazwa z DHCP), mDNS,
+    WS-Discovery, UPnP, NetBIOS. models (słownik) dostaje {ip: model} z UPnP i WS-Discovery."""
     import concurrent.futures as cf
     ips = [h["ip"] for h in hosts if h.get("ip") and h["ip"] != own_ip]
     if not ips:
         return {}
-    with cf.ThreadPoolExecutor(4) as ex:
+    with cf.ThreadPoolExecutor(6) as ex:
         p = ex.submit(by_ptr, ips, local_servers(dns, gateway, own_ip, prefix), ifname)
         m = ex.submit(by_mdns, ips, ifname, own_ip)
         n = ex.submit(by_netbios, ips, ifname)
         u = ex.submit(by_ubnt, ips, ifname)
-        res = [n.result(), m.result(), p.result(), u.result()]
+        sd = ex.submit(by_ssdp, ips, ifname, own_ip)
+        wd = ex.submit(by_wsd, ips, ifname, own_ip)
+        ssdp, wsd = sd.result(), wd.result()
+        res = [n.result(), {ip: d["name"] for ip, d in ssdp.items() if d["name"]},
+               {ip: d["name"] for ip, d in wsd.items() if d["name"]}, m.result(), p.result(), u.result()]
     out = {}
     for part in res:                                   # późniejsze nadpisują wcześniejsze
         out.update(part)
+    if models is not None:
+        for part in (ssdp, wsd):                       # model z ONVIF dokładniejszy niż z UPnP
+            models.update({ip: d["model"] for ip, d in part.items() if d.get("model")})
     return out
 
 
@@ -289,7 +421,8 @@ if __name__ == "__main__":
     ctx = lan.Ctx(ifn)
     neigh = re.findall(r"^(\d+\.\d+\.\d+\.\d+) .*lladdr", lan.run(["ip", "-4", "neigh", "show", "dev", ifn])[1], re.M)
     t0 = time.monotonic()
-    names = find([{"ip": ip} for ip in neigh], ifn, ctx.ip, ctx.prefix, ctx.dns, ctx.gateway)
-    print(f"{len(names)} z {len(neigh)} w {time.monotonic() - t0:.1f} s")
-    for ip, nm in sorted(names.items(), key=lambda kv: tuple(map(int, kv[0].split(".")))):
-        print(f"{ip:16} {nm}")
+    models = {}
+    names = find([{"ip": ip} for ip in neigh], ifn, ctx.ip, ctx.prefix, ctx.dns, ctx.gateway, models)
+    print(f"{len(names)} z {len(neigh)} w {time.monotonic() - t0:.1f} s, modele: {len(models)}")
+    for ip in sorted(set(names) | set(models), key=lambda ip: tuple(map(int, ip.split(".")))):
+        print(f"{ip:16} {names.get(ip, ''):32} {models.get(ip, '')}")

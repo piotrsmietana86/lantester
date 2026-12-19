@@ -968,19 +968,83 @@ def dhcp_probe(ifname):
     return list(found.values()), len(asked)
 
 
+PPPOE_DISC = 0x8863
+
+
+def pppoe_probe(ifname, wait=2.5):
+    """Czy na kablu jest serwer PPPoE (łącze operatora z logowaniem): rozgłoszeniowe PADI, zbiera odpowiedzi PADO.
+    Nie zestawia sesji (bez PADR), więc niczego nie zajmuje – jak sonda DHCP. (prośba Piotra 2026-12-19, z listy funkcji Nmapa)"""
+    mac = bytes.fromhex(sysfs(f"/sys/class/net/{ifname}/address").replace(":", ""))
+    uniq = os.urandom(4)
+    tags = struct.pack("!HH", 0x0101, 0) + struct.pack("!HH", 0x0103, len(uniq)) + uniq   # dowolna usługa + nasz znacznik
+    padi = b"\xff" * 6 + mac + struct.pack("!H", PPPOE_DISC) + struct.pack("!BBHH", 0x11, 0x09, 0, len(tags)) + tags
+    found = {}
+    with socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(PPPOE_DISC)) as s:
+        s.bind((ifname, 0))
+        t0, sent = time.monotonic(), 0
+        while (left := wait - (time.monotonic() - t0)) > 0:
+            if sent < 2 and time.monotonic() - t0 >= sent:
+                sent += 1
+                s.send(padi)
+            s.settimeout(min(left, 0.2))
+            try:
+                fr = s.recv(1600)
+            except (TimeoutError, OSError):
+                continue
+            if len(fr) < 20 or fr[0:6] != mac or fr[15] != 0x07:          # tylko PADO do nas
+                continue
+            ln = struct.unpack("!H", fr[18:20])[0]
+            body, i, d = fr[20:20 + ln], 0, {"mac": fr[6:12].hex(":"), "services": []}
+            ok = False
+            while i + 4 <= len(body):
+                t, n = struct.unpack("!HH", body[i:i + 4])
+                v = body[i + 4:i + 4 + n]
+                if t == 0x0102:
+                    d["ac_name"] = v.decode("utf-8", "replace")[:40]
+                elif t == 0x0101 and v:
+                    d["services"].append(v.decode("utf-8", "replace")[:40])
+                elif t == 0x0103 and v == uniq:
+                    ok = True
+                i += 4 + n
+            if ok or uniq not in body:
+                found.setdefault(d["mac"], d)
+    for d in found.values():
+        d["vendor"] = oui_vendor(d["mac"])
+    return list(found.values())
+
+
+def pppoe_text(p):
+    return " · ".join(x for x in (p.get("ac_name") or "serwer bez nazwy", p.get("vendor"), p["mac"],
+                                  ("usługa " + ", ".join(p["services"])) if p["services"] else "") if x)
+
+
 def t_dhcp_servers(ctx):
     t0 = time.monotonic()
-    try:
-        servers, asked = dhcp_probe(ctx.ifname)
-    except OSError as e:
-        return Result("L2", "Serwery DHCP", FAIL, f"nie udało się wysłać zapytania ({e.strerror})")
+    with cf.ThreadPoolExecutor(1) as ex:                       # PPPoE równolegle z DHCP – test nie trwa dłużej
+        pp = ex.submit(pppoe_probe, ctx.ifname)
+        try:
+            servers, asked = dhcp_probe(ctx.ifname)
+        except OSError as e:
+            return Result("L2", "Serwery DHCP", FAIL, f"nie udało się wysłać zapytania ({e.strerror})")
+        try:
+            pppoe = pp.result()
+        except OSError:
+            pppoe = []
+    pp_det = {"pppoe": [pppoe_text(p) for p in pppoe]} if pppoe else {}
     lease = ctx.dhcp_opts.get("dhcp_server_identifier")
     for s in servers:
         s["ours"] = s["server"] == lease
     servers.sort(key=lambda s: (not s["ours"], socket.inet_aton(s["server"]), s["mac"]))
-    det = {"dhcp_servers": servers, "probes": asked, "probe_s": round(time.monotonic() - t0, 1)}
+    det = {"dhcp_servers": servers, "probes": asked, "probe_s": round(time.monotonic() - t0, 1), **pp_det}
     if lease:
         det["lease_from"] = lease
+    if not servers and pppoe:
+        det["note"] = ("Na tym kablu nie ma DHCP, ale odpowiada serwer PPPoE – to łącze operatora, na którym router "
+                       "loguje się nazwą i hasłem (zwykle kabel z modemu/ONT, który powinien iść do portu WAN routera).")
+        return Result("L2", "Serwery DHCP", WARN, f"brak DHCP · łącze PPPoE: {pppoe[0].get('ac_name') or 'serwer'}", det)
+    if pppoe:
+        det["note"] = ("Oprócz DHCP odpowiada serwer PPPoE (łącze operatora z logowaniem). W zwykłej sieci LAN go nie ma – "
+                       "możliwe, że modem operatora jest wpięty w ten sam switch.")
     if not servers:
         if lease:                              # adres mamy z DHCP, więc serwer w sieci jest
             det["note"] = (f"tester ma adres przydzielony przez {lease}, ale serwer nie odpowiedział "
@@ -993,6 +1057,8 @@ def t_dhcp_servers(ctx):
         det["note"] = ("urządzenia biorą adres od tego serwera, który odpowie pierwszy. To zwykle błąd (np. drugi "
                        "router wpięty portem LAN), chyba że to celowa para zapasowa: ta sama podsieć i brama")
         return Result("L2", "Serwery DHCP", WARN, f"{n} {_pl(n, 'serwer', 'serwery', 'serwerów')}: {names}", det)
+    if pppoe:
+        return Result("L2", "Serwery DHCP", WARN, f"1 serwer: {names} · jest też PPPoE", det)
     return Result("L2", "Serwery DHCP", OK, f"1 serwer: {names}", det)
 
 
@@ -1959,6 +2025,75 @@ def find_routers6(ifname):
     return list(found.values())
 
 
+def dhcp6_probe(ifname, wait=3.0):
+    """Serwery DHCPv6: pytanie Solicit (jak każdy komputer), zbiera odpowiedzi Advertise. Bez Request – niczego nie bierze.
+    Odpowiedzi idą na port 546; czytane z karty (AF_PACKET), więc nie przeszkadza klient DHCPv6 systemu. (2026-12-19)"""
+    mac = bytes.fromhex(sysfs(f"/sys/class/net/{ifname}/address").replace(":", ""))
+    xid = os.urandom(3)
+    opts = (struct.pack("!HHHH", 1, 10, 3, 1) + mac                     # Client ID: DUID-LL z naszego MAC
+            + struct.pack("!HHH", 8, 2, 0)                              # czas oczekiwania
+            + struct.pack("!HH", 3, 12) + os.urandom(4) + bytes(8)       # IA_NA: prośba o adres
+            + struct.pack("!HHHH", 6, 4, 23, 24))                       # chcemy DNS i domenę
+    msg = b"\x01" + xid + opts
+    found = {}
+    idx = socket.if_nametoindex(ifname)
+    with socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(0x86DD)) as rx, \
+            socket.socket(socket.AF_INET6, socket.SOCK_DGRAM) as tx:
+        rx.bind((ifname, 0))
+        tx.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, ifname.encode())
+        tx.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            tx.bind(("::", 546))                    # serwery odpowiadają na port nadawcy (dnsmasq) albo na 546
+        except OSError:
+            tx.bind(("::", 0))                      # 546 zajęty przez klienta systemu – odpowiedź i tak widać na karcie
+        ports = {546, tx.getsockname()[1]}
+        t0, sent, nxt = time.monotonic(), 0, 0.0
+        while (left := wait - (time.monotonic() - t0)) > 0:
+            if sent < 2 and time.monotonic() - t0 >= nxt:
+                try:
+                    tx.sendto(msg, ("ff02::1:2", 547, 0, idx))
+                    sent, nxt = sent + 1, nxt + 1.0
+                except OSError:
+                    nxt += 0.3                                          # adres fe80 jeszcze nie gotowy – za chwilę
+            rx.settimeout(min(left, 0.2))
+            try:
+                fr = rx.recv(2048)
+            except (TimeoutError, OSError):
+                continue
+            if len(fr) < 66 or fr[20] != 17 or struct.unpack("!H", fr[56:58])[0] not in ports:
+                continue
+            p = fr[62:]
+            if p[0] != 2 or p[1:4] != xid:                              # tylko Advertise na nasze pytanie
+                continue
+            d = {"ip": socket.inet_ntop(socket.AF_INET6, fr[22:38]), "mac": fr[6:12].hex(":"), "dns": [], "offer": None}
+            i, sid = 4, ""
+            while i + 4 <= len(p):
+                t, n = struct.unpack("!HH", p[i:i + 4])
+                v = p[i + 4:i + 4 + n]
+                if t == 2:
+                    sid = v.hex()
+                elif t == 23:
+                    d["dns"] = [socket.inet_ntop(socket.AF_INET6, v[k:k + 16]) for k in range(0, len(v) - 15, 16)]
+                elif t == 3 and n >= 12:
+                    j = 12
+                    while j + 4 <= n:
+                        tt, nn = struct.unpack("!HH", v[j:j + 4])
+                        if tt == 5 and nn >= 16:
+                            d["offer"] = socket.inet_ntop(socket.AF_INET6, v[j + 4:j + 20])
+                        j += 4 + nn
+                i += 4 + n
+            found.setdefault((sid, d["mac"]), d)
+    for d in found.values():
+        d["vendor"] = oui_vendor(d["mac"])
+    return list(found.values())
+
+
+def dhcp6_text(d):
+    return " · ".join(x for x in (d["ip"], d.get("vendor") or d["mac"],
+                                  f"oferuje {d['offer']}" if d.get("offer") else "bez adresu (tylko DNS/ustawienia)",
+                                  ("DNS " + ", ".join(d["dns"])) if d["dns"] else "") if x)
+
+
 def addresses6(ifname):
     """Gotowe adresy publiczne IPv6 (bez lokalnych fe80 i prywatnych fc/fd)."""
     out = run(["ip", "-6", "-o", "addr", "show", "dev", ifname, "scope", "global"])[1]
@@ -2002,9 +2137,20 @@ def t_ipv6(ctx):
         return Result("L3", "IPv6", st, summary, {**det, "_short": short})
     if sysfs(f"/proc/sys/net/ipv6/conf/{ctx.ifname}/disable_ipv6", "0") == "1":
         return res(SKIP, "IPv6 wyłączone na testerze", "wyłączone\nna testerze")
-    routers = find_routers6(ctx.ifname)
+    with cf.ThreadPoolExecutor(1) as ex:               # DHCPv6 równolegle z nasłuchem ogłoszeń routerów
+        d6 = ex.submit(dhcp6_probe, ctx.ifname)
+        routers = find_routers6(ctx.ifname)
+        try:
+            dhcp6 = d6.result()
+        except OSError:
+            dhcp6 = []
     active = [r for r in routers if r["lifetime"]]
-    det = {}
+    det = {"dhcp6": [dhcp6_text(d) for d in dhcp6]} if dhcp6 else {}
+    if len(dhcp6) > 1:
+        det["dhcp6_note"] = (f"Odpowiada {len(dhcp6)} serwerów DHCPv6 – urządzenia wezmą ustawienia od tego, który odpowie "
+                             "pierwszy (jak dwa serwery DHCP w IPv4).")
+    elif dhcp6 and not routers:
+        det["dhcp6_note"] = "Jest serwer DHCPv6, ale żaden router nie ogłasza IPv6 – urządzenia zwykle go nie zapytają."
     if routers:
         det["v6_routers"] = "\n".join(
             f"{r['ip']} · {oui_vendor(r['mac']) if r['mac'] else 'MAC nieznany'}" + ("" if r["lifetime"] else " · nie prowadzi do internetu")
@@ -2020,8 +2166,10 @@ def t_ipv6(ctx):
     if not active and not addrs:
         if routers:
             return res(OK, "tylko w sieci lokalnej, internet po IPv4", "tylko lokalnie\ninternet: IPv4", **det)
-        return res(OK, "sieć bez IPv6 (tylko IPv4)", "sieć bez IPv6\ntylko IPv4\n(to nie błąd)",
-                   note="Żaden router nie ogłasza IPv6. To nie błąd: wszystko działa po IPv4.")
+        if len(dhcp6) > 1:
+            return res(WARN, f"sieć bez IPv6, ale {len(dhcp6)} serwery DHCPv6", f"bez IPv6, ale\n{len(dhcp6)} serwery\nDHCPv6!", **det)
+        return res(OK, "sieć bez IPv6 (tylko IPv4)", "sieć bez IPv6\ntylko IPv4\n(to nie błąd)" + ("\njest DHCPv6" if dhcp6 else ""),
+                   note="Żaden router nie ogłasza IPv6. To nie błąd: wszystko działa po IPv4.", **det)
     det["v6_addr"] = addrs
     if not addrs:
         dhcp6 = any(r["managed"] for r in active) and not any(r["slaac"] for r in active)
@@ -2057,6 +2205,10 @@ def t_ipv6(ctx):
             st = WARN
             notes.append("Duże pakiety IPv6 giną po drodze: część stron może się nie otwierać do końca.")
             short.append("duże pakiety ✗")
+    if len(dhcp6) > 1:
+        st = WARN
+        summary += f" · {len(dhcp6)} serwery DHCPv6"
+        short.append(f"{len(dhcp6)} DHCPv6!")
     if len(active) > 1:
         st = WARN
         summary += f" · {len(active)} routery"
@@ -2183,6 +2335,8 @@ def shorten(r):
                     L.append(", ".join(map(str, ids[i:i + 4])))
         elif n == "Serwery DHCP":
             srv = d.get("dhcp_servers") or []
+            if not srv and d.get("pppoe"):
+                return "brak DHCP\nłącze PPPoE\n" + str(d["pppoe"][0]).split(" · ")[0][:18] + "\n(logowanie\noperatora)"
             if not srv:
                 return ("adres z DHCP jest,\nale serwer nie\nodpowiada na sondę" if r.status == WARN
                         else "brak serwera")     # WARN: adres z DHCP jest, tylko sonda bez odpowiedzi
@@ -2201,6 +2355,8 @@ def shorten(r):
                     L += [s["server"], " " + who(s) + (" ←my" if s.get("ours") else "")]
             else:
                 L = [f"{len(srv)} {_pl(len(srv), 'serwer', 'serwery', 'serwerów')}!"] + [s["server"] for s in srv]
+            if d.get("pppoe"):
+                L = L[:4] + ["+ PPPoE!"]
         elif n == "Sąsiedzi (ARP)":
             hosts = d.get("hosts") or []
             nip = len({h.get("ip") for h in hosts})
