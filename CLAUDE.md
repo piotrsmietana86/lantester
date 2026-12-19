@@ -180,8 +180,8 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
   gdy każdy MAC z odpowiedzią IPv6 ma adres IPv4. Wynik zastępuje kafelek Adres IP. 10/8 w całości (4,5 h) pominięte. Sprawdzone w `ip netns`.
   **Inna adresacja przy działającym DHCP** (prośba Piotra 2026-12-19: u klienta tester dostał adres z DHCP, a na tym samym kablu były urządzenia ze
   stałymi adresami z innej sieci – lista Sąsiedzi ich nie pokazała): **S** (albo wiersz „Szukaj innych adresacji…”) na liście Sąsiedzi = `--discover-quick` –
-  to samo szukanie (bez własnej sieci testera, `own_nets`), ok. 22 s, ekran `DiscPage` (`quick`); wynik w `App.extra["inne_sieci"]` (gniazdo), na dole
-  listy sekcja „Inna adresacja” (fioletowa). Enter na takim urządzeniu = `adres.py --alias` (drugi adres w jego /24) i ping; adres zdejmowany po wyjściu
+  to samo szukanie (bez własnej sieci testera, `own_nets`), ok. 22 s, ekran `DiscPage` (`quick`); wynik w `App.extra["inne_sieci"]` (gniazdo), sekcja
+  „Inna adresacja” (fioletowa) zaraz pod problemami i nowymi urządzeniami (`rank` 4; prośba Piotra 2026-12-19, wcześniej na dole listy). Enter na takim urządzeniu = `adres.py --alias` (drugi adres w jego /24) i ping; adres zdejmowany po wyjściu
   z pingu, wypięciu kabla, zamknięciu i przy starcie aplikacji. Nasłuch bierze z ramek IPv4 tylko rozgłoszenia/multicast z adresów prywatnych –
   odpowiedź 1.1.1.1 na ping testera przychodzi od routera i router wyglądał na urządzenie z „inną adresacją” 1.1.1.0/24 (inspekcja 2026-12-19). Sprawdzone w `ip netns` (własna 10.20.30.x, znaleziona 192.168.5.20, ping z .249).
   Do zrobienia: „sieć zamknięta” na szaro zamiast czerwonych kafelków bramy/internetu.

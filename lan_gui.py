@@ -1474,7 +1474,7 @@ class NeighborsPage(ListPage):
         self.net, self.del_at, self.keep = None, (None, 0.0), None
 
     def entries(self):
-        """Wiersze: najpierw problemy (konflikt IP, inny MAC, brak stałego, nowe), potem wybrane, pozostałe ze skanu
+        """Wiersze: najpierw problemy (konflikt IP, inny MAC, brak stałego, nowe), inna adresacja, potem wybrane, pozostałe ze skanu
         po adresach, wpisane z ręki, „Wpisz adres”."""
         arp = self.app.results.get(ARP_IDX) or {}
         hosts = [dict(h) for h in (arp.get("details") or {}).get("hosts") or []]
@@ -1521,8 +1521,9 @@ class NeighborsPage(ListPage):
                         "sub": " · ".join(("✗ brak – stałe urządzenie" if x["stable"] else "brak od poprzedniej wizyty",
                                            f"ostatnio {spis.date_text(x.get('last'))}", x["mac"])),
                         "color": TILE_EDGE["UWAGA"] if x["stable"] else TILE_EDGE["POMINIĘTO"]})
+        # inna adresacja zaraz pod problemami i nowymi urządzeniami (prośba Piotra 2026-12-19; wcześniej na dole listy)
+        out += [{**x, "rank": 4} for x in self.other_entries()]
         out.sort(key=lambda x: x.get("rank", 9))    # sortowanie stabilne: w grupie zostaje kolejność adresów
-        out += self.other_entries()
         for m in self.app.manual:
             out.append({"key": "m" + m["addr"], "addr": m["addr"], "name": m["addr"], "right": m.get("status", ""),
                         "sub": " · ".join(x for x in ("wpisane ręcznie", m.get("text")) if x),
@@ -1586,9 +1587,9 @@ class NeighborsPage(ListPage):
         elif x.get("type"):
             t = "Start: wpisz adres"
         elif x.get("info"):
-            t = "Start: wyjaśnienie"
+            t = "Start: opis"
         elif x.get("v6"):
-            t = "Start: ping IPv6" if x.get("addr") else "Start: wyjaśnienie"
+            t = "Start: ping IPv6" if x.get("addr") else "Start: opis"
         elif x.get("own"):
             t = "to ten tester"
         else:
