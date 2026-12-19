@@ -616,6 +616,46 @@ class TopBar(QFrame):
         self.tick()
 
 
+# Przyciski nad klawiaturą (program klawiatury z system/klawiatura): kod z jądra + 8 = nativeScanCode w Qt.
+# L R X Y B A = F13–F18, Select = F21 (wstecz, jak Esc), Start = F22 (jak Enter) – decyzja Piotra 2026-12-19.
+PAD_KEYS = {191: "L", 192: "R", 193: "X", 194: "Y", 195: "B", 196: "A", 199: "SELECT", 200: "START"}
+KEY_BTN_QSS = "QPushButton { font-size:12px; padding:4px 12px; }" \
+              "QPushButton:disabled { color:#4a5561; border-color:#2d3743; }"
+
+
+class KeyButton(QPushButton):
+    """Przycisk w stopce ze znaczkiem przycisku nad klawiaturą; ten przycisk go naciska."""
+    PAD = "      "                                  # miejsce na znaczek
+
+    def __init__(self, key, text):
+        super().__init__(self.PAD + text)
+        self.key = key
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setStyleSheet(KEY_BTN_QSS)
+
+    def label(self, text):
+        self.setText(self.PAD + text)
+
+    def paintEvent(self, e):
+        super().paintEvent(e)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        h = 18
+        r = self.rect().adjusted(7, (self.height() - h) // 2, 0, 0)
+        r.setWidth(h)
+        r.setHeight(h)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(ACCENT if self.isEnabled() else "#4a5561"))
+        p.drawRoundedRect(r, 4, 4)
+        f = QFont(self.font())
+        f.setBold(True)
+        f.setPixelSize(12)
+        p.setFont(f)
+        p.setPen(QColor("#0d1117"))
+        p.drawText(r, Qt.AlignmentFlag.AlignCenter, self.key)
+        p.end()
+
+
 class Footer(QFrame):
     def __init__(self, text):
         super().__init__()
@@ -625,7 +665,23 @@ class Footer(QFrame):
         lay.setContentsMargins(14, 0, 14, 0)
         lab = QLabel(text)
         lab.setStyleSheet(f"font-family:'{MONO}'; font-size:11px; color:{MUTED};")
-        lay.addWidget(lab)
+        lay.addWidget(lab, 1)
+        self.keys = []
+
+    def set_keys(self, keys):
+        """Przyciski (litera, napis, funkcja) po prawej; bez nich stopka jest niska."""
+        for b in self.keys:
+            b.hide()
+            b.deleteLater()
+        self.keys = []
+        for k, text, cb in keys:
+            b = KeyButton(k, text)
+            b.clicked.connect(lambda _=False, cb=cb: cb())
+            self.layout().addWidget(b)
+            b.show()
+            self.keys.append(b)
+        self.layout().setContentsMargins(14 if not keys else 10, 0, 14 if not keys else 10, 0)
+        self.setFixedHeight(40 if keys else 28)
 
 
 def page(*widgets, stretch_index=None):
@@ -650,13 +706,16 @@ def button_footer(hint, *buttons):
     lab = QLabel(hint)
     lab.setStyleSheet(f"font-family:'{MONO}'; font-size:11px; color:{MUTED};")
     fl.addWidget(lab, 1)
+    lab.setVisible(bool(hint))
     res = []
     for text, cb in buttons:
-        b = QPushButton(text)
+        if text[1:2] == "|":                           # „L|Ping” = przycisk nad klawiaturą L
+            b = KeyButton(text[0], text[2:])
+        else:
+            b = QPushButton(text)
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            b.setStyleSheet(KEY_BTN_QSS)
         b.clicked.connect(lambda _=False, cb=cb: cb())
-        b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        b.setStyleSheet("QPushButton { font-size:12px; padding:4px 12px; }"
-                        f"QPushButton:disabled {{ color:#4a5561; border-color:{LINE}; }}")
         fl.addWidget(b)
         res.append(b)
     return foot, res
@@ -812,6 +871,7 @@ class HomePage(QWidget):
             "R: LAN  B: PIN\nW: wyślij", ("Ping (P)", app.open_ping), ("Prędkość (T)", app.open_speed),
             ("Nagraj (N)", app.open_record), ("Zapisz (S)", app.save_socket), ("Gniazda (G)", app.open_sockets))
         self.save_btn.setEnabled(False)
+        foot.hide()                                       # ekran główny bez stopki – skróty literami działają dalej
         lay.addWidget(foot)
 
 
@@ -905,22 +965,19 @@ class ResultsPage(QWidget):
         fl = QHBoxLayout(foot)
         fl.setContentsMargins(10, 4, 10, 4)
         fl.setSpacing(8)
-        hint = QLabel("Enter: szczegóły")
+        hint = QLabel("Start: szczegóły")
         hint.setStyleSheet(f"font-family:'{MONO}'; font-size:11px; color:{MUTED};")
         fl.addWidget(hint, 1)
-        self.save_btn = QPushButton("Zapisz (S)")
-        self.save_btn.clicked.connect(app.save_report)
-        self.again_btn = QPushButton("Powtórz (R)")
-        self.again_btn.clicked.connect(lambda: app.start_test(app.kind))
-        self.blink_btn = QPushButton("Mrugaj (M)")
+        # ping i prędkość są w szczegółach Bramy i Internetu (decyzja Piotra 2026-12-19)
+        self.sockets_btn = KeyButton("L", "Gniazda")
+        self.sockets_btn.clicked.connect(app.open_sockets)
+        self.blink_btn = KeyButton("X", "Mrugaj")
         self.blink_btn.clicked.connect(app.start_blink)
-        self.ping_btn = QPushButton("Ping (P)")
-        self.ping_btn.clicked.connect(app.open_ping)
-        self.speed_btn = QPushButton("Prędkość (T)")
-        self.speed_btn.clicked.connect(app.open_speed)
-        for b in (self.ping_btn, self.speed_btn, self.blink_btn, self.save_btn, self.again_btn):
-            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            b.setStyleSheet("font-size:12px; padding:4px 12px;")
+        self.save_btn = KeyButton("Y", "Zapisz")
+        self.save_btn.clicked.connect(app.save_report)
+        self.again_btn = KeyButton("A", "Powtórz")
+        self.again_btn.clicked.connect(lambda: app.start_test(app.kind))
+        for b in (self.sockets_btn, self.blink_btn, self.save_btn, self.again_btn):
             fl.addWidget(b)
         lay.addWidget(foot)
         self.tiles, self._plan = [], []
@@ -992,12 +1049,13 @@ class DetailPage(QWidget):
         self.scroll.setWidgetResizable(True)
         touch_scroll(self.scroll)
         lay.addWidget(self.scroll, 1)
-        self.foot = Footer("↑↓ przewijanie   ← / Esc: kafelki")
+        self.foot = Footer("↑↓ przewijanie   ← / Select: kafelki")
         lay.addWidget(self.foot)
 
     def show_result(self, layer, name, r, back=None, hint=None, header=None):
         self.back_cb = back or self.app.go_results
-        self.foot.findChild(QLabel).setText(hint or "↑↓ przewijanie   ← / Esc: kafelki")
+        self.foot.findChild(QLabel).setText(hint or "↑↓ przewijanie   ← / Select: kafelki")
+        self.foot.set_keys([])                       # przyciski ustawia wołający (open_detail)
         self.bar.title.setText(name)
         while self.hl.count():
             w = self.hl.takeAt(0).widget()
@@ -1246,7 +1304,7 @@ class SocketsPage(ListPage):
         super().__init__(app, "Gniazda")
         self.foot.hide()
         foot, (self.note_btn, self.pdf_btn, self.send_btn) = button_footer(
-            "Enter: szczegóły", ("Uwagi (U)", app.ask_note), ("Raport PDF (P)", app.ask_report), ("Wyślij na GitHub (W)", app.send_sockets))
+            "Start: szczegóły", ("L|Uwagi", app.ask_note), ("R|Raport PDF", app.ask_report), ("X|Wyślij na GitHub", app.send_sockets))
         self.layout().addWidget(foot)
 
     def show_records(self, recs):
@@ -1282,8 +1340,8 @@ class TargetsPage(ListPage):
         super().__init__(app, "Wybrane urządzenia")
         self.foot.hide()
         foot, (self.add_btn, self.del_btn, self.on_btn, self.test_btn) = button_footer(
-            "Enter: zmień", ("Dodaj (D)", lambda: self.edit(None)), ("Usuń (U)", self.remove),
-            ("Wł./wył. (spacja)", self.toggle), ("Sprawdź (R)", self.check))
+            "Start: zmień", ("L|Dodaj", lambda: self.edit(None)), ("R|Usuń", self.remove),
+            ("X|Wł./wył.", self.toggle), ("A|Sprawdź", self.check))
         self.layout().addWidget(foot)
         self.res, self.busy, self.del_at, self.net = {}, False, (None, 0.0), None
 
@@ -1406,8 +1464,8 @@ class NeighborsPage(ListPage):
         self.back_cb = app.go_results
         self.foot.hide()
         foot, (self.add_btn, *_) = button_footer(
-            "Enter: ping", ("Dodaj/usuń (D)", self.pick), ("Wpisz (W)", self.type_addr), ("Wybrane (C)", app.open_targets),
-            ("Szukaj (S)", app.start_quick))
+            "Start: ping", ("L|Dodaj/usuń", self.pick), ("R|Wpisz", self.type_addr), ("X|Wybrane", app.open_targets),
+            ("Y|Szukaj", app.start_quick))
         self.layout().addWidget(foot)
         self.hint = foot.findChild(QLabel)           # podpowiedź zależy od zaznaczonego wiersza
         self.net, self.del_at, self.keep = None, (None, 0.0), None
@@ -1504,13 +1562,13 @@ class NeighborsPage(ListPage):
             return
         x = self.payloads[self.current()]
         if x.get("search"):
-            t = "Enter: szukaj"
+            t = "Start: szukaj"
         elif x.get("type"):
-            t = "Enter: wpisz adres"
+            t = "Start: wpisz adres"
         elif x.get("info"):
-            t = "Enter: wyjaśnienie"
+            t = "Start: wyjaśnienie"
         elif x.get("v6"):
-            t = "Enter: ping IPv6" if x.get("addr") else "Enter: wyjaśnienie"
+            t = "Start: ping IPv6" if x.get("addr") else "Start: wyjaśnienie"
         elif x.get("own"):
             t = "to ten tester"
         else:
@@ -1518,7 +1576,7 @@ class NeighborsPage(ListPage):
                 ping = x.get("other") or cele.parse(x.get("addr") or "")["kind"] == "ping"
             except ValueError:
                 ping = True
-            t = "Enter: ping" if ping else "Enter: sprawdź"
+            t = "Start: ping" if ping else "Start: sprawdź"
         self.hint.setText(t)
 
     def move(self, dy):
@@ -1553,7 +1611,7 @@ class NeighborsPage(ListPage):
         elif x.get("search"):
             self.app.start_quick()
         elif x.get("info"):
-            self.app.show_overlay("Urządzenia z inną adresacją niż tester.\nEnter na urządzeniu = ping\n(tester dokłada na chwilę adres w jego sieci;\n"
+            self.app.show_overlay("Urządzenia z inną adresacją niż tester.\nStart na urządzeniu = ping\n(tester dokłada na chwilę adres w jego sieci;\n"
                                   "„tylko IPv6” = ping po adresie IPv6)", 5000)
         elif x.get("v6") and x.get("addr"):
             self.app.open_ping({"addr": x["addr"], "name": f"{x['name']} (IPv6)"})
@@ -1692,7 +1750,7 @@ class NamePage(QWidget):
         box.addWidget(self.note)
         box.addStretch()
         lay.addLayout(box, 1)
-        foot, _ = button_footer("Enter: zapisz  Esc: rezygnuj", ("Zapisz", app.name_entered))
+        foot, _ = button_footer("Start: zapisz  Select: rezygnuj", ("Zapisz", app.name_entered))
         lay.addWidget(foot)
 
     def ask(self, info, name, note=""):
@@ -1731,7 +1789,7 @@ class FormPage(QWidget):
             self.rows.append((lab, ed))
         box.addStretch()
         lay.addLayout(box, 1)
-        foot, (self.ok_btn,) = button_footer("Enter: dalej  Esc: rezygnuj", ("", self.submit))
+        foot, (self.ok_btn,) = button_footer("Start: dalej  Select: rezygnuj", ("", self.submit))
         lay.addWidget(foot)
         self.on_ok = self.on_cancel = self.on_type = None
         self.secret = False
@@ -1863,6 +1921,9 @@ class PingPage(QWidget):
         super().__init__()
         self.app, self.proc, self.buf, self.stats = app, None, b"", None
         self.dev = None                           # {"addr", "name"}: ping jednego urządzenia z listy sąsiadów
+        # bez dev mierzone są zawsze brama i internet; view = co widać: "gw", "net" albo "both";
+        # solo = widok, z którym ping otwarto ze szczegółów (X przełącza solo ↔ oba, pomiar trwa dalej)
+        self.view, self.solo = "both", None
         self.reported = None                      # trwająca przerwa, o której początku już jest wpis w dzienniku
         self.setObjectName("page")
         lay = QVBoxLayout(self)
@@ -1885,26 +1946,41 @@ class PingPage(QWidget):
         self.list.setAlignment(Qt.AlignmentFlag.AlignTop)
         self.list.setFixedHeight(86)
         lay.addWidget(self.list)
-        foot, (self.list_btn, self.zoom_btn, self.save_btn, self.run_btn) = button_footer(
-            "Esc: koniec", ("Przerwy (Enter)", self.show_outages), ("Ost. 5 min (Z)", self.zoom),
-            ("Zapisz (S)", app.save_socket), ("Zakończ (R)", self.toggle))
+        foot, (self.list_btn, self.zoom_btn, self.both_btn, self.save_btn, self.run_btn) = button_footer(
+            "", ("L|Przerwy", self.show_outages), ("R|5 min", self.zoom),
+            ("X|Oba pingi", self.toggle_view), ("Y|Zapisz", app.save_socket), ("A|Zakończ", self.toggle))
         lay.addWidget(foot)
 
     def running(self):
         return self.proc is not None
+
+    def set_view(self, view, solo=None):
+        """Co widać; pomiar bramy i internetu idzie zawsze razem, więc przełączenie nie gubi historii."""
+        self.view, self.solo = (view, solo) if not self.dev else ("gw", None)
+        self.gw.setVisible(self.view != "net")
+        self.net.setVisible(self.view != "gw" and not self.dev)
+        self.bar.title.setText("Ping · " + self.dev["name"] if self.dev else
+                               {"gw": "Ping · brama", "net": "Ping · internet"}.get(self.view, "Długi ping"))
+        self.both_btn.setVisible(bool(self.solo))
+        if self.solo:
+            self.both_btn.label("Oba pingi" if self.view == self.solo else
+                                "Tylko brama" if self.solo == "gw" else "Tylko internet")
+        self.refresh()
+
+    def toggle_view(self):
+        if self.solo:
+            self.set_view(self.solo if self.view == "both" else "both", self.solo)
 
     def start(self, dev=None):
         if self.proc:
             return
         self.dev = dev
         self.stats, self.buf, self.reported = dlugi_ping.Stats(bool(dev)), b"", None
-        self.bar.title.setText("Ping · " + dev["name"] if dev else "Długi ping")
         self.gw.name = "Ping" if dev else "Brama"
-        self.net.setVisible(not dev)
         self.save_btn.setVisible(not dev)
         for ch, tr in ((self.gw, self.stats.gw), (self.net, self.stats.net)):
             ch.track, ch.whole, ch.target = tr, True, ""
-        self.zoom_btn.setText("Ost. 5 min (Z)")
+        self.zoom_btn.label("5 min")
         self.error = ""
         p = self.proc = QProcess(self)
         p.readyReadStandardOutput.connect(self.on_output)
@@ -2013,7 +2089,7 @@ class PingPage(QWidget):
         last = list(reversed(st.outages))
         rows = [self.outage_text(o) for o in last[:4 if len(last) <= 4 else 3]]
         if len(last) > 4:
-            rows.append(f"… i {n - 3} wcześniejszych (Enter)")
+            rows.append(f"… i {n - 3} wcześniejszych (L)")
         if not rows:
             rows = ["Tu pojawią się przerwy: od 2 sekund bez odpowiedzi."] if not cur else []
             if self.dev and st.n >= 3 and not st.gw.ok and not cur:
@@ -2021,7 +2097,7 @@ class PingPage(QWidget):
         self.list.setText("\n".join(rows))
         self.list_btn.setEnabled(bool(last))
         self.save_btn.setEnabled(not self.proc and self.app.can_save_socket())
-        self.run_btn.setText("Zakończ (R)" if self.proc else "Od nowa (R)")
+        self.run_btn.label("Zakończ" if self.proc else "Od nowa")
         self.gw.update()
         self.net.update()
 
@@ -2033,14 +2109,14 @@ class PingPage(QWidget):
     def zoom(self):
         whole = not self.gw.whole
         self.gw.whole = self.net.whole = whole
-        self.zoom_btn.setText("Ost. 5 min (Z)" if whole else "Całość (Z)")
+        self.zoom_btn.label("5 min" if whole else "Całość")
         self.refresh()
 
     def toggle(self):
         if self.proc:
             self.stop()
         else:
-            self.app.open_ping(self.dev)
+            self.app.open_ping(self.dev, self.view, self.solo)
 
     def back(self):
         if self.proc:
@@ -2134,8 +2210,11 @@ class SpeedPage(QWidget):
         self.text.setStyleSheet("font-size:13px; padding:4px 12px;")
         self.text.setFixedHeight(96)
         lay.addWidget(self.text)
-        foot, self.btns = button_footer("Esc: koniec / wstecz", ("Internet (1)", lambda: self.start("internet")),
-                                        ("Sieć lokalna (2)", lambda: self.start("lan")), ("Zapisz (S)", app.save_socket))
+        # fixed = pomiar otwarty ze szczegółów Bramy (sieć lokalna) albo Internetu – bez wyboru, A powtarza
+        self.fixed = None
+        foot, self.btns = button_footer("Select: koniec / wstecz", ("L|Internet", lambda: self.start("internet")),
+                                        ("R|Sieć lokalna", lambda: self.start("lan")), ("Y|Zapisz", app.save_socket),
+                                        ("A|Zmierz ponownie", lambda: self.start(self.fixed or self.mode)))
         lay.addWidget(foot)
         self.refresh()
 
@@ -2265,7 +2344,7 @@ class SpeedPage(QWidget):
                 x["mbps"] < self.info["link"] * 0.94 * 0.9 for x in self.res.values())
             text, bg = f"{what}: gotowe", TILE_BG["UWAGA" if slow else "OK"]
         else:
-            text, bg = "Wybierz pomiar: 1 albo 2", PANEL2
+            text, bg = "Wybierz pomiar: L albo R" if not self.fixed else f"{what}: Zmierz (A)", PANEL2
         self.state.setText(text)
         self.state.setStyleSheet(f"background:{bg}; font-size:15px; font-weight:600; padding-left:10px;")
         if self.res:
@@ -2273,13 +2352,17 @@ class SpeedPage(QWidget):
         elif self.error:
             self.text.setText(self.error)
         elif not self.proc:
-            self.text.setText("1  Internet: ok. 20 s, zużywa do ok. 1–2 GB danych na szybkim łączu.\n"
-                              "2  Sieć lokalna: na drugim komputerze uruchom „iperf3 -s”,\n"
+            self.text.setText("L  Internet: ok. 20 s, zużywa do ok. 1–2 GB danych na szybkim łączu.\n"
+                              "R  Sieć lokalna: na drugim komputerze uruchom „iperf3 -s”,\n"
                               "    tester sam go znajdzie. Sprawdza kabel, gniazdo i switche.")
         else:
             self.text.setText("")
         for b in self.btns[:2]:
             b.setEnabled(not self.proc)
+            b.setVisible(not self.fixed)
+        self.btns[3].setVisible(bool(self.fixed))
+        self.btns[3].setEnabled(not self.proc)
+        self.bar.title.setText({"internet": "Prędkość · internet", "lan": "Prędkość · sieć lokalna"}.get(self.fixed, "Prędkość"))
         self.btns[2].setEnabled(not self.proc and bool(self.res) and self.app.can_save_socket())
         self.chart.update()
 
@@ -2341,7 +2424,7 @@ class RecordPage(QWidget):
         self.text.setStyleSheet("font-size:13px; padding:4px 12px;")
         self.text.setFixedHeight(96)
         lay.addWidget(self.text)
-        foot, self.btns = button_footer("Esc: koniec / wstecz", ("Nagrywaj (R)", self.toggle), ("Nagrania (L)", app.open_recordings))
+        foot, self.btns = button_footer("Select: koniec / wstecz", ("A|Nagrywaj", self.toggle), ("L|Nagrania", app.open_recordings))
         lay.addWidget(foot)
         self.refresh()
 
@@ -2428,12 +2511,12 @@ class RecordPage(QWidget):
             text, bg = "Gotowe do nagrywania", PANEL2
         self.state.setText(text)
         self.state.setStyleSheet(f"background:{bg}; font-size:15px; font-weight:600; padding-left:10px;")
-        self.text.setText(self.error or (record_comment(r) if r else "Esc albo R kończy nagrywanie. Ekran może zgasnąć, nagrywanie trwa dalej.\n"
+        self.text.setText(self.error or (record_comment(r) if r else "Select albo A kończy nagrywanie. Ekran może zgasnąć, nagrywanie trwa dalej.\n"
                           "Największy plik: 1 GB." if self.proc else
                           "Zapisuje cały ruch z kabla do pliku, który otwiera Wireshark.\n"
                           "Możesz zacząć przed wpięciem kabla – złapie wtedy także przydział adresu.\n"
                           "Plik zostaje na testerze; na pendrive przegrasz go z listy nagrań (L)."))
-        self.btns[0].setText("Zatrzymaj (R)" if self.proc else "Nagrywaj (R)")
+        self.btns[0].label("Zatrzymaj" if self.proc else "Nagrywaj")
         self.btns[0].setEnabled(not self.closing or not self.proc)
         self.btns[1].setEnabled(not self.proc)
 
@@ -2451,7 +2534,7 @@ class RecordingsPage(ListPage):
         super().__init__(app, "Nagrania")
         self.foot.hide()
         self.back_cb = app.back_to_record
-        foot, self.btns = button_footer("Enter: szczegóły  Esc: wstecz", ("Na pendrive (K)", self.copy), ("Usuń (U)", self.remove))
+        foot, self.btns = button_footer("Start: szczegóły  Select: wstecz", ("L|Na pendrive", self.copy), ("R|Usuń", self.remove))
         self.layout().addWidget(foot)
         self.busy, self.ask = False, (None, 0.0)
 
@@ -2532,7 +2615,7 @@ class PasswordPage(QWidget):
         box.addWidget(self.note)
         box.addStretch()
         lay.addLayout(box, 1)
-        lay.addWidget(Footer("Enter: połącz i testuj · Tab albo „Pokaż”: hasło widoczne · Esc: wstecz"))
+        lay.addWidget(Footer("Start: połącz i testuj · Tab albo „Pokaż”: hasło widoczne · Select: wstecz"))
 
     def ask(self, net):
         self.label.setText(f"Sieć: <b>{html.escape(net['ssid'])}</b> · {net['security']}<br>"
@@ -2593,7 +2676,7 @@ class TdrPage(QWidget):
             self.rows.append((fr, labs))
         body.addStretch()
         lay.addLayout(body, 1)
-        foot, _ = button_footer("Esc: wstecz", ("Zmierz ponownie (K)", app.start_tdr))
+        foot, _ = button_footer("Select: wstecz", ("A|Zmierz ponownie", app.start_tdr))
         lay.addWidget(foot)
 
     def show_result(self, r):
@@ -2643,7 +2726,7 @@ class DiscPage(QWidget):
         body.insertWidget(2, self.prog)
         body.addStretch()
         lay.addLayout(body, 1)
-        foot, _ = button_footer("Esc: przerwij (znalezione zostają)", ("Przerwij (Esc)", app.stop_discover))
+        foot, _ = button_footer("Select: przerwij (znalezione zostają)", ("Przerwij (Select)", app.stop_discover))
         lay.addWidget(foot)
 
     quick = False                          # S z listy Sąsiedzi (inna adresacja) zamiast etapu C
@@ -2658,10 +2741,10 @@ class DiscPage(QWidget):
         self.labs[2].setText(f"Znaleziono: {n} {'urządzenie' if n == 1 else 'urządzenia' if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14 else 'urządzeń'}"
                              + (f"\nSieci: {nets}" if nets else ""))
         self.labs[3].setText("Zapytania ARP z 0.0.0.0 o ok. 14 tys. typowych adresów, ping IPv6, mDNS, BACnet – ok. 30 s. Własna sieć "
-                             "testera pominięta (jest na liście). Esc przerywa – wynik to, co znaleziono do tej pory."
+                             "testera pominięta (jest na liście). Select przerywa – wynik to, co znaleziono do tej pory."
                              if self.quick else
                              "Zapytania ARP z 0.0.0.0 – tester nie zajmuje żadnego adresu. Całość ok. 25 min; kończy sama, gdy każde "
-                             "urządzenie z odpowiedzią IPv6 ma już adres IPv4. Esc przerywa – wynik to, co znaleziono do tej pory.")
+                             "urządzenie z odpowiedzią IPv6 ma już adres IPv4. Select przerywa – wynik to, co znaleziono do tej pory.")
 
 
 TDR_ROUNDS_GUI = 5                         # tyle pomiarów robi silnik (lan_autotest.TDR_ROUNDS)
@@ -2711,7 +2794,7 @@ class App(QMainWindow):
             ("1", "Skan sieci", "sieci w pobliżu, kanały,\nzabezpieczenia · połącz i testuj", self.start_wifi_scan),
             ("2", "Autotest", "bieżące połączenie Wi-Fi:\nradio + L2–L4",
              lambda: self.when_wifi_ready(True, lambda: self.start_test("wifi")))),
-            "1–2 lub dotyk · Esc: wstecz")
+            "1–2 lub dotyk · Select: wstecz")
         self.list_page = ListPage(self, "")
         self.pw_page = PasswordPage(self)
         self.name_page, self.sockets_page = NamePage(self), SocketsPage(self)
@@ -2967,8 +3050,7 @@ class App(QMainWindow):
             self.kind, self.plan, self.results, self.done_s = "lan", sv["plan"], sv["results"], sv["done_s"]
             rp.bar.title.setText("LAN")
             rp.blink_btn.setVisible(True)
-            rp.ping_btn.setVisible(True)
-            rp.speed_btn.setVisible(True)
+            rp.sockets_btn.setVisible(True)
             rp.set_rows([], {})
             rp.set_rows(self.plan, self.results)
             self.update_state()
@@ -3375,7 +3457,7 @@ class App(QMainWindow):
                 subprocess.Popen(["systemctl", "poweroff"])
             return
         self.show_overlay(("Wyłączam tester" if self.manual_off else "Bateria prawie pusta\nwyłączam system")
-                          + f" za {self.shutdown_left} s  ·  Esc: anuluj", 0, danger=True)
+                          + f" za {self.shutdown_left} s  ·  Select: anuluj", 0, danger=True)
         self.shutdown_left -= 1
 
     def power_off(self):
@@ -3435,14 +3517,22 @@ class App(QMainWindow):
             self.neighbors_page.keep = None
             self.neighbors_page.back_here()
             return
+        keys = []
         if self.kind == "lan" and name == "Adres IP":
-            hint = ("↑↓ przewijanie   A: ustaw adres   C: szukaj dalej   Esc: kafelki" if not (r.get("details") or {}).get("ip")
-                    else "↑↓ przewijanie   A: stały adres   Esc: kafelki")
-            self.detail.show_result(layer, name, r, hint=hint)
+            no_ip = not (r.get("details") or {}).get("ip")
+            keys = [("L", "Ustaw adres" if no_ip else "Stały adres", lambda: self.ask_static(self.results.get(self.last_idx)))]
+            if no_ip:
+                keys.append(("R", "Szukaj dalej", self.start_discover))
         elif self.kind == "lan" and name == "Serwery DHCP" and self.no_ipv4():
-            self.detail.show_result(layer, name, r, hint="↑↓ przewijanie   C: szukaj urządzeń dalej   Esc: kafelki")
-        else:
-            self.detail.show_result(layer, name, r)
+            keys = [("R", "Szukaj urządzeń dalej", self.start_discover)]
+        elif self.kind == "lan" and name == "Brama":          # ping i prędkość rozbite na Bramę i Internet (Piotr 2026-12-19)
+            keys = [("L", "Ping bramy", lambda: self.open_ping(None, "gw", "gw")),
+                    ("R", "Prędkość w sieci lokalnej", lambda: self.open_speed("lan"))]
+        elif self.kind == "lan" and name == "Internet":
+            keys = [("L", "Ping internetu", lambda: self.open_ping(None, "net", "net")),
+                    ("R", "Prędkość internetu", lambda: self.open_speed("internet"))]
+        self.detail.show_result(layer, name, r, hint="↑↓ przewijanie   Select: kafelki" if keys else None)
+        self.detail.foot.set_keys(keys)
         self.stack.setCurrentWidget(self.detail)
 
     # --- stały adres (sieć bez DHCP, np. same kamery)
@@ -3562,8 +3652,7 @@ class App(QMainWindow):
         self.targets_locked = kind == "lan" and sejf.locked()
         self.results_page.bar.title.setText("LAN" if kind == "lan" else "Wi-Fi")
         self.results_page.blink_btn.setVisible(kind == "lan")
-        self.results_page.ping_btn.setVisible(kind == "lan")
-        self.results_page.speed_btn.setVisible(kind == "lan")
+        self.results_page.sockets_btn.setVisible(kind == "lan")
         self.results_page.blink_btn.setEnabled(False)
         self.plan, self.results, self.buf, self.done_s = [], {}, "", None
         self.results_page.set_rows([], {})
@@ -3774,14 +3863,20 @@ class App(QMainWindow):
             return False
         return True
 
-    def open_speed(self):
-        """Tylko otwiera stronę – pomiar zużywa dużo danych, więc rusza dopiero po wybraniu."""
+    def open_speed(self, mode=None):
+        """Bez trybu (klawisz T) tylko otwiera stronę z wyborem – pomiar zużywa dużo danych. Z trybem (przycisk w szczegółach
+        Bramy albo Internetu) od razu mierzy: to już był wybór."""
         if not self._can_measure():
             return
         self.ping_back = self.stack.currentWidget()
-        self.speed_page.refresh()
-        self.stack.setCurrentWidget(self.speed_page)
-        self.speed_page.setFocus()
+        sp = self.speed_page
+        if not sp.running():
+            sp.fixed = mode
+        sp.refresh()
+        self.stack.setCurrentWidget(sp)
+        sp.setFocus()
+        if mode and not sp.running():
+            sp.start(mode)
 
     def open_record(self):
         if not self._can_measure() or not self.need_pin(self.open_record):
@@ -3814,11 +3909,12 @@ class App(QMainWindow):
                 "rec_kinds": "\n".join(f"{k:<24}{fmt_count(c):>10}  {fmt_size(b):>9}" for k, c, b in r["kinds"]),
                 "rec_devs": "\n".join(f"{d['ip']:<16}{d['mac']:<19}{fmt_count(d['packets']):>9}  {d['vendor']}" for d in r["devices"])})
         self.detail.show_result("L2", "Nagranie", {"status": record_status(r), "details": det}, back=self.back_to_recordings,
-                                hint="↑↓ przewijanie   ← / Esc: lista nagrań", header=r["time"])
+                                hint="↑↓ przewijanie   ← / Select: lista nagrań", header=r["time"])
         self.stack.setCurrentWidget(self.detail)
 
-    def open_ping(self, dev=None):
-        """Nowy pomiar; wraca się tam, skąd był uruchomiony. dev = jedno urządzenie zamiast bramy i internetu."""
+    def open_ping(self, dev=None, view="both", solo=None):
+        """Nowy pomiar; wraca się tam, skąd był uruchomiony. dev = jedno urządzenie zamiast bramy i internetu;
+        view/solo = ping bramy albo internetu ze szczegółów kafelka (mierzone są oba, widać jeden)."""
         if not self._can_measure():
             return
         if not self.link_up:
@@ -3827,7 +3923,11 @@ class App(QMainWindow):
         cur = self.stack.currentWidget()
         if cur is not self.ping_page:
             self.ping_back = cur
+        if self.ping_page.running() and bool(self.ping_page.dev) != bool(dev):
+            self.show_overlay("Trwa inny ping\nzakończ go najpierw", 2500)
+            return
         self.ping_page.start(dev)
+        self.ping_page.set_view(view, solo)
         self.stack.setCurrentWidget(self.ping_page)
         self.ping_page.setFocus()
 
@@ -3838,6 +3938,8 @@ class App(QMainWindow):
             self.neighbors_page.back_here()
         elif self.ping_back is self.results_page:
             self.go_results()
+        elif self.ping_back is self.detail:              # ping / prędkość ze szczegółów Bramy albo Internetu
+            self.stack.setCurrentWidget(self.detail)
         else:
             self.go_home()
 
@@ -3846,7 +3948,7 @@ class App(QMainWindow):
         more = [f"(starszych, niepokazanych: {st.outages_n - len(rows)})"] if st.outages_n > len(rows) else []
         self.detail.show_result("L3", "Przerwy", {"status": st.level(), "details": {"outages": "\n".join(rows + more)}},
                                 back=lambda: self.stack.setCurrentWidget(self.ping_page),
-                                hint="↑↓ przewijanie   ← / Esc: wykres",
+                                hint="↑↓ przewijanie   ← / Select: wykres",
                                 header=f"od {time.strftime('%H:%M', time.localtime(st.start))} · {fmt_long(st.n)} pomiaru · "
                                        f"przerwy razem {fmt_long(st.outage_s)}")
         self.stack.setCurrentWidget(self.detail)
@@ -3935,7 +4037,7 @@ class App(QMainWindow):
         if outs:
             det["outages"] = "\n".join(f"{o['start'][11:]}  {fmt_long(o['seconds']):<12}{o['cause']}" for o in outs[::-1])
         self.detail.show_result("L0", r["name"], {"status": r["status"], "details": det},
-                                back=self.back_to_sockets, hint="↑↓ przewijanie   ← / Esc: lista gniazd",
+                                back=self.back_to_sockets, hint="↑↓ przewijanie   ← / Select: lista gniazd",
                                 header=" · ".join(x for x in (r["time"][:16], r["switch"], r["port"]) if x))
         self.stack.setCurrentWidget(self.detail)
 
@@ -3972,7 +4074,7 @@ class App(QMainWindow):
                     self.update_home()
             self.pin_work("Otwieram…", lambda: sejf.unlock(pin), done)
         self.form_page.ask("Podaj PIN", "PIN otwiera zapisane gniazda, nagrania i raporty.<br>"
-                           "Bez PIN-u (<b>Esc</b>) testy działają, ale wyniku nie da się zapisać.",
+                           "Bez PIN-u (<b>Select</b>) testy działają, ale wyniku nie da się zapisać.",
                            [("PIN:", "", 64)], "Otwórz", ok, leave, secret=True)
         self.stack.setCurrentWidget(self.form_page)
         self.form_page.focus()
@@ -4408,7 +4510,7 @@ class App(QMainWindow):
             if nets:
                 txt = f"Inna adresacja: {len(nets)} {'sieć' if len(nets) == 1 else 'sieci'}, {n} urz.\nsą na liście na dole"
             elif n6:
-                txt = f"Innej adresacji nie znaleziono\n{n6} urz. odpowiada tylko po IPv6\n– na dole listy, Enter = ping IPv6"
+                txt = f"Innej adresacji nie znaleziono\n{n6} urz. odpowiada tylko po IPv6\n– na dole listy, Start = ping IPv6"
             else:
                 txt = "Nie znaleziono urządzeń\nz inną adresacją"
             self.show_overlay(txt, 3500)
@@ -4487,28 +4589,28 @@ class App(QMainWindow):
             if self.bl_ok is False:
                 self.bl_ok, self.bl_fail = None, 0         # spróbuj jeszcze raz
             items = [{"title": "Jasność podstawowa", "right": f"{st['bright']}%", "color": ACCENT,
-                      "sub": "zwykła jasność ekranu · ←→ lub Enter: zmień", "payload": {"key": "bright"}},
+                      "sub": "zwykła jasność ekranu · ←→ lub Start: zmień", "payload": {"key": "bright"}},
                      {"title": "Jasność oszczędna", "right": f"{st['eco_bright']}%", "color": ACCENT,
-                      "sub": "przygaszony ekran (pokaz 2 s) · ←→ lub Enter: zmień", "payload": {"key": "eco_bright"}},
+                      "sub": "przygaszony ekran (pokaz 2 s) · ←→ lub Start: zmień", "payload": {"key": "eco_bright"}},
                      {"title": "Przejście w tryb oszczędny", "right": dark_text(st["eco_s"]), "color": ACCENT,
                       "sub": f"po tym czasie bez dotykania; {bat}", "payload": {"key": "eco_s"}},
                      {"title": "Wygaszanie ekranu", "right": dark_text(st["dark_s"]), "color": ACCENT,
                       "sub": f"podświetlenie całkiem wyłączone; {bat}", "payload": {"key": "dark_s"}}]
             summary = ("Dotyk albo klawisz przywraca jasność podstawową." if self.bl_ok is not False else
                        "Klawiatura nie odpowiada na polecenie jasności – zmienisz ją tylko Fn + minus / Fn + równa się.")
-            sp.set_items(summary, items, self.change_setting, "↑↓ wybór · ←→ / Enter: zmień · Esc: wstecz")
+            sp.set_items(summary, items, self.change_setting, "↑↓ wybór · ←→ / Start: zmień · Select: wstecz")
             if row is not None:
                 for _ in range(row):
                     sp.move(1)
             self.stack.setCurrentWidget(sp)
             return
-        items = [{"title": "Ekran", "right": "", "sub": self.screen_summary() + " · Enter: otwórz",
+        items = [{"title": "Ekran", "right": "", "sub": self.screen_summary() + " · Start: otwórz",
                   "color": ACCENT, "payload": {"key": "screen"}},
                  {"title": "Wyłącz tester", "right": "", "color": STATUS_BG["BŁĄD"],
-                  "sub": "zamyka system (5 s na Esc); gdy zielona dioda przestanie mrugać – 2× przycisk zasilania",
+                  "sub": "zamyka system (5 s na Select); gdy zielona dioda przestanie mrugać – 2× przycisk zasilania",
                   "payload": {"key": "off"}}]
         sp.set_items("Ustawienia testera. Kolejne dopiszemy tutaj.", items, self.change_setting,
-                     "↑↓ wybór · Enter: zmień · Esc: wstecz")
+                     "↑↓ wybór · Start: zmień · Select: wstecz")
         self.stack.setCurrentWidget(sp)
 
     def change_setting(self, item, step=1, wrap=True):
@@ -4572,10 +4674,9 @@ class App(QMainWindow):
                           "sub": sub, "color": sig_color(n["signal"]), "payload": n})
         self.list_page.bar.title.setText("Wi-Fi · skan")
         self.list_page.back_cb = self.go_home
-        self.list_page.set_items(summ, items, self.open_wifi_net,
-                                 "↑↓ wybór · Enter: szczegóły · R: skanuj ponownie · S: zapisz · Esc: wstecz",
-                                 data)
+        self.list_page.set_items(summ, items, self.open_wifi_net, "↑↓ wybór · Start: szczegóły", data)
         self.list_kind = "wifi"
+        self.list_page.foot.set_keys([("A", "Skanuj ponownie", self.start_wifi_scan), ("Y", "Zapisz", self.save_list)])
         self.stack.setCurrentWidget(self.list_page)
 
     def back_to_wifi_list(self):
@@ -4591,8 +4692,8 @@ class App(QMainWindow):
         status = "BŁĄD" if n["security"].startswith(("otwarta", "WEP")) else \
                  "UWAGA" if n["warnings"] else "OK"
         can = n["ssid"] and not n["security"].startswith("WPA2/3-Enterprise")
-        hint = ("↑↓ przewijanie · Enter: połącz i testuj · Esc: lista" if can
-                else "↑↓ przewijanie · Esc: lista (tej sieci tester nie połączy)")
+        hint = ("↑↓ przewijanie · Start: połącz i testuj · Select: lista" if can
+                else "↑↓ przewijanie · Select: lista (tej sieci tester nie połączy)")
         self.pending_net = n if can else None
         self.detail.show_result("L1", n["ssid"] or "(ukryta sieć)",
                                 {"status": status, "summary": "", "details": det},
@@ -4735,8 +4836,9 @@ class App(QMainWindow):
         self.list_page.back_cb = self.leave_bt
         self.list_kind = "bt"
         (self.list_page.update_items if live else self.list_page.set_items)(
-            summ, items, self.open_bt_dev,
-            "↑↓ wybór · Enter: szczegóły · R: skanuj ponownie · S: zapisz · Esc: wstecz", data)
+            summ, items, self.open_bt_dev, "↑↓ wybór · Start: szczegóły", data)
+        if not live:
+            self.list_page.foot.set_keys([("A", "Skanuj ponownie", self.start_bt_scan), ("Y", "Zapisz", self.save_list)])
         if not live:                       # w trakcie skanu nie wyrywaj z ekranu szczegółów
             self.stack.setCurrentWidget(self.list_page)
 
@@ -4751,7 +4853,7 @@ class App(QMainWindow):
         self.detail.show_result("L1", d["name"] or "(bez nazwy)",
                                 {"status": "OK", "summary": "", "details": det},
                                 back=lambda: self.stack.setCurrentWidget(self.list_page),
-                                hint="↑↓ przewijanie · Esc: lista",
+                                hint="↑↓ przewijanie · Select: lista",
                                 header=f"{d['rssi']} dBm · {d['mac']}")
         self.stack.setCurrentWidget(self.detail)
 
@@ -4785,9 +4887,27 @@ class App(QMainWindow):
                 return True
         if e.type() in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseMove, QEvent.Type.MouseButtonRelease):
             self.track_swipe(obj, e)
+        if e.type() in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease) and e.nativeScanCode() in PAD_KEYS:
+            if e.type() == QEvent.Type.KeyPress and self.isActiveWindow():
+                self.pad_key(PAD_KEYS[e.nativeScanCode()])
+            return True
         if e.type() == QEvent.Type.KeyPress and self.isActiveWindow():
             return self.handle_key(e)
         return False
+
+    def pad_key(self, pad):
+        """Select = Esc, Start = Enter (także w polach do wpisywania); L R X Y A B naciskają przycisk z tą literą w stopce."""
+        if pad in ("SELECT", "START"):
+            k = Qt.Key.Key_Escape if pad == "SELECT" else Qt.Key.Key_Return
+            target = QApplication.focusWidget() or self
+            QApplication.sendEvent(target, QKeyEvent(QEvent.Type.KeyPress, k, Qt.KeyboardModifier.NoModifier))
+            return
+        cur = self.stack.currentWidget()
+        for b in cur.findChildren(KeyButton):
+            if b.key == pad and b.isVisibleTo(cur):           # ukryte i usuwane przyciski się nie liczą
+                if b.isEnabled():
+                    b.click()
+                return
 
     def track_swipe(self, obj, e):
         """Rozpoznaje gest „wstecz”. Zdarzenia okna przychodzą raz na ruch; te do widżetów służą tylko do skasowania kliknięcia."""
