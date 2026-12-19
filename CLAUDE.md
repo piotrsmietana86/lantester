@@ -5,6 +5,7 @@ Właściciel: Piotr (inżynier, elektronik-hobbysta; **nie programuje** – rozm
 
 ## Jak rozmawiać z Piotrem
 - **Po polsku**, zwięźle, najpierw odpowiedź. Często czyta z telefonu.
+- **Bez tabel**, chyba że Piotr wyraźnie poprosi: ok. 95% odpowiedzi odsłuchuje czytnikiem głosowym – pisać pełnymi zdaniami, do słuchania (2026-12-19).
 - Nie zakładaj, że zna Pythona/Qt. Polecenia podawaj gotowe do wklejenia.
 - Tester ma działać **samodzielnie w każdej sieci** – bez konfiguracji po stronie switcha (SNMP),
   bez kontrolera (UniFi). Wszystko tester ma ustalić sam z tego, co słyszy na kablu/w eterze.
