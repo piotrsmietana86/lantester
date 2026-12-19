@@ -303,12 +303,14 @@ def signal_quality(dbm):
 
 def t_wifi_signal(link):
     q, st = signal_quality(link["signal"])
-    det = {"signal_dbm": link["signal"], "signal_avg_dbm": link.get("signal_avg"),
+    ssid = link.get("ssid") or "(ukryta sieć)"
+    det = {"ssid": ssid, "signal_dbm": link["signal"], "signal_avg_dbm": link.get("signal_avg"),
            "power_save": f"było: {link.get('power_save_before', '?')}, na czas testu: wyłączone",
            "bt_during_test": "wyłączony na czas testu (wspólne radio z Wi-Fi)",
            "quality": q, "note": "≥ −67 dBm wystarcza do rozmów wideo, poniżej −75 dBm połączenie się rwie"}
-    r = Result("L1", "Sygnał", st, f"{link['signal']} dBm · {q}", det)
-    r.short = f"{link['signal']} dBm\n{q}" + (f"\nśr. {link['signal_avg']} dBm" if link.get("signal_avg") else "")
+    r = Result("L1", "Sygnał", st, f"{ssid} · {link['signal']} dBm · {q}", det)
+    # nazwa sieci na pierwszym kafelku (prośba Piotra 2026-12-19)
+    r.short = f"{ssid}\n{link['signal']} dBm\n{q}" + (f"\nśr. {link['signal_avg']} dBm" if link.get("signal_avg") else "")
     return r
 
 
