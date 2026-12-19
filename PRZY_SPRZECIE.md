@@ -72,3 +72,9 @@ Rzeczy, których nie da się zrobić zdalnie. Dopisywać na bieżąco, zrobione 
 - [x] ~~**Raport PDF przy 1–2 gniazdach** na jednej stronie~~ – 2026-12-15: gdy całość się mieści, jedna strona z mniejszymi odstępami (1–2 gniazda), inaczej jak dawniej.
 
 - **Przystawka:** zmierzyć suwmiarką otwór w pleckach (szer., wys., położenie względem GPIO) i głębokość od plecków do wierzchu złącza GPIO; przelutować przewody miernika baterii (piny 1/3/5/6) od spodu płytki Pi.
+
+## Funkcje z Nmapa (2026-12-19) – do sprawdzenia przy okazji
+- **Usługi urządzenia:** lista Sąsiedzi, zaznaczyć urządzenie, przycisk A. Najciekawsze u klienta: kamery, rejestratory, sterowniki BMS (Modbus, BACnet, SNMP).
+- **Porty wychodzące:** kafelek „DNS i porty”, przycisk L – najlepiej w sieci firmowej z zaporą.
+- **PPPoE i DHCPv6:** sprawdzone tylko na udawanych serwerach. Przy okazji wpiąć tester w kabel z modemu/ONT z PPPoE (kafelek Serwery DHCP ma pokazać „łącze PPPoE”) i w sieć z IPv6.
+- **Kamery ONVIF:** w sieci Piotra żadne urządzenie nie odpowiedziało na WS-Discovery – u klienta z kamerami sprawdzić, czy lista Sąsiedzi pokazuje model.
