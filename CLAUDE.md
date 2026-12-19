@@ -19,6 +19,12 @@ Właściciel: Piotr (inżynier, elektronik-hobbysta; **nie programuje** – rozm
   0x14 → naprawione nakładką `system/goodix-5d.dts` (`fix_touch.sh`, `dtoverlay=goodix-5d`).
 - Miernik baterii **MAX17048** (Adafruit 5580) na **I2C-1, adres 0x36** (piny 1/3/5/6), wpięty równolegle
   do ogniwa. Rejestry: 0x02 VCELL ×78,125 µV, 0x04 SOC /256 %, 0x16 CRATE ×0,208 %/h (ze znakiem).
+- **Klawiatura**: RP2040 z CircuitPythonem (USB: klawiatura, mysz, port `/dev/ttyACM0`). Od 2026-12-19 przerobiony program
+  (`system/klawiatura/`, therezor/PocketTerm35-OS, MIT; oryginał w prywatnym repo raportów i `~/klawiatura-oryginal/`): przyciski nad klawiaturą
+  L/R/X/Y/B/A = F13–F18, Select/Start = F21/F22 (fabrycznie litery i Print Screen/Pause – nie do odróżnienia od klawiatury); jasność ekranu
+  (podświetlenie steruje RP2040, system go nie widzi) przez port: `B<5-100>` / `B?` + nowa linia → `PT35 B=<n>`, bez roota (grupa dialout).
+  Port otwierać tylko surowo, bez echa (zwykłe ustawienia odsyłały znaki i zapchały bufor); nigdy 1200 bodów (tryb wgrywania).
+  W spoczynku klawiatura daje ok. 1100 przerwań/s (port dwc2) – nie do zmiany programem.
 - Wi-Fi/BT: CYW43455 (jedno radio, jedna antena). 2,4/5 GHz, 802.11ac 1×1, brak trybu monitora.
 - Radiator Geekworm P165-B (pełna osłona) – zamówiony; bez niego ok. 55–70°C.
 - System: oficjalny **Raspberry Pi OS (Debian 13 trixie), jądro 6.18**, Wayland (labwc). Host `lan-tester`,
