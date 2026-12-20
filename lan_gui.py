@@ -77,6 +77,7 @@ BAT_MAP = [(8, 0), (10, 1.9), (15, 5.6), (20, 9.8), (25, 14.2), (30, 19.1), (35,
            (90, 95.4), (93, 100)]
 BAT_JUMP_V = 0.10                      # podłączenie ładowarki podnosi napięcie o ok. 0,3 V, koniec testu najwyżej o 0,04 V
 SHUTDOWN_COUNTDOWN_S = 30
+WIFI_IDLE_OFF_S = 300                  # tyle bez dotykania na ekranach Wi-Fi i radio gaśnie (bateria 2026-12-20); Wi-Fi wraca samo przy teście/skanie
 WIFI_OFF_DELAY_S = 10                  # tyle po wyjściu z trybu Wi-Fi radio jeszcze działa
 BT_OFF_DELAY_S = 10                    # tyle po skanie Bluetooth radio BT jeszcze działa
 # Wyświetlacz pokazuje obraz ok. 3 s po włączeniu (zmierzone 2026-12-15: 5 s wygaszenia → obraz po ok. 8 s).
@@ -4125,6 +4126,9 @@ class App(QMainWindow):
         if self._running():
             self.go_results()
             return
+        if kind == "wifi" and not self.radio:     # „Powtórz” po bezczynności: najpierw radio i połączenie
+            self.when_wifi_ready(True, lambda: self.start_test("wifi"))
+            return
         if kind == "wifi":
             if not self.dark_pending:
                 self.dark_notice("Test Wi-Fi", "ok. pół minuty", self.begin_wifi_test,
@@ -5050,7 +5054,8 @@ class App(QMainWindow):
             self.bt_on, self.bt_idle_at = True, time.monotonic()      # skan włączył radio Bluetooth
         elif self.bt_on is not False and time.monotonic() - self.bt_idle_at > BT_OFF_DELAY_S:
             self.set_bt(False)
-        busy = (self.wifi_mode or self.wifi_session or self.wifi_connecting or self.dark_pending
+        idle = time.monotonic() - self.active_at > WIFI_IDLE_OFF_S   # zostawiony na ekranie Wi-Fi (2026-12-20: radio działało do pustej baterii)
+        busy = ((self.wifi_mode and not idle) or self.wifi_session or self.wifi_connecting or self.dark_pending
                 or (self._running() and self.kind == "wifi")
                 or (self.scan_proc and self.scan_proc.state() != QProcess.ProcessState.NotRunning))
         if busy:
@@ -5062,6 +5067,8 @@ class App(QMainWindow):
 
     def when_wifi_ready(self, need_net, go):
         """Po włączeniu radia: skan czeka, aż karta wstanie, autotest – aż tester połączy się ze znaną siecią."""
+        if not self.radio:                         # radio zgasło po bezczynności – włącz je z powrotem
+            self.set_radio(True)
         since = time.monotonic() - self.radio_at
         if not self.wifi_mode:                     # użytkownik wyszedł, zanim Wi-Fi wstało
             self.overlay.hide()
@@ -5942,6 +5949,9 @@ class App(QMainWindow):
         self.wifi_do_connect(self.pending_net, pw)
 
     def wifi_do_connect(self, n, pw):
+        if not self.radio:                         # radio zgasło po bezczynności na liście sieci
+            self.when_wifi_ready(False, lambda: self.wifi_do_connect(n, pw))
+            return
         self.wifi_connecting = True
         self.show_overlay(f"Łączę z „{n['ssid']}”…\nna czas testu tester rozłączy bieżące Wi-Fi", 0)
         log_event("Wi-Fi: łączę z wybraną siecią")

@@ -239,7 +239,8 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
   adresu, 2 routery albo giną duże pakiety. Sieć Piotra nie ma IPv6 (2026-12-14) – sprawdzane w `ip netns` na testerze; nigdy nie ogłaszać
   RA w prawdziwej sieci.
 - **Wi-Fi jest na stałe wyłączone** (decyzja Piotra 2026-12-14): aplikacja włącza radio (`nmcli radio wifi on`, sudoers) po wejściu w tryb Wi-Fi i
-  wyłącza 10 s po wyjściu (`check_radio`). **SSH tylko po kablu**; gdy testy zrywają link, uruchamiać je w tle. Ctrl+Q w aplikacji włącza Wi-Fi.
+  wyłącza 10 s po wyjściu (`check_radio`), a także po 5 min bez dotykania na ekranach Wi-Fi (`WIFI_IDLE_OFF_S`; 2026-12-20 tester zostawiony na wynikach Wi-Fi
+  trzymał radio do pustej baterii); test, skan i łączenie same je wtedy włączają (`when_wifi_ready`). **SSH tylko po kablu**; gdy testy zrywają link, uruchamiać je w tle. Ctrl+Q w aplikacji włącza Wi-Fi.
   Bez kabla z internetem zegar się nie ustawi (brak RTC), a wyniki gniazd czekają na wysyłkę.
 - **Nagrywanie** (`nagrywanie.py`): `tcpdump -Z piotr` oddaje roota zaraz po otwarciu karty, dlatego da się go zatrzymać bez sudo; polecenie w
   `tcpdump_cmd` musi być identyczne z regułą sudoers. Koniec przy 1 GB, 24 h albo < 3 GB wolnego. Wydajność (iperf3 w `ip netns` na testerze,
