@@ -21,6 +21,7 @@ import re
 import select
 import socket
 import struct
+import subprocess
 import sys
 import time
 import urllib.parse
@@ -221,7 +222,7 @@ def by_netbios(ips, ifname):
 UBNT_PORT = 10002          # stały port odpowiedzi – zapora testera wpuszcza tylko „udp sport 10001 dport 10002”
 
 
-def by_ubnt(ips, ifname):
+def by_ubnt(ips, ifname, models=None):
     """Wykrywanie Ubiquiti: pole 0x06 = nazwa z UniFi (z polskimi znakami), 0x0B = nazwa hosta (bez nich).
     Kamery odpowiadają tylko na pytanie rozgłoszeniowe/grupowe, router i punkty dostępowe także na zwykłe."""
     out = {}
@@ -245,6 +246,9 @@ def by_ubnt(ips, ifname):
                 t, ln = data[i], struct.unpack("!H", data[i + 1:i + 3])[0]
                 tlv.setdefault(t, data[i + 3:i + 3 + ln])
                 i += 3 + ln
+            md = (tlv.get(0x15) or tlv.get(0x0C) or b"").decode("utf-8", "replace").strip()
+            if models is not None and md and (0x15 in tlv or src not in models):     # 0x15 = model urządzenia głównego (UDR)
+                models[src] = md[:32]
             for t in (0x06, 0x0B):
                 nm = tlv.get(t, b"").decode("utf-8", "replace").strip()
                 if nm and not JUNK.search(nm) and (t == 0x06 or src not in out):
@@ -290,7 +294,7 @@ def _upnp_desc(ip, url):
         c.close()
     mk, mn, no = _tag(xml, "manufacturer"), _tag(xml, "modelName"), _tag(xml, "modelNumber")
     model = " ".join(x for x in (mk.split()[0] if mk else "", mn, no if no and no not in mn else "") if x)
-    return {"name": _tag(xml, "friendlyName"), "model": model}
+    return {"name": _tag(xml, "friendlyName"), "model": model, "type": _tag(xml, "deviceType")}
 
 
 def by_ssdp(ips, ifname, own_ip):
@@ -325,7 +329,7 @@ def by_ssdp(ips, ifname, own_ip):
             except (OSError, ValueError):
                 d = {}
             d["name"] = clean(d.get("name", ""))
-            if d.get("name") or d.get("model"):
+            if d.get("name") or d.get("model") or d.get("type"):
                 out[ip] = d
     return out
 
@@ -365,14 +369,30 @@ def by_wsd(ips, ifname, own_ip):
             kind = next((t for k, t in WSD_TYPES if k in types), "")
             name = clean(sc.get("name", "").replace("_", " "))
             model = sc.get("hardware", "")
-            d = out.setdefault(src, {"name": "", "model": ""})
+            d = out.setdefault(src, {"name": "", "model": "", "kind": ""})
+            d["kind"] = d["kind"] or kind
             d["name"] = d["name"] or name
             d["model"] = d["model"] or (f"{model} ({kind})" if model and kind else model or kind)
     except OSError:
         pass
     finally:
         s.close()
-    return {ip: d for ip, d in out.items() if d["name"] or d["model"]}
+    return {ip: d for ip, d in out.items() if d["name"] or d["model"] or d["kind"]}
+
+
+def by_services(ips):
+    """Usługi ogłaszane przez mDNS (drukarka, Chromecast, HomeKit, Shelly…): {ip: [typy]}, do rozpoznania rodzaju urządzenia.
+    avahi-browse, bo zapora wpuszcza tylko port 5353 (jak by_avahi)."""
+    try:
+        p = subprocess.run(["timeout", "3", "avahi-browse", "-a", "-t", "-r", "-p", "-k"], capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    out, want = {}, set(ips)
+    for line in p.stdout.splitlines():
+        f = line.split(";")
+        if len(f) > 7 and f[0] == "=" and f[2] == "IPv4" and f[7] in want:
+            out.setdefault(f[7], set()).add(f[4])
+    return {ip: sorted(v) for ip, v in out.items()}
 
 
 def local_servers(dns, gateway, own_ip, prefix):
@@ -391,20 +411,23 @@ def local_servers(dns, gateway, own_ip, prefix):
     return out
 
 
-def find(hosts, ifname, own_ip, prefix, dns=None, gateway=None, models=None, devices=None):
+def find(hosts, ifname, own_ip, prefix, dns=None, gateway=None, models=None, devices=None, hints=None):
     """{ip: nazwa} dla urządzeń z listy; kolejność ważności: Ubiquiti (nazwa z UniFi), router (nazwa z DHCP), mDNS,
     protokoły producentów, WS-Discovery, UPnP, NetBIOS. models (słownik) dostaje {ip: model} z UPnP, WS-Discovery
-    i protokołów producentów; devices (lista) – wszystkie urządzenia z protokołów producentów, także z innej adresacji."""
+    i protokołów producentów; devices (lista) – wszystkie urządzenia z protokołów producentów, także z innej adresacji;
+    hints (słownik) – {ip: [usługi mDNS, typ UPnP, rodzaj z WS-Discovery]} do rozpoznania rodzaju (rodzaj.py, 2026-12-20)."""
     import concurrent.futures as cf
     ips = [h["ip"] for h in hosts if h.get("ip") and h["ip"] != own_ip]
     if not ips:
         return {}
-    with cf.ThreadPoolExecutor(7) as ex:
+    with cf.ThreadPoolExecutor(8) as ex:
+        sv = ex.submit(by_services, ips)
         pr = ex.submit(producenci.probe, ifname)
         p = ex.submit(by_ptr, ips, local_servers(dns, gateway, own_ip, prefix), ifname)
         m = ex.submit(by_mdns, ips, ifname, own_ip)
         n = ex.submit(by_netbios, ips, ifname)
-        u = ex.submit(by_ubnt, ips, ifname)
+        ubm = {}
+        u = ex.submit(by_ubnt, ips, ifname, ubm)
         sd = ex.submit(by_ssdp, ips, ifname, own_ip)
         wd = ex.submit(by_wsd, ips, ifname, own_ip)
         ssdp, wsd = sd.result(), wd.result()
@@ -422,8 +445,18 @@ def find(hosts, ifname, own_ip, prefix, dns=None, gateway=None, models=None, dev
     if models is not None:
         for part in (ssdp, wsd, vend):                 # model z ONVIF dokładniejszy niż z UPnP, a producenta – od obu
             models.update({ip: d["model"] for ip, d in part.items() if d.get("model")})
+        models.update(ubm)                             # Ubiquiti: „UVC G5 Bullet”, „UNVR” (2026-12-20)
     if devices is not None:
         devices.extend(devs)
+    if hints is not None:
+        for ip, v in sv.result().items():
+            hints.setdefault(ip, []).extend(v)
+        for ip, d in ssdp.items():
+            if d.get("type"):
+                hints.setdefault(ip, []).append(d["type"])
+        for ip, d in wsd.items():
+            if d.get("kind"):
+                hints.setdefault(ip, []).append(d["kind"])
     return out
 
 

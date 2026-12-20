@@ -53,6 +53,7 @@ import nazwy
 import spis
 import uslugi
 import producenci
+import rodzaj
 from pomiary import fmt_long
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -232,6 +233,7 @@ LABELS = {  # polskie nazwy pól w szczegółach
     "ext_ip": "Adres w internecie", "operator": "Operator", "ext_name": "Nazwa tego adresu", "nat": "NAT",
     "outages": "Przerwy od najnowszej", "trace": "Droga do internetu", "trace_end": "Koniec drogi", "last_hop": "Ostatni odpowiada",
     "poe": "PoE (wg switcha)",
+    "kinds": "Rodzaje urządzeń",
     "dot1x": "802.1X", "dot1x_text": "Komunikat switcha", "dot1x_note": "Co to znaczy",
     "l2_rate": "Ramki do wszystkich", "l2_top": "Najwięcej wysyła", "l2_loop": "Pętla",
     "heard_nets": "Znalezione sieci", "found": "Urządzenia (bez adresu testera)", "found_note": "Jak szukano", "proposal": "Proponowany adres", "proposal_gw": "Proponowana brama",
@@ -1562,7 +1564,8 @@ class NeighborsPage(ListPage):
             if vd and vd["warnings"]:
                 mark = " · ".join(x for x in (mark, f"! uwagi: {len(vd['warnings'])} (A)") if x)
             out.append({"key": h["ip"] + h["mac"], "addr": h["ip"], "name": h.get("name") or v or "producent nieznany", "mac": h["mac"], "own": own,
-                        "right": h["ip"], "sub": " · ".join(x for x in (mark, h.get("model") or (v if h.get("name") else ""), h["mac"],
+                        "right": h["ip"], "sub": " · ".join(x for x in (mark, h.get("kind") if h.get("kind") not in (None, "inne") and h["ip"] != gw else "",
+                                                                         h.get("model") or (v if h.get("name") else ""), h["mac"],
                                                                          "router (brama)" if h["ip"] == gw else "") if x),
                         "rank": 0 if clash else 1 if h["mac"] in repl else 3 if h["mac"] in new else 9,
                         "color": TILE_EDGE["BŁĄD"] if clash else TILE_EDGE["UWAGA"] if h["mac"] in repl else
@@ -1659,7 +1662,9 @@ class NeighborsPage(ListPage):
     def reload(self, keep=None):
         arp = self.app.results.get(ARP_IDX) or {}
         items = [{"title": x["name"], "right": x["right"], "sub": x["sub"], "color": x["color"], "payload": x} for x in self.entries()]
-        self.set_items(html.escape(arp.get("summary") or "brak wyniku") + (" · trwa sprawdzanie wybranych…" if self.app.targets_busy else ""),
+        kinds = (arp.get("details") or {}).get("kinds")
+        self.set_items(html.escape(arp.get("summary") or "brak wyniku") + (f"<br>{html.escape(kinds)}" if kinds else "")
+                       + (" · trwa sprawdzanie wybranych…" if self.app.targets_busy else ""),
                        items, self.open_row, "")
         i = next((i for i, p in enumerate(self.payloads) if p["key"] == keep), 0)
         self.rows[i].setFocus()
@@ -2783,6 +2788,20 @@ class TdrPage(QWidget):
             labs[1].setText(what + ("" if p.get("sure", True) else " (niepewne)"))
             m = p.get("length_m")
             labs[2].setText(f"{m:.1f} m".replace(".", ",") if m is not None else "–")
+
+
+def kinds_tile(arp):
+    """Kafelek Sąsiedzi: zamiast producentów kart – rodzaje urządzeń (kamery 12, drukarki 3…); w szczegółach całe zestawienie."""
+    hosts = (arp.get("details") or {}).get("hosts") or []
+    parts = rodzaj.summary([h.get("kind") for h in hosts])
+    if not parts:
+        return arp
+    first = (arp.get("short") or arp.get("summary") or "").split("\n")[0]
+    lines = []
+    for p in parts[:4]:
+        name, _, n = p.rpartition(" ")
+        lines.append(f"{name[:13]:<13}{n:>5}")
+    return {**arp, "short": "\n".join([first] + lines), "details": {**arp["details"], "kinds": ", ".join(parts)}}
 
 
 class L2Chart(QWidget):
@@ -3959,10 +3978,11 @@ class App(QMainWindow):
             net = None
 
         def job():
-            names, models, devs = {}, {}, []
+            names, models, devs, hints = {}, {}, [], {}
             if hosts:
                 try:
-                    names = nazwy.find(hosts, IFNAME, addr.get("ip"), addr.get("prefix"), addr.get("dns"), addr.get("gateway"), models, devs)
+                    names = nazwy.find(hosts, IFNAME, addr.get("ip"), addr.get("prefix"), addr.get("dns"), addr.get("gateway"), models, devs,
+                                       hints)
                 except (OSError, ValueError) as e:
                     log_event(f"nazwy urządzeń: {type(e).__name__}")
             sn = swd.get("system_name")                 # najbliższy switch zna się z LLDP (UniFi nie odpowiada na pytania)
@@ -3972,6 +3992,12 @@ class App(QMainWindow):
                         names[h["ip"]] = sn[:32]
             named = [{**h, "name": names.get(h["ip"], ""), **({"model": models[h["ip"]]} if h["ip"] in models else {})}
                      for h in hosts or []]
+            # rodzaj urządzenia (2026-12-20): z tego, co już wiadomo – bez dodatkowych pytań do sieci
+            proto = {d["ip"]: d["proto"] for d in devs}
+            swk = {x for x in [sw, *str(swd.get("mgmt_ip") or "").split(", ")] if x}
+            ports = {ip: [o["port"] for o in u.get("open") or []] for ip, u in (self.extra.get("uslugi") or {}).items()}
+            kinds = {h["ip"]: rodzaj.classify(h, hints.get(h["ip"], []), addr.get("gateway"), swk, ports.get(h["ip"], ()),
+                                              proto.get(h["ip"])) for h in named}
             res = cele.check(targets, hosts=hosts) if targets else None
             ch = None
             if use_spis:
@@ -3979,7 +4005,7 @@ class App(QMainWindow):
                     ch = spis.update(named, net, sw)
                 except (OSError, ValueError, KeyError, TypeError) as e:
                     log_event(f"spis urządzeń: {type(e).__name__}")
-            return res, ch, names, models, devs
+            return res, ch, names, models, devs, kinds
 
         def done(out):
             self.targets_busy = False
@@ -3987,8 +4013,8 @@ class App(QMainWindow):
             if isinstance(out, Exception):
                 log_event(f"wybrane urządzenia: {type(out).__name__}")
                 out = ({"targets": [{"name": t["name"], "addr": t["addr"], "status": "BŁĄD", "text": f"błąd: {out}"} for t in targets],
-                        "duration_s": 0} if targets else None, None, {}, {}, [])
-            res, ch, names, models, devs = out
+                        "duration_s": 0} if targets else None, None, {}, {}, [], {})
+            res, ch, names, models, devs, kinds = out
             if devs and not cut:
                 self.add_vendor_devs(devs)
             if cut and res:                # bez kabla wybrane urządzenia „nie odpowiadają” – taki wynik byłby fałszywy
@@ -3998,6 +4024,10 @@ class App(QMainWindow):
                     h["name"] = names[h["ip"]]
                 if models.get(h["ip"]):                  # model z UPnP / ONVIF
                     h["model"] = models[h["ip"]]
+                if kinds.get(h["ip"]):
+                    h["kind"] = kinds[h["ip"]]
+            if kinds and not cut and ARP_IDX in self.results:
+                self.results[ARP_IDX] = kinds_tile(self.results[ARP_IDX])
             self.done_s = round(engine_s + (res["duration_s"] if res else 0), 2)
             if not self.aborted:
                 if res:
