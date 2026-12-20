@@ -77,6 +77,19 @@ def extra_rows(r):
     if eg:
         txt = ("zablokowane: " + ", ".join(map(str, eg["blocked"])) if eg.get("blocked") else "wszystkie sprawdzone przechodzą")
         rows.append(("Porty wychodzące", eg.get("status", ""), txt + (f" ({eg['error']})" if eg.get("error") else "")))
+    cz = ex.get("czuwanie")                         # czuwanie (2026-12-20): zdarzenia z godziną, bez MAC-ów
+    if cz:
+        import re
+        import time as _t
+        bad = [e for e in cz.get("events") or [] if e.get("level") in ("BŁĄD", "UWAGA")]
+        st = "BŁĄD" if any(e["level"] == "BŁĄD" for e in bad) else "UWAGA" if bad else "OK"
+        h, m = divmod(round(cz.get("secs", 0) / 60), 60)
+        txt = f"od {cz.get('start', '')}, {h} h {m} min: " + (f"zdarzeń {len(bad)}" if bad else "bez zdarzeń")
+        def nomac(t):
+            t = re.sub(r"(?i)\b[0-9a-f]{2}(:[0-9a-f]{2}){5}\b", "", t)
+            return re.sub(r"\s*\(był\s*\)|:\s*$", "", re.sub(r"MAC:\s*", "MAC ", t)).strip()
+        lines = [f"{_t.strftime('%H:%M', _t.localtime(e['t']))} {nomac(e['text'])}" for e in bad[:12]]
+        rows.append(("Czuwanie", st, txt + ("; " + "; ".join(lines) if lines else "") + (" …" if len(bad) > 12 else "")))
     rb = ex.get("rozgloszenia")                     # pomiar na żywo (2026-12-20)
     if rb:
         st = "BŁĄD" if rb.get("loop_s") or rb.get("peak", 0) >= 1500 else "UWAGA" if rb.get("peak", 0) >= 300 else "OK"

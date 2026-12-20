@@ -167,6 +167,7 @@ def log_event(msg):
         pass
 ENGINE = os.path.join(HERE, "lan_autotest.py")
 RADIO = os.path.join(HERE, "radio_autotest.py")
+WATCH = os.path.join(HERE, "czuwanie.py")       # czuwanie (root): zdarzenia w sieci przez godziny
 ADDR = os.path.join(HERE, "adres.py")          # stały adres w sieci bez DHCP (root, --apply / --clear)
 ADDR_IDX = 7                                        # „Adres IP”
 ARP_IDX = 6                                         # „Sąsiedzi (ARP)” w planie testu LAN
@@ -2790,6 +2791,104 @@ class TdrPage(QWidget):
             labs[2].setText(f"{m:.1f} m".replace(".", ",") if m is not None else "–")
 
 
+class WatchPage(QWidget):
+    """Czuwanie (prośba Piotra 2026-12-20): stan na górze, zdarzenia z godziną – najnowsze na górze."""
+
+    def __init__(self, app):
+        super().__init__()
+        self.app = app
+        self.setObjectName("page")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        lay.addWidget(TopBar("Czuwanie", on_back=app.stop_watch))
+        head = QVBoxLayout()
+        head.setContentsMargins(12, 8, 12, 4)
+        head.setSpacing(3)
+        self.state = QLabel("")
+        self.state.setStyleSheet("font-size:16px; font-weight:700;")
+        self.nums = QLabel("")
+        self.nums.setStyleSheet(f"font:13px '{MONO}';")
+        self.note = QLabel("")
+        self.note.setWordWrap(True)
+        self.note.setStyleSheet(f"color:{MUTED}; font-size:11px;")
+        for w in (self.state, self.nums, self.note):
+            head.addWidget(w)
+        lay.addLayout(head)
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        touch_scroll(self.scroll)
+        lay.addWidget(self.scroll, 1)
+        foot, _ = button_footer("↑↓ przewijanie   Select: zakończ")
+        lay.addWidget(foot)
+        self.reset()
+
+    def reset(self):
+        self.events, self.secs, self.last = [], 0, {}
+        self.started = time.strftime("%H:%M")
+        self.state.setText("Czuwanie: zaczynam…")
+        self.state.setStyleSheet("font-size:16px; font-weight:700;")
+        self.nums.setText("")
+        self.note.setText("Zostaw tester wpięty – zapisuje każde zdarzenie z godziną. Na noc podłącz ładowarkę "
+                          "(bateria wystarcza na ok. 3 h). Ekran może zgasnąć, czuwanie trwa dalej.")
+        self.draw()
+
+    def add(self, m):
+        if m.get("type") == "status":
+            self.secs, self.last = m.get("secs", 0), m
+            self.show_state()
+            return
+        if m.get("type") != "event":
+            return
+        self.events.append(m)
+        self.show_state()
+        self.draw()
+
+    def problems(self):
+        return [e for e in self.events if e["level"] in ("BŁĄD", "UWAGA")]
+
+    def show_state(self):
+        bad = self.problems()
+        col = "BŁĄD" if any(e["level"] == "BŁĄD" for e in bad) else "UWAGA" if bad else "OK"
+        self.state.setText(f"Czuwanie od {self.started} · {fmt_long(self.secs)} · "
+                           + (f"zdarzeń: {len(bad)}" if bad else "bez zdarzeń"))
+        self.state.setStyleSheet(f"font-size:16px; font-weight:700; color:{STATUS_BG[col]};")
+        m = self.last
+
+        def ms(v):
+            return "brak" if v is None else f"{v:.1f} ms".replace(".", ",")
+        if m:
+            self.nums.setText(("link jest" if m.get("link") else "BRAK LINKU") + f" · brama {ms(m.get('gw'))} · internet {ms(m.get('net'))}\n"
+                              f"urządzeń {m.get('devices', 0)} · rozgłoszenia {m.get('rate', 0)}/s")
+
+    def draw(self):
+        body = QWidget()
+        body.setObjectName("page")
+        v = QVBoxLayout(body)
+        v.setContentsMargins(10, 4, 10, 4)
+        v.setSpacing(2)
+        for e in reversed(self.events[-300:]):
+            lab = QLabel(f"{time.strftime('%H:%M:%S', time.localtime(e['t']))}  {self.app.watch_text(e)}")
+            lab.setTextFormat(Qt.TextFormat.PlainText)
+            lab.setWordWrap(True)
+            col = STATUS_BG.get(e["level"], MUTED) if e["level"] != "INFO" else MUTED
+            lab.setStyleSheet(f"color:{col}; font:13px '{MONO}';")
+            v.addWidget(lab)
+        if not self.events:
+            lab = QLabel("Na razie spokój.")
+            lab.setStyleSheet(f"color:{MUTED}; padding:10px;")
+            v.addWidget(lab)
+        v.addStretch()
+        self.scroll.setWidget(body)
+
+    def summary(self):
+        if not self.secs and not self.events:
+            return None
+        return {"start": self.started, "secs": self.secs, "events": [{**e, "text": self.app.watch_text(e)} for e in self.events[-200:]],
+                "problems": len(self.problems())}
+
+
+
 def kinds_tile(arp):
     """Kafelek Sąsiedzi: zamiast producentów kart – rodzaje urządzeń (kamery 12, drukarki 3…); w szczegółach całe zestawienie."""
     hosts = (arp.get("details") or {}).get("hosts") or []
@@ -3037,6 +3136,7 @@ class App(QMainWindow):
         self.tdr_page, self.settings_page = TdrPage(self), ListPage(self, "Ustawienia")
         self.tests_page = ListPage(self, "Wszystkie testy")
         self.l2_page, self.l2_proc = L2Page(self), None
+        self.watch_page, self.watch_proc, self.watch_stop_at = WatchPage(self), None, 0
         self.disc_page, self.disc_proc = DiscPage(self), None
         self.alias = None                          # dodatkowy adres do pingu urządzenia z inną adresacją: {"net", "ip"}
         QProcess.startDetached("sudo", ["-n", "/usr/bin/python3", ADDR, "--alias-clear"])   # pozostałość po awarii
@@ -3047,7 +3147,7 @@ class App(QMainWindow):
         for p in (self.home, self.results_page, self.detail, self.msg, self.wifi_menu,
                   self.list_page, self.pw_page, self.name_page, self.sockets_page, self.ping_page, self.speed_page,
                   self.record_page, self.recordings_page, self.form_page, self.targets_page, self.neighbors_page,
-                  self.tdr_page, self.settings_page, self.disc_page, self.tests_page, self.l2_page):
+                  self.tdr_page, self.settings_page, self.disc_page, self.tests_page, self.l2_page, self.watch_page):
             self.stack.addWidget(p)
         self.kind = "lan"
         self.bg = Bg()
@@ -3442,6 +3542,9 @@ class App(QMainWindow):
         if self.l2_proc:
             self.l2_proc.write(b"stop\n")
             self.l2_proc.waitForFinished(3000)
+        if self.watch_proc:
+            self.watch_proc.write(b"stop\n")
+            self.watch_proc.waitForFinished(5000)
         if self.alias:
             self.clear_alias()
         self.speed_page.stop()
@@ -3588,7 +3691,8 @@ class App(QMainWindow):
                 self.disc_proc.write(b"stop\n")
             return
         up, at_home = self._carrier(), self.stack.currentWidget() is self.home
-        quiet = at_home or self.record_page.running() or self.ping_page.running() or self.speed_page.running()            # długi ping sam pokazuje wypięty kabel
+        quiet = (at_home or self.record_page.running() or self.ping_page.running() or self.speed_page.running()
+                 or self.watch_proc is not None)            # długi ping sam pokazuje wypięty kabel
         if up != self.link_up:                     # ktoś jest przy testerze
             self.screen_on()
             self.active_at = time.monotonic()
@@ -3598,7 +3702,7 @@ class App(QMainWindow):
             self.wait_ip_until = time.monotonic() + 15
             self.lan_due, self.lan_note = AUTO_TEST, ""
             self.manual = []
-            if not self.ping_page.running() or self.ping_page.dev:       # w czasie długiego pingu to ten sam, przerywający kabel
+            if (not self.ping_page.running() or self.ping_page.dev) and not self.watch_proc:   # długi ping / czuwanie: ten sam kabel
                 self.extra = {}                    # nowe gniazdo; zapisane wyniki trzymają swój słownik
             if AUTO_TEST and not quiet:
                 self.show_overlay("Link wykryty\nczekam na adres IP, potem autotest…", 3000)
@@ -3767,7 +3871,8 @@ class App(QMainWindow):
             keys = [("R", "Szukaj urządzeń dalej", self.start_discover)]
         elif self.kind == "lan" and name == "Brama":          # ping i prędkość rozbite na Bramę i Internet (Piotr 2026-12-19)
             keys = [("L", "Ping bramy", lambda: self.open_ping(None, "gw", "gw")),
-                    ("R", "Prędkość w sieci lokalnej", lambda: self.open_speed("lan"))]
+                    ("R", "Prędkość LAN", lambda: self.open_speed("lan")),
+                    ("X", "Czuwanie", self.start_watch)]
         elif self.kind == "lan" and name == "Internet":
             keys = [("L", "Ping internetu", lambda: self.open_ping(None, "net", "net")),
                     ("R", "Prędkość internetu", lambda: self.open_speed("internet"))]
@@ -4822,6 +4927,8 @@ class App(QMainWindow):
                   ("Sprawdź wpisany adres", "Sąsiedzi · R", "ping, port albo strona WWW urządzenia spoza listy",
                    nb("", lambda: self.neighbors_page.type_addr())),
                   ("Wybrane urządzenia", "Sąsiedzi · X", "urządzenia sprawdzane przy każdym teście w tej sieci", self.open_targets),
+                  ("Czuwanie", "Brama · X", "godziny w gnieździe: przerwy, nowe i znikające urządzenia, DHCP, pętle",
+                   self.start_watch),
                   ("Ping bramy", "Brama · L", "długi pomiar: przerwy i opóźnienia w sieci lokalnej", lambda: self.open_ping(None, "gw", "gw")),
                   ("Prędkość w sieci lokalnej", "Brama · R", "do komputera z programem iperf3", lambda: self.open_speed("lan")),
                   ("Ping internetu", "Internet · L", "długi pomiar: przerwy i opóźnienia do internetu", lambda: self.open_ping(None, "net", "net")),
@@ -4905,6 +5012,79 @@ class App(QMainWindow):
         p.readyReadStandardOutput.connect(on_out)
         p.finished.connect(done)
         p.start("sudo", ["-n", "/usr/bin/python3", ENGINE, "--discover-full"])
+
+    # --- czuwanie (X w szczegółach Brama, 2026-12-20)
+    def watch_text(self, e):
+        """Tekst zdarzenia z nazwą urządzenia z listy Sąsiedzi, jeśli jest."""
+        t = e.get("text", "")
+        mac = e.get("mac")
+        if mac:
+            h = next((h for h in self.lan_hosts() or [] if h.get("mac") == mac), None)
+            if h and (h.get("name") or h.get("kind")):
+                t += f" – {h.get('name') or h.get('kind')}"
+        return t
+
+    def start_watch(self):
+        if self.watch_proc:
+            self.stack.setCurrentWidget(self.watch_page)
+            return
+        if self.tdr_proc or self.blink_proc or self.disc_proc or self._running():
+            self.show_overlay("Poczekaj na koniec testu", 2000)
+            return
+        if not self._carrier():
+            self.show_overlay("Brak kabla", 2000)
+            return
+        self.watch_back = self.stack.currentWidget()
+        p = QProcess(self)
+        self.watch_proc, buf = p, [b""]
+        self.watch_page.reset()
+        self.stack.setCurrentWidget(self.watch_page)
+        log_event("czuwanie: start")
+
+        def on_out():
+            buf[0] += bytes(p.readAllStandardOutput())
+            *lines, buf[0] = buf[0].split(b"\n")
+            for ln in lines:
+                try:
+                    m = json.loads(ln)
+                except json.JSONDecodeError:
+                    continue
+                self.watch_page.add(m)
+                if m.get("type") == "event" and m.get("level") in ("BŁĄD", "UWAGA"):
+                    log_event(f"czuwanie: {m.get('kind')}")          # dziennik jawny – bez adresów i nazw
+
+        def done(_code, _st):
+            on_out()
+            err = bytes(p.readAllStandardError()).decode(errors="replace").strip()
+            self.watch_proc = None
+            sm = self.watch_page.summary()
+            if sm:
+                self.attach("czuwanie", sm)
+                log_event(f"czuwanie: koniec po {fmt_long(sm['secs'])}, zdarzeń {sm['problems']}")
+            if err and not self.watch_page.events:
+                self.show_overlay("Czuwanie nie zadziałało\n" + ("uruchom ponownie install.sh" if "sudo" in err.lower() else err[-80:]),
+                                  5000, danger=True)
+            if self.stack.currentWidget() is self.watch_page:
+                self.watch_page.state.setText(self.watch_page.state.text() + " · zakończone")
+        p.readyReadStandardOutput.connect(on_out)
+        p.finished.connect(done)
+        p.start("sudo", ["-n", "/usr/bin/python3", WATCH])
+
+    def stop_watch(self):
+        """Pierwsze Select pyta, drugie (w ciągu 4 s) kończy; po zakończeniu Select wraca."""
+        if not self.watch_proc:
+            back = getattr(self, "watch_back", None)
+            if back is self.detail or back is self.tests_page:
+                self.stack.setCurrentWidget(back)
+            else:
+                self.go_results()
+            return
+        if time.monotonic() - self.watch_stop_at < 4:
+            self.watch_proc.write(b"stop\n")
+            self.watch_page.state.setText("Kończę…")
+        else:
+            self.watch_stop_at = time.monotonic()
+            self.show_overlay("Zakończyć czuwanie?\nSelect jeszcze raz: zakończ", 4000)
 
     # --- rozgłoszenia na żywo (L w szczegółach Switch, 2026-12-20)
     def start_l2(self):
@@ -5629,6 +5809,15 @@ class App(QMainWindow):
                 sp.open_current()
             elif k in (Qt.Key.Key_Escape, Qt.Key.Key_Backspace, Qt.Key.Key_Left):
                 sp.back_cb()
+            else:
+                return False
+            return True
+        if cur is self.watch_page:
+            if k in (Qt.Key.Key_Escape, Qt.Key.Key_Backspace, Qt.Key.Key_Left):
+                self.stop_watch()
+            elif k in (Qt.Key.Key_Down, Qt.Key.Key_Up):
+                sb = self.watch_page.scroll.verticalScrollBar()
+                sb.setValue(sb.value() + (40 if k == Qt.Key.Key_Down else -40))
             else:
                 return False
             return True
