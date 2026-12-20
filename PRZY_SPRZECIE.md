@@ -30,6 +30,8 @@ Rzeczy, których nie da się zrobić zdalnie. Dopisywać na bieżąco, zrobione 
 - [ ] **Wi-Fi**: porównanie Twojej sieci głównej i sieci smart home.
 - [x] **Pełne rozładowanie z obecnymi ustawieniami ekranu** (30% / 5% po minucie / wygaszenie po 3 min) – 2026-12-19: od odłączenia ładowarki (ok. 18:30, 93%) do samoczynnego wyłączenia (21:53, 8%) **3 h 23 min** przy intensywnych próbach (kilka restartów, testy, skany, kopie na pendrive); ostrzeżenie 26% o 21:19, czyli 34 min przed końcem.
 - [ ] **Przyciski po porządkach (2026-12-19)**: na 12 kafelkach R = nagrywanie; w Gniazdach Y = PDF na pendrive; Ustawienia → „PIN i zapisane dane”; hasło Wi-Fi: X pokazuje; litery z klawiatury inne niż L R X Y A B nic nie robią; napisy na ekranach podają tylko te przyciski.
+- [ ] **Nowe funkcje 2026-12-20**: na kafelkach LAN przycisk B „Testy” (lista wszystkich testów na życzenie, Start uruchamia); kafelek Sąsiedzi pokazuje rodzaje urządzeń (kamery, automatyka…), a lista rodzaj przy każdym; Switch · L „Rozgłoszenia na żywo”; Brama · X „Czuwanie” – zostawić na godzinę, w tym czasie wypiąć i wpiąć jakieś urządzenie i na chwilę kabel bramy, sprawdzić zdarzenia; potem zapisać gniazdo i zobaczyć czuwanie w raporcie PDF.
+- [ ] **802.1X i pętla na prawdziwym sprzęcie** (u klienta albo na switchu zarządzalnym): port z 802.1X ma dać na kafelku Switch „802.1X: logowanie”; pętla (kabel dwoma końcami w ten sam prosty switch, na chwilę) ma dać „PĘTLA?”.
 - [ ] **Bluetooth wyłączany poza skanem** (2026-12-19): po skanie BT i wyjściu z listy radio ma zgasnąć po ok. 10 s; ponowny skan ma działać normalnie.
 - [ ] **Pomiar kabla (Kabel) po zmianie 2026-12-19**: pomiar ma działać jak dawniej, a po nim wpięcie kabla od razu startuje test LAN.
 
