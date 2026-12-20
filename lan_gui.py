@@ -1629,6 +1629,9 @@ class NeighborsPage(ListPage):
                         "sub": "urządzenia ze stałymi adresami z innej sieci na tym samym kablu, ok. 30 s"})
         out.append({"key": "+", "name": "Wpisz adres…", "right": "", "sub": "gdy urządzenia nie ma na liście: adres IP, nazwa, port albo strona",
                     "color": LINE, "type": True})
+        if hosts:
+            out.append({"key": "csv", "name": "Lista na pendrive (arkusz CSV)…", "right": "", "color": LINE, "csv": True,
+                        "sub": "wszystkie urządzenia z rodzajem, nazwą, historią i usługami – do Excela"})
         return out
 
     def other_entries(self):
@@ -1678,7 +1681,9 @@ class NeighborsPage(ListPage):
             self.hint.setText("Y: szukaj")
             return
         x = self.payloads[self.current()]
-        if x.get("find"):
+        if x.get("csv"):
+            t = "Start: zapisz"
+        elif x.get("find"):
             t = "Start: pokaż wszystko" if self.query else "Start: szukaj"
         elif x.get("search"):
             t = "Start: szukaj"
@@ -1728,7 +1733,9 @@ class NeighborsPage(ListPage):
 
     def open_row(self, x):
         self.keep = x["key"]
-        if x.get("find"):
+        if x.get("csv"):
+            self.app.export_csv()
+        elif x.get("find"):
             if self.query:
                 self.query = ""
                 self.back_here(None)
@@ -5100,6 +5107,8 @@ class App(QMainWindow):
                   ("Szukaj innych adresacji", "Sąsiedzi · Y", "urządzenia ze stałymi adresami z innej sieci, ok. 22 s", self.start_quick),
                   ("Sprawdź wpisany adres", "Sąsiedzi · R", "ping, port albo strona WWW urządzenia spoza listy",
                    nb("", lambda: self.neighbors_page.type_addr())),
+                  ("Lista urządzeń na pendrive", "Sąsiedzi · na dole", "arkusz CSV do Excela: rodzaj, nazwa, historia, usługi",
+                   self.export_csv),
                   ("Wybrane urządzenia", "Sąsiedzi · X", "urządzenia sprawdzane przy każdym teście w tej sieci", self.open_targets),
                   ("Czuwanie", "Brama · X", "godziny w gnieździe: przerwy, nowe i znikające urządzenia, DHCP, pętle",
                    self.start_watch),
@@ -5226,6 +5235,60 @@ class App(QMainWindow):
             keys.insert(0, ("L", "Nazwa i notatka", lambda: self.edit_label(x)))
         self.detail.foot.set_keys(keys)
         self.stack.setCurrentWidget(self.detail)
+
+    def export_csv(self):
+        """Lista urządzeń do arkusza (2026-12-20): plik w pamięci (/run/user – nie zostaje na karcie), kopia na pendrive, usunięcie."""
+        import csv
+        if self.sending:
+            return
+        hosts = self.lan_hosts() or []
+        if not hosts:
+            self.show_overlay("Brak listy urządzeń\nnajpierw test LAN", 2500)
+            return
+        nb = self.neighbors_page
+        arp = self.results.get(ARP_IDX) or {}
+        ch = arp.get("changes") or {}
+        new = {x["mac"] for x in ch.get("new", [])}
+        gw = ((self.results.get(ARP_IDX + 1) or {}).get("details") or {}).get("gateway")
+        us = self.extra.get("uslugi") or {}
+        name = time.strftime("urzadzenia_%Y-%m-%d_%H-%M.csv")
+        path = os.path.join(f"/run/user/{os.getuid()}", name)
+        try:
+            with open(path, "w", newline="", encoding="utf-8-sig") as f:      # BOM: Excel otworzy polskie litery
+                wr = csv.writer(f, delimiter=";")
+                wr.writerow(["Adres IP", "MAC", "Rodzaj", "Własna nazwa", "Nazwa z sieci", "Model", "Producent karty", "Notatka", "Stan",
+                             "Pierwszy raz", "Wizyty", "Otwarte porty", "Uwagi"])
+                for h in hosts:
+                    if "ten tester" in (h.get("vendor") or ""):
+                        continue
+                    hs, u = nb.hist(h.get("mac")), us.get(h["ip"]) or {}
+                    st = "KONFLIKT" if "KONFLIKT" in (h.get("vendor") or "") else "nowe" if h.get("mac") in new else ""
+                    wr.writerow([h["ip"], h.get("mac", ""), "router (brama)" if h["ip"] == gw else h.get("kind") or "", hs.get("label", ""),
+                                 h.get("name", ""), h.get("model", ""), h.get("vendor", ""), hs.get("note", ""), st,
+                                 spis.date_text(hs["first"]) if hs.get("first") else "", hs.get("visits", ""),
+                                 ", ".join(str(o["port"]) for o in u.get("open") or []), "; ".join(u.get("warnings") or [])])
+                for x in ch.get("missing", []):
+                    hs = nb.hist(x["mac"])
+                    wr.writerow([x.get("ip") or "", x["mac"], "", hs.get("label", ""), x.get("name", ""), "", x.get("vendor", ""),
+                                 hs.get("note", ""), "brak (stałe)" if x.get("stable") else "brak", spis.date_text(hs.get("first")) if hs.get("first") else "",
+                                 hs.get("visits", ""), "", ""])
+            rec = {"path": path, "file": name, "size": os.path.getsize(path)}
+        except OSError as e:
+            self.show_overlay(f"Nie udało się zapisać\n{e.strerror}", 3000, danger=True)
+            return
+        self.sending = True
+        self.show_overlay("Kopiuję listę na pendrive…\nnie wyjmuj go", 0)
+
+        def done(res):
+            self.sending = False
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+            code, text = (1, f"Błąd: {res}") if isinstance(res, Exception) else res
+            log_event("pendrive (lista urządzeń): " + text.replace("\n", " · "))
+            self.show_overlay(text, 4000 if code == 0 else 6000, danger=bool(code))
+        self.run_bg(lambda: nagrywanie.copy_to_usb(rec), done)
 
     def edit_label(self, x):
         nb, mac = self.neighbors_page, x.get("mac") or ""
