@@ -187,6 +187,13 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
   z pingu, wypięciu kabla, zamknięciu i przy starcie aplikacji. Nasłuch bierze z ramek IPv4 tylko rozgłoszenia/multicast z adresów prywatnych –
   odpowiedź 1.1.1.1 na ping testera przychodzi od routera i router wyglądał na urządzenie z „inną adresacją” 1.1.1.0/24 (inspekcja 2026-12-19). Sprawdzone w `ip netns` (własna 10.20.30.x, znaleziona 192.168.5.20, ping z .249).
   Do zrobienia: „sieć zamknięta” na szaro zamiast czerwonych kafelków bramy/internetu.
+- **Pierwsza grupa z listy funkcji** (prośba Piotra 2026-12-20): Usługi – sposoby logowania SSH (zapytanie „none”, bez prób hasła) i udziały SMB
+  (`smbclient -N`); DNS i porty · R = porównanie DNS sieci z Cloudflare/Google/Quad9; Internet · X = trasa z jakością przeskoków (`--mtr`, minuta);
+  Sąsiedzi · B Opis = historia obecności (pierwszy raz, ostatnio przed wizytą, wizyty – ze spisu), L w opisie = własna nazwa i notatka (spis sieci,
+  sejf; `spis.set_label`, w wierszu zamiast nazwy z sieci); wiersz „Szukaj na liście…” (filtr, od 9 wierszy); wiersz „Lista na pendrive” = CSV
+  (`;`, BOM dla Excela, plik tylko w `/run/user`); Usługi · L = wszystkie porty TCP 1–65535 (partie po 800, ok. 15–60 s) + typowe UDP;
+  VLAN · L = test w VLAN-ach (`--vlan`, numery w `/run/user/UID/lantester-vlan.json`, karta `ltvN` na czas testu, sonda DHCP bez brania adresu,
+  brama przez ARP z 0.0.0.0; sprawdzone w `ip netns`). Wszystko trafia do gniazda (`extra`) i większość do PDF.
 - **Testy na życzenie – B „Testy”** (prośba Piotra 2026-12-20): na kafelkach LAN i Wi-Fi oraz na listach Wi-Fi i Bluetooth B otwiera „Wszystkie testy”
   (`tests_page`, `tests_items`): nazwa, do czego służy, z prawej gdzie mieszka („Brama · L”), Start uruchamia. Nowy test na życzenie = przycisk
   w szczegółach właściwego kafelka **i** wiersz w `tests_items`. Kafelki wyników nie mają już podpowiedzi „Start: szczegóły” (6 przycisków).

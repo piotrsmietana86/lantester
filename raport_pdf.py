@@ -90,6 +90,14 @@ def extra_rows(r):
             return re.sub(r"\s*\(był\s*\)|:\s*$", "", re.sub(r"MAC:\s*", "MAC ", t)).strip()
         lines = [f"{_t.strftime('%H:%M', _t.localtime(e['t']))} {nomac(e['text'])}" for e in bad[:12]]
         rows.append(("Czuwanie", st, txt + ("; " + "; ".join(lines) if lines else "") + (" …" if len(bad) > 12 else "")))
+    vl = ex.get("vlany")                            # test w VLAN-ach (2026-12-20)
+    if vl:
+        parts = []
+        for m in vl.get("vlans") or []:
+            srv = m.get("servers") or []
+            parts.append(f"VLAN {m['id']}: " + (", ".join(f"DHCP {x['server']}, oferta {x.get('offer')}" for x in srv) if srv else "brak DHCP"))
+        bad = any(not m.get("servers") or len(m["servers"]) > 1 for m in vl.get("vlans") or [])
+        rows.append(("Test w VLAN-ach", "UWAGA" if bad else "OK", "; ".join(parts)))
     tr = ex.get("trasa")                            # trasa z jakością przeskoków (2026-12-20)
     if tr:
         rows.append(("Trasa do internetu", tr.get("status", ""), f"pomiar {tr.get('seconds', 0)} s: {tr.get('text', '')}"))

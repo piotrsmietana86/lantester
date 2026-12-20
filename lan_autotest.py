@@ -2090,6 +2090,72 @@ def mtr(ifname, out, stop_ev, target=None, rounds=60):
     out({"type": "mtr_done"})
 
 
+def _arp_alive(ifname, ip, wait=1.5):
+    """Czy adres odpowiada na pytanie ARP z 0.0.0.0 (jak sprawdzanie wolnego adresu) – bez zajmowania adresu."""
+    mac = _mac_of(ifname)
+    with socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(0x0806)) as s:
+        s.bind((ifname, 0))
+        s.settimeout(0.2)
+        want = socket.inet_aton(ip)
+        end = time.monotonic() + wait
+        for _ in range(2):
+            s.send(_arp_probe(mac, ip))
+            while time.monotonic() < end:
+                try:
+                    f = s.recv(128)
+                except OSError:
+                    break
+                if len(f) >= 42 and f[20:22] == b"\x00\x02" and f[28:32] == want:
+                    return f[22:28].hex(":")
+    return None
+
+
+def vlan_test(ifname, out, ids):
+    """Test w wybranych VLAN-ach (VLAN · L, 2026-12-20): na chwilę karta wirtualna z tagiem, sonda DHCP (oferta, bez brania
+    adresu) i czy brama z oferty odpowiada na ARP. Na koniec karta usunięta. Linie {"type": "vlan", "id", ...}."""
+    def one(vid):
+        dev = f"ltv{vid}"
+        r = {"type": "vlan", "id": vid}
+        try:
+            run(["ip", "link", "del", dev])
+            rc, msg = run(["ip", "link", "add", "link", ifname, "name", dev, "type", "vlan", "id", str(vid)])
+            if rc:
+                return {**r, "error": msg.strip()[:120]}
+            run(["nmcli", "device", "set", dev, "managed", "no"], timeout=5)    # NetworkManager ma się nie wtrącać
+            run(["ip", "link", "set", dev, "up"])
+            time.sleep(0.5)
+            srv, asked = dhcp_probe(dev)
+            r["servers"] = [{k: x.get(k) for k in ("server", "mac", "vendor", "offer", "prefix", "gateway", "dns", "domain")} for x in srv]
+            r["asked"] = asked
+            gws = {g.split(",")[0].strip() for x in srv for g in [x.get("gateway") or ""] if g}
+            r["gateways"] = {g: _arp_alive(dev, g) for g in sorted(gws)}
+        except OSError as e:
+            r["error"] = str(e)[:120]
+        finally:
+            run(["ip", "link", "del", dev])
+        return r
+    with cf.ThreadPoolExecutor(min(8, len(ids)) or 1) as ex:
+        for r in ex.map(one, ids):
+            out(r)
+    out({"type": "vlan_done"})
+
+
+def vlan_request():
+    """Numery VLAN z /run/user/UID/lantester-vlan.json (pisze aplikacja); sprawdzone: 1–4094, najwyżej 16."""
+    import stat
+    uid = int(os.environ.get("SUDO_UID") or os.getuid())
+    path = f"/run/user/{uid}/lantester-vlan.json"
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)) as f:
+        st = os.fstat(f.fileno())
+        if st.st_uid != uid or not stat.S_ISREG(st.st_mode) or st.st_size > 2000:
+            raise ValueError("zły plik z prośbą")
+        ids = json.load(f).get("ids") or []
+    ids = sorted({int(x) for x in ids if 1 <= int(x) <= 4094})
+    if not ids or len(ids) > 16:
+        raise ValueError("od 1 do 16 numerów VLAN")
+    return ids
+
+
 def _trace_det(ctx):
     """Trasa z nazwami routerów i uwagą o NAT (drugi router, adres wspólny operatora)."""
     try:
@@ -2793,6 +2859,7 @@ def main():
                     help="sieć bez DHCP: szukanie urządzeń w całych zakresach prywatnych (linia „stop” na wejściu przerywa)")
     ap.add_argument("--discover-quick", action="store_true",
                     help="szukanie urządzeń z inną adresacją na tym kablu, także przy adresie z DHCP (linia „stop” przerywa)")
+    ap.add_argument("--vlan", action="store_true", help="test w VLAN-ach z /run/user/UID/lantester-vlan.json")
     ap.add_argument("--mtr", action="store_true", help="trasa z jakością przeskoków, 60 s (linia „stop” kończy)")
     ap.add_argument("--l2-live", action="store_true",
                     help="rozgłoszenia i multicast na żywo, co sekundę (linia „stop” na wejściu kończy)")
@@ -2810,6 +2877,14 @@ def main():
 
     if args.blink:
         blink(args.interface, out)
+        return
+    if args.vlan:
+        try:
+            ids = vlan_request()
+        except (OSError, ValueError) as e:
+            out({"type": "vlan_error", "text": str(e)[:120]})
+            return
+        vlan_test(args.interface, out, ids)
         return
     if args.tdr:
         tdr(args.interface, out)

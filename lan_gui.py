@@ -4025,6 +4025,8 @@ class App(QMainWindow):
                     ("R", "Prędkość", lambda: self.open_speed("internet")), ("X", "Trasa", self.start_mtr)]
         elif self.kind == "lan" and name == "DNS i porty":
             keys = [("L", "Porty wychodzące", self.check_egress), ("R", "Porównaj DNS", self.check_dns)]
+        elif self.kind == "lan" and name == "VLAN":
+            keys = [("L", "Test w VLAN-ie", self.ask_vlan)]
         elif self.kind == "lan" and name == "Switch (LLDP)":
             keys = [("L", "Rozgłoszenia na żywo", self.start_l2)]
         self.detail.show_result(layer, name, r, hint="↑↓ przewijanie   Select: kafelki" if keys else None)
@@ -5145,7 +5147,8 @@ class App(QMainWindow):
             return go
         if mode == "lan":
             no_ip = self.no_ipv4()
-            t = [("Rozgłoszenia na żywo", "Switch · L", "wykres burzy rozgłoszeń i pętli, kto najwięcej wysyła", self.start_l2),
+            t = [("Test w VLAN-ie", "VLAN · L", "DHCP i brama w wybranych VLAN-ach – np. telefony, kamery, goście", self.ask_vlan),
+                 ("Rozgłoszenia na żywo", "Switch · L", "wykres burzy rozgłoszeń i pętli, kto najwięcej wysyła", self.start_l2),
                  ("Mruganie portem switcha", "kafelki · X", "dioda portu na switchu mruga – tak znajdziesz gniazdo w szafie", self.start_blink),
                  ("Pomiar długości kabla", "Kabel (TDR)", "tylko bez linku: wolny koniec albo przerwany kabel; ekran główny", self.start_tdr),
                  ("Ustaw adres" if no_ip else "Stały adres", "Adres IP · L", "własny adres testera w sieci bez DHCP albo zamiast DHCP",
@@ -5252,6 +5255,102 @@ class App(QMainWindow):
         p.readyReadStandardOutput.connect(on_out)
         p.finished.connect(done)
         p.start("sudo", ["-n", "/usr/bin/python3", ENGINE, "--discover-full"])
+
+    # --- test w wybranych VLAN-ach (VLAN · L, 2026-12-20)
+    def ask_vlan(self):
+        if self._running() or self.tdr_proc or self.blink_proc:
+            return
+        seen = next(((r.get("details") or {}).get("tagged_vlans_seen") or [] for r in self.results.values() if r.get("name") == "VLAN"), [])
+        back = self.stack.currentWidget()
+
+        def done(txt):
+            ids = sorted({int(x) for x in re.findall(r"\d+", txt) if 1 <= int(x) <= 4094})
+            if not ids or len(ids) > 16:
+                self.show_overlay("Podaj od 1 do 16 numerów VLAN\n(1–4094, np. 10, 20)", 3000, danger=True)
+                return
+            self.start_vlan(ids, back)
+        self.form_page.ask("Test w VLAN-ie", "Tester na chwilę dołoży kartę z tym numerem VLAN, zapyta o DHCP (bez brania adresu) i sprawdzi, "
+                           "czy brama odpowiada. " + (f"Na porcie słychać: {', '.join(map(str, seen))}." if seen else
+                                                    "Na porcie nie słychać tagów – port zwykły albo VLAN-y milczą."),
+                           [("Numery VLAN:", ", ".join(map(str, seen[:16])), 80)], "Sprawdź", done,
+                           lambda: self.stack.setCurrentWidget(back))
+        self.stack.setCurrentWidget(self.form_page)
+        self.form_page.focus()
+
+    def start_vlan(self, ids, back):
+        if not self._carrier():
+            self.show_overlay("Brak kabla", 2000)
+            return
+        path = f"/run/user/{os.getuid()}/lantester-vlan.json"
+        try:
+            with open(path, "w") as f:
+                json.dump({"ids": ids}, f)
+        except OSError as e:
+            self.show_overlay(f"Nie udało się\n{e.strerror}", 3000, danger=True)
+            return
+        self.stack.setCurrentWidget(back)
+        self.show_overlay(f"Sprawdzam VLAN: {', '.join(map(str, ids))}…\nok. {5 + 2 * ((len(ids) - 1) // 8)} s", 0)
+        p, buf, rows = QProcess(self), [b""], []
+        t0 = time.monotonic()
+
+        def on_out():
+            buf[0] += bytes(p.readAllStandardOutput())
+            *lines, buf[0] = buf[0].split(b"\n")
+            for ln in lines:
+                try:
+                    rows.append(json.loads(ln))
+                except json.JSONDecodeError:
+                    pass
+
+        def done(_code, _st):
+            on_out()
+            self.overlay.hide()
+            err = next((m["text"] for m in rows if m.get("type") == "vlan_error"), None) or \
+                bytes(p.readAllStandardError()).decode(errors="replace").strip()[-80:]
+            res = [m for m in rows if m.get("type") == "vlan"]
+            if not res:
+                self.show_overlay("Test VLAN nie zadziałał\n" + ("uruchom ponownie install.sh" if "sudo" in err.lower() else err), 5000, danger=True)
+                return
+            self.attach("vlany", {"time": time.strftime("%H:%M"), "vlans": res})
+            log_event(f"test VLAN: {len(res)} sprawdzonych, z DHCP {sum(1 for m in res if m.get('servers'))}")
+            self.show_vlan(res, round(time.monotonic() - t0, 1), back)
+        p.readyReadStandardOutput.connect(on_out)
+        p.finished.connect(done)
+        p.start("sudo", ["-n", "/usr/bin/python3", ENGINE, "--vlan"])
+
+    def show_vlan(self, res, dur, back):
+        det, bad = {}, 0
+        for m in res:
+            srv = m.get("servers") or []
+            if m.get("error"):
+                txt, bad = f"błąd: {m['error']}", bad + 1
+            elif not srv:
+                txt, bad = (f"brak DHCP ({m.get('asked', 0)} zapytań bez odpowiedzi) – VLAN nie dochodzi do tego portu "
+                            "albo nie ma w nim serwera"), bad + 1
+            else:
+                parts = []
+                for x in srv:
+                    g = (x.get("gateway") or "").split(",")[0].strip()
+                    alive = (m.get("gateways") or {}).get(g)
+                    parts.append(f"DHCP {x['server']} ({x.get('vendor') or x.get('mac')}) · oferuje {x.get('offer')}/{x.get('prefix') or '?'}"
+                                 + (f" · brama {g} {'odpowiada' if alive else 'NIE odpowiada'}" if g else " · bez bramy")
+                                 + (f" · DNS {', '.join(x['dns'])}" if x.get("dns") else ""))
+                    if g and not alive:
+                        bad += 1
+                if len(srv) > 1:
+                    parts.append("UWAGA: kilka serwerów DHCP w tym VLAN-ie")
+                    bad += 1
+                txt = "\n".join(parts)
+            det[f"VLAN {m['id']}"] = txt
+        det["Jak sprawdzone"] = ("karta wirtualna z tagiem na czas testu, zapytanie DHCP bez brania adresu, brama sprawdzana pytaniem ARP; "
+                                 "tester nie zajmuje adresu i nic nie zmienia w sieci")
+        ok = sum(1 for m in res if m.get("servers"))
+        summ = f"z DHCP {ok} z {len(res)}"
+        self.detail.show_result("L2", "Test w VLAN-ie", {"status": "UWAGA" if bad else "OK", "summary": summ, "details": det, "duration_s": dur},
+                                back=lambda: self.stack.setCurrentWidget(back) if back is not self.detail else self.open_detail(self.last_idx),
+                                hint="↑↓ przewijanie   Select: wstecz", header=f"{summ} · {fmt_dur(dur)}")
+        self.detail.foot.set_keys([("A", "Inne numery", self.ask_vlan)])
+        self.stack.setCurrentWidget(self.detail)
 
     # --- opis urządzenia z listy Sąsiedzi (B, 2026-12-20): historia obecności, własna nazwa i notatka
     def device_info(self, x):

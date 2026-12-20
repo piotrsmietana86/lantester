@@ -83,3 +83,12 @@ Rzeczy, których nie da się zrobić zdalnie. Dopisywać na bieżąco, zrobione 
 - [x] **Porty wychodzące** – 2026-12-19 w sieci Piotra wszystkie przechodzą. Zostaje: kafelek „DNS i porty”, przycisk L w sieci firmowej z zaporą.
 - **PPPoE i DHCPv6:** sprawdzone tylko na udawanych serwerach. Przy okazji wpiąć tester w kabel z modemu/ONT z PPPoE (kafelek Serwery DHCP ma pokazać „łącze PPPoE”) i w sieć z IPv6.
 - **Kamery ONVIF:** w sieci Piotra żadne urządzenie nie odpowiedziało na WS-Discovery – u klienta z kamerami sprawdzić, czy lista Sąsiedzi pokazuje model.
+
+## Nowe funkcje 2026-12-20 (druga partia)
+- Na liście Sąsiedzi wybierz urządzenie i naciśnij B: czy widać historię, potem L i wpisz własną nazwę – po powrocie lista ma pokazać tę nazwę.
+- Na liście Sąsiedzi wiersz „Szukaj na liście…” na górze: wpisz np. „kamera” i sprawdź, czy lista się zawęża; Start na tym wierszu pokazuje wszystko.
+- Na samym dole listy Sąsiedzi „Lista na pendrive”: z włożonym pendrive’em, potem otwórz plik w Excelu (polskie litery, kolumny).
+- Usługi urządzenia (A), potem L „Wszystkie porty”: czy widać postęp w procentach i wynik po około pół minuty.
+- Kafelek VLAN, L „Test w VLAN-ie”: na porcie z VLAN-ami (np. port do punktu dostępowego) wpisz numery i sprawdź, czy znajduje DHCP.
+- Kafelek Internet, X „Trasa”, oraz DNS i porty, R „Porównaj DNS”: czy wyniki wyglądają rozsądnie.
+
