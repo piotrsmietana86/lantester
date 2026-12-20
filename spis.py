@@ -119,15 +119,34 @@ def update(hosts, net, switch=None, now=None):
         d = devs.setdefault(m, {"first": now, "visits": 0})
         if d.get("last", 0) < vs:                         # pierwszy raz w tej wizycie
             d["visits"] = d.get("visits", 0) + 1
+            if d.get("last"):
+                d["prev_last"] = d["last"]                # ostatnio widziane przed tą wizytą (historia, 2026-12-20)
         d.update(ip=h["ip"], vendor=h.get("vendor") or "", last=now)
         if h.get("name"):
             d["name"] = h["name"]
     rec["last"] = now
     _save(rec)
     res = compare(rec, cur, rnd, router_changed)
+    res["id"], res["visits_total"] = rec["id"], rec["visits"]
+    res["history"] = {m: {k: d[k] for k in ("first", "prev_last", "visits", "label", "note") if d.get(k)} for m, d in devs.items()}
     if router_changed:                                    # stary router na adresie bramy to nie podmiana, tylko wymiana
         res["replaced"] = [x for x in res["replaced"] if x["old_mac"] != old_gw]
     return res
+
+
+def set_label(rec_id, mac, label, note):
+    """Własna nazwa i notatka urządzenia w spisie tej sieci (prośba Piotra 2026-12-20) – w sejfie, jak cały spis."""
+    rec = next((r for r in _load_all() if r.get("id") == rec_id), None)
+    if not rec:
+        return False
+    d = rec["devices"].setdefault(mac, {"first": time.time(), "visits": 0})
+    for k, v in (("label", label), ("note", note)):
+        if v:
+            d[k] = v
+        else:
+            d.pop(k, None)
+    _save(rec)
+    return True
 
 
 def stable(d, visits_before):

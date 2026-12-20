@@ -1523,10 +1523,38 @@ class NeighborsPage(ListPage):
         self.foot.hide()
         foot, (self.add_btn, *_) = button_footer(
             "Start: ping", ("L|Dodaj/usuń", self.pick), ("R|Wpisz", self.type_addr), ("X|Wybrane", app.open_targets),
-            ("Y|Szukaj", app.start_quick), ("A|Usługi", self.services))
+            ("Y|Szukaj", app.start_quick), ("A|Usługi", self.services), ("B|Opis", self.describe))
         self.layout().addWidget(foot)
         self.hint = foot.findChild(QLabel)           # podpowiedź zależy od zaznaczonego wiersza
+        self.hint.hide()                             # sześć przycisków zajmuje całą szerokość (B Opis, 2026-12-20)
         self.net, self.del_at, self.keep = None, (None, 0.0), None
+        self.query = ""                              # filtr listy (wiersz „Szukaj na liście…”, 2026-12-20)
+
+    def hist(self, mac):
+        """Historia i własna nazwa/notatka z spisu tej sieci (sejf)."""
+        ch = (self.app.results.get(ARP_IDX) or {}).get("changes") or {}
+        return (ch.get("history") or {}).get(mac or "", {})
+
+    def describe(self):
+        """B: opis zaznaczonego urządzenia – historia obecności, własna nazwa i notatka (2026-12-20)."""
+        if self.rows:
+            x = self.payloads[self.current()]
+            if x.get("mac") or x.get("addr"):
+                self.keep = x["key"]
+                self.app.device_info(x)
+            else:
+                self.app.show_overlay("Wybierz urządzenie", 1500)
+
+    def ask_query(self):
+        app = self.app
+
+        def done(q):
+            self.query = q.strip()
+            self.back_here(None)
+        app.form_page.ask("Szukaj na liście", "Fragment nazwy, adresu, MAC-a, producenta albo rodzaju (np. „kamera”, „.50”, „brother”).",
+                          [("Szukaj:", self.query, 40)], "Szukaj", done, lambda: self.back_here(None))
+        app.stack.setCurrentWidget(app.form_page)
+        app.form_page.focus()
 
     def entries(self):
         """Wiersze: najpierw problemy (konflikt IP, inny MAC, brak stałego, nowe), inna adresacja, potem wybrane, pozostałe ze skanu
@@ -1561,6 +1589,11 @@ class NeighborsPage(ListPage):
             own, clash = "ten tester" in v, "KONFLIKT" in v
             mark = (f"! inny MAC – był tu: {repl[h['mac']]['old_vendor'] or 'inne urządzenie'}" if h["mac"] in repl else
                     "● nowe" if h["mac"] in new else f"był {moved[h['mac']]}" if h["mac"] in moved else "")
+            hs = self.hist(h["mac"])
+            if hs.get("label"):
+                h["name"] = hs["label"]
+            if hs.get("note"):
+                mark = " · ".join(x for x in (mark, "✎ " + hs["note"]) if x)
             vd = self.app.vendor_dev(h["ip"])
             if vd and vd["warnings"]:
                 mark = " · ".join(x for x in (mark, f"! uwagi: {len(vd['warnings'])} (A)") if x)
@@ -1580,6 +1613,13 @@ class NeighborsPage(ListPage):
         # inna adresacja zaraz pod problemami i nowymi urządzeniami (prośba Piotra 2026-12-19; wcześniej na dole listy)
         out += [{**x, "rank": 4} for x in self.other_entries()]
         out.sort(key=lambda x: x.get("rank", 9))    # sortowanie stabilne: w grupie zostaje kolejność adresów
+        if self.query:
+            q = self.query.lower()
+            out = [x for x in out if q in " ".join(str(x.get(k) or "") for k in ("name", "addr", "mac", "sub", "right")).lower()]
+        if len(out) > 8 or self.query:
+            out.insert(0, {"key": "f", "name": f"Szukaj: „{self.query}” – znaleziono {len(out)}" if self.query else "Szukaj na liście…",
+                           "right": "", "color": ACCENT if self.query else LINE, "find": True,
+                           "sub": "Start: pokaż wszystko" if self.query else "nazwa, adres, MAC, producent albo rodzaj"})
         for m in self.app.manual:
             out.append({"key": "m" + m["addr"], "addr": m["addr"], "name": m["addr"], "right": m.get("status", ""),
                         "sub": " · ".join(x for x in ("wpisane ręcznie", m.get("text")) if x),
@@ -1638,7 +1678,9 @@ class NeighborsPage(ListPage):
             self.hint.setText("Y: szukaj")
             return
         x = self.payloads[self.current()]
-        if x.get("search"):
+        if x.get("find"):
+            t = "Start: pokaż wszystko" if self.query else "Start: szukaj"
+        elif x.get("search"):
             t = "Start: szukaj"
         elif x.get("type"):
             t = "Start: wpisz adres"
@@ -1667,7 +1709,8 @@ class NeighborsPage(ListPage):
         self.set_items(html.escape(arp.get("summary") or "brak wyniku") + (f"<br>{html.escape(kinds)}" if kinds else "")
                        + (" · trwa sprawdzanie wybranych…" if self.app.targets_busy else ""),
                        items, self.open_row, "")
-        i = next((i for i, p in enumerate(self.payloads) if p["key"] == keep), 0)
+        first = 1 if len(self.payloads) > 1 and self.payloads[0].get("find") else 0     # wiersz szukania nad listą
+        i = next((i for i, p in enumerate(self.payloads) if p["key"] == keep), first)
         self.rows[i].setFocus()
         self.update_hint()
         if i:
@@ -1685,7 +1728,13 @@ class NeighborsPage(ListPage):
 
     def open_row(self, x):
         self.keep = x["key"]
-        if x.get("type"):
+        if x.get("find"):
+            if self.query:
+                self.query = ""
+                self.back_here(None)
+            else:
+                self.ask_query()
+        elif x.get("type"):
             self.type_addr()
         elif x.get("search"):
             self.app.start_quick()
@@ -5140,6 +5189,66 @@ class App(QMainWindow):
         p.readyReadStandardOutput.connect(on_out)
         p.finished.connect(done)
         p.start("sudo", ["-n", "/usr/bin/python3", ENGINE, "--discover-full"])
+
+    # --- opis urządzenia z listy Sąsiedzi (B, 2026-12-20): historia obecności, własna nazwa i notatka
+    def device_info(self, x):
+        nb = self.neighbors_page
+        mac, addr = x.get("mac") or "", x.get("addr") or ""
+        h = next((h for h in self.lan_hosts() or [] if h.get("mac") == mac and h.get("ip") == addr), {})
+        hs = nb.hist(mac)
+        ch = (self.results.get(ARP_IDX) or {}).get("changes") or {}
+        det = {}
+        for k, v in (("Własna nazwa", hs.get("label")), ("Notatka", hs.get("note")), ("Nazwa z sieci", h.get("name")),
+                     ("Rodzaj", h.get("kind")), ("Model", h.get("model")), ("Adres IP", addr), ("MAC", mac),
+                     ("Producent karty", h.get("vendor") or x.get("vendor"))):
+            if v:
+                det[k] = v
+        if spis.random_mac(mac):
+            det["Historia"] = "losowy MAC (telefon, laptop) – zmienia się, więc tester go nie zapamiętuje"
+        elif hs:
+            vt = ch.get("visits_total") or 0
+            det["Pierwszy raz"] = spis.date_text(hs.get("first"))
+            det["Ostatnio przed tą wizytą"] = spis.date_text(hs.get("prev_last")) if hs.get("prev_last") else "– (pierwsza wizyta z nim)"
+            det["Wizyty z nim"] = f"{hs.get('visits', 0)} z {vt}" + (" – stałe urządzenie" if spis.stable(hs, vt - 1) else "")
+        else:
+            det["Historia"] = ("podaj PIN – historia jest w zapisanych danych" if sejf.locked()
+                               else "brak – sieć jeszcze nie spisana" if not ch.get("id") else "brak")
+        u = (self.extra.get("uslugi") or {}).get(addr)
+        if u:
+            det["Usługi"] = ", ".join(str(o["port"]) for o in u.get("open") or []) or "brak otwartych"
+            if u.get("warnings"):
+                det["Uwagi"] = "\n".join("• " + w for w in u["warnings"])
+        title = hs.get("label") or x.get("name") or addr
+        self.detail.show_result("L2", title[:28], {"status": "OK", "summary": addr, "details": det}, back=lambda: nb.back_here(),
+                                hint="↑↓ przewijanie   Select: lista", header=addr)
+        keys = [("A", "Usługi", lambda: nb.services_for(x))]
+        if mac and not spis.random_mac(mac) and ch.get("id"):
+            keys.insert(0, ("L", "Nazwa i notatka", lambda: self.edit_label(x)))
+        self.detail.foot.set_keys(keys)
+        self.stack.setCurrentWidget(self.detail)
+
+    def edit_label(self, x):
+        nb, mac = self.neighbors_page, x.get("mac") or ""
+        ch = (self.results.get(ARP_IDX) or {}).get("changes") or {}
+        hs = nb.hist(mac)
+
+        def done(label, note):
+            if sejf.locked() or not spis.set_label(ch.get("id"), mac, label, note):
+                self.show_overlay("Nie zapisano\nzapisane dane zamknięte – podaj PIN", 3000, danger=True)
+            else:
+                d = ch.setdefault("history", {}).setdefault(mac, {})
+                for k, v in (("label", label), ("note", note)):
+                    if v:
+                        d[k] = v
+                    else:
+                        d.pop(k, None)
+                log_event("sąsiedzi: zapisano nazwę urządzenia")       # bez nazwy – dziennik jest jawny
+            self.device_info(x)
+        self.form_page.ask("Nazwa i notatka", "Zapamiętane w tej sieci – przy następnej wizycie urządzenie będzie się tak nazywać. "
+                           "Puste pole = usuń.", [("Własna nazwa:", hs.get("label", ""), 32), ("Notatka:", hs.get("note", ""), 120)],
+                           "Zapisz", done, lambda: self.device_info(x))
+        self.stack.setCurrentWidget(self.form_page)
+        self.form_page.focus()
 
     # --- trasa z jakością przeskoków (X w szczegółach Internet, 2026-12-20)
     def start_mtr(self):
