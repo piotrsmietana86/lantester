@@ -2030,6 +2030,66 @@ def traceroute(ctx, target):
     return [hops.get(i, {"hop": i, "ip": None, "ms": None}) for i in range(1, last + 1)], reached
 
 
+def mtr(ifname, out, stop_ev, target=None, rounds=60):
+    """Trasa z jakością przeskoków (Internet · R, 2026-12-20): najpierw droga, potem co sekundę sonda do każdego przeskoku;
+    straty i czasy na każdym. Linie {"type": "mtr", "round", "hops": [{hop, ip, sent, recv, last, avg, best, worst}]}."""
+    ctx = Ctx(ifname)
+    target = target or INTERNET_PING
+    hops, _ = traceroute(ctx, target)
+    st = [{"hop": h["hop"], "ip": h["ip"], "sent": 0, "recv": 0, "last": None, "sum": 0.0, "best": None, "worst": None} for h in hops]
+    if not st:
+        out({"type": "mtr_error", "text": "brak drogi do internetu"})
+        return
+    ident = random.getrandbits(16)
+    with socket.socket(socket.AF_INET, socket.SOCK_RAW, socket.IPPROTO_ICMP) as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, ifname.encode())
+        for rnd in range(1, rounds + 1):
+            if stop_ev.is_set():
+                break
+            sent = {}
+            t0 = time.monotonic()
+            for h in st:
+                seq = (rnd * 64 + h["hop"]) & 0xFFFF
+                pkt = struct.pack("!BBHHH", 8, 0, 0, ident, seq) + b"lantester"
+                pkt = pkt[:2] + struct.pack("!H", _checksum(pkt)) + pkt[4:]
+                s.setsockopt(socket.IPPROTO_IP, socket.IP_TTL, h["hop"])
+                try:
+                    s.sendto(pkt, (target, 0))
+                    sent[seq] = (h, time.monotonic())
+                    h["sent"] += 1
+                except OSError:
+                    pass
+            while (left := t0 + 1.0 - time.monotonic()) > 0:
+                s.settimeout(left)
+                try:
+                    data, (ip, _) = s.recvfrom(1500)
+                except OSError:
+                    break
+                at = time.monotonic()
+                p = data[(data[0] & 15) * 4:]
+                if p[:1] == b"\x0b":
+                    inner = p[8:]
+                    p = inner[(inner[0] & 15) * 4:] if inner else b""
+                elif p[:1] != b"\0":
+                    continue
+                if len(p) < 8:
+                    continue
+                pid, seq = struct.unpack("!HH", p[4:8])
+                if pid != ident or seq not in sent:
+                    continue
+                h, t = sent.pop(seq)
+                ms = round((at - t) * 1000, 1)
+                h["recv"] += 1
+                h["ip"] = h["ip"] or ip
+                h["last"], h["sum"] = ms, h["sum"] + ms
+                h["best"] = ms if h["best"] is None else min(h["best"], ms)
+                h["worst"] = ms if h["worst"] is None else max(h["worst"], ms)
+            out({"type": "mtr", "round": rnd, "target": target,
+                 "hops": [{**{k: h[k] for k in ("hop", "ip", "sent", "recv", "last", "best", "worst")},
+                           "avg": round(h["sum"] / h["recv"], 1) if h["recv"] else None} for h in st]})
+    out({"type": "mtr_done"})
+
+
 def _trace_det(ctx):
     """Trasa z nazwami routerów i uwagą o NAT (drugi router, adres wspólny operatora)."""
     try:
@@ -2733,6 +2793,7 @@ def main():
                     help="sieć bez DHCP: szukanie urządzeń w całych zakresach prywatnych (linia „stop” na wejściu przerywa)")
     ap.add_argument("--discover-quick", action="store_true",
                     help="szukanie urządzeń z inną adresacją na tym kablu, także przy adresie z DHCP (linia „stop” przerywa)")
+    ap.add_argument("--mtr", action="store_true", help="trasa z jakością przeskoków, 60 s (linia „stop” kończy)")
     ap.add_argument("--l2-live", action="store_true",
                     help="rozgłoszenia i multicast na żywo, co sekundę (linia „stop” na wejściu kończy)")
     ap.add_argument("--lldp-wait", type=int, default=LLDP_WAIT_S,
@@ -2753,7 +2814,7 @@ def main():
     if args.tdr:
         tdr(args.interface, out)
         return
-    if args.discover_full or args.discover_quick or args.l2_live:
+    if args.discover_full or args.discover_quick or args.l2_live or args.mtr:
         stop_ev = threading.Event()
 
         def watch_stdin():
@@ -2762,7 +2823,8 @@ def main():
                     stop_ev.set()
                     return
         threading.Thread(target=watch_stdin, daemon=True).start()
-        (discover_full if args.discover_full else discover_quick if args.discover_quick else l2_live)(args.interface, out, stop_ev)
+        (discover_full if args.discover_full else discover_quick if args.discover_quick else l2_live if args.l2_live
+         else mtr)(args.interface, out, stop_ev)
         return
 
     if args.stream:

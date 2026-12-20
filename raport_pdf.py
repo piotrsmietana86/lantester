@@ -90,6 +90,9 @@ def extra_rows(r):
             return re.sub(r"\s*\(był\s*\)|:\s*$", "", re.sub(r"MAC:\s*", "MAC ", t)).strip()
         lines = [f"{_t.strftime('%H:%M', _t.localtime(e['t']))} {nomac(e['text'])}" for e in bad[:12]]
         rows.append(("Czuwanie", st, txt + ("; " + "; ".join(lines) if lines else "") + (" …" if len(bad) > 12 else "")))
+    tr = ex.get("trasa")                            # trasa z jakością przeskoków (2026-12-20)
+    if tr:
+        rows.append(("Trasa do internetu", tr.get("status", ""), f"pomiar {tr.get('seconds', 0)} s: {tr.get('text', '')}"))
     dn = ex.get("dns_porownanie")                   # porównanie serwerów DNS (2026-12-20)
     if dn:
         loc = [x for x in dn.get("rows") or [] if x.get("local")]

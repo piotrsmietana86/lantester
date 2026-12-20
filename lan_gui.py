@@ -2791,6 +2791,96 @@ class TdrPage(QWidget):
             labs[2].setText(f"{m:.1f} m".replace(".", ",") if m is not None else "–")
 
 
+def mtr_verdict(hops):
+    """(stan, zdanie) z wyniku trasy: liczą się straty, które ciągną się do celu – pojedynczy router po drodze, który nie
+    odpowiada na każdą sondę, ruchu nie gubi."""
+    hs = [h for h in hops if h.get("sent")]
+    if not hs:
+        return "UWAGA", "brak wyniku"
+    loss = lambda h: 100 * (h["sent"] - h["recv"]) / h["sent"]
+    end = loss(hs[-1])
+    if hs[-1]["recv"] == 0:
+        last_ok = max((h["hop"] for h in hs if h["recv"]), default=0)
+        return "BŁĄD", f"cel nie odpowiada; ostatni odpowiadający przeskok: {last_ok}"
+    txt, st = f"do celu straty {end:.0f}%", "OK" if end < 2 else "UWAGA" if end < 10 else "BŁĄD"
+    if end >= 2:
+        start = hs[-1]
+        for h in reversed(hs):
+            if not h["recv"]:
+                continue                     # router, który w ogóle nie odpowiada na sondy, nic nie mówi
+            if loss(h) >= end / 2:
+                start = h
+            else:
+                break
+        txt += f"; zaczynają się na przeskoku {start['hop']} ({start.get('ip') or '?'})" + \
+               (" – to już sieć lokalna albo router klienta" if start["hop"] == 1 else " – przed nim czysto, tam szukać przyczyny")
+    jumps = [(a, b) for a, b in zip(hs, hs[1:]) if a.get("avg") and b.get("avg") and b["avg"] - a["avg"] > 30
+             and hs[-1].get("avg", 0) - a["avg"] > 30]
+    if jumps:
+        a, b = jumps[0]
+        txt += f"; opóźnienie rośnie na przeskoku {b['hop']} (+{b['avg'] - a['avg']:.0f} ms)"
+    elif end < 2 and any(loss(h) >= 10 for h in hs[:-1]):
+        txt += "; niektóre routery po drodze nie odpowiadają na każdą sondę – to normalne, ruch idzie dalej"
+    return st, txt
+
+
+class MtrPage(QWidget):
+    """Trasa z jakością przeskoków na żywo (Internet · X, 2026-12-20)."""
+
+    def __init__(self, app):
+        super().__init__()
+        self.setObjectName("page")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        lay.addWidget(TopBar("Trasa do internetu", on_back=app.stop_mtr))
+        box = QVBoxLayout()
+        box.setContentsMargins(12, 8, 12, 6)
+        box.setSpacing(6)
+        self.state = QLabel("")
+        self.state.setWordWrap(True)
+        self.state.setStyleSheet("font-size:15px; font-weight:700;")
+        box.addWidget(self.state)
+        self.table = QLabel("")
+        self.table.setTextFormat(Qt.TextFormat.PlainText)
+        self.table.setStyleSheet(f"font:12px '{MONO}';")
+        self.table.setAlignment(Qt.AlignmentFlag.AlignTop)
+        box.addWidget(self.table, 1)
+        self.note = QLabel("Co sekundę sonda do każdego routera po drodze, przez minutę. Liczą się straty, które ciągną się aż do celu.")
+        self.note.setWordWrap(True)
+        self.note.setStyleSheet(f"color:{MUTED}; font-size:11px;")
+        box.addWidget(self.note)
+        lay.addLayout(box, 1)
+        foot, (self.again,) = button_footer("Select: wstecz", ("A|Od nowa", app.start_mtr))
+        lay.addWidget(foot)
+
+    def reset(self):
+        self.hops, self.round = [], 0
+        self.state.setText("Ustalam drogę…")
+        self.state.setStyleSheet("font-size:15px; font-weight:700;")
+        self.table.setText("")
+        self.again.setEnabled(False)
+
+    def add(self, m):
+        self.hops, self.round = m["hops"], m["round"]
+        st, txt = mtr_verdict(self.hops)
+        self.state.setText(f"{self.round} s z 60 · {txt}")
+        self.state.setStyleSheet(f"font-size:15px; font-weight:700; color:{STATUS_BG[st]};")
+        rows = [" #  router            straty  średnio  najgorzej"]
+        for h in self.hops:
+            ls = 100 * (h["sent"] - h["recv"]) / h["sent"] if h["sent"] else 0
+            def f(v):
+                return "–" if v is None else num(v, 1 if v < 10 else 0)
+            rows.append(f"{h['hop']:>2}  {(h.get('ip') or '?')[:16]:<16}  {num(ls, 0):>4}%  {f(h.get('avg')):>7}  {f(h.get('worst')):>8}")
+        self.table.setText("\n".join(rows))
+
+    def finish(self):
+        self.again.setEnabled(True)
+        if self.round:
+            self.state.setText(self.state.text().replace(f"{self.round} s z 60 · ", "Wynik z {} s · ".format(self.round)))
+
+
+
 class WatchPage(QWidget):
     """Czuwanie (prośba Piotra 2026-12-20): stan na górze, zdarzenia z godziną – najnowsze na górze."""
 
@@ -3137,6 +3227,7 @@ class App(QMainWindow):
         self.tests_page = ListPage(self, "Wszystkie testy")
         self.l2_page, self.l2_proc = L2Page(self), None
         self.watch_page, self.watch_proc, self.watch_stop_at = WatchPage(self), None, 0
+        self.mtr_page, self.mtr_proc = MtrPage(self), None
         self.disc_page, self.disc_proc = DiscPage(self), None
         self.alias = None                          # dodatkowy adres do pingu urządzenia z inną adresacją: {"net", "ip"}
         QProcess.startDetached("sudo", ["-n", "/usr/bin/python3", ADDR, "--alias-clear"])   # pozostałość po awarii
@@ -3147,7 +3238,7 @@ class App(QMainWindow):
         for p in (self.home, self.results_page, self.detail, self.msg, self.wifi_menu,
                   self.list_page, self.pw_page, self.name_page, self.sockets_page, self.ping_page, self.speed_page,
                   self.record_page, self.recordings_page, self.form_page, self.targets_page, self.neighbors_page,
-                  self.tdr_page, self.settings_page, self.disc_page, self.tests_page, self.l2_page, self.watch_page):
+                  self.tdr_page, self.settings_page, self.disc_page, self.tests_page, self.l2_page, self.watch_page, self.mtr_page):
             self.stack.addWidget(p)
         self.kind = "lan"
         self.bg = Bg()
@@ -3875,7 +3966,7 @@ class App(QMainWindow):
                     ("X", "Czuwanie", self.start_watch)]
         elif self.kind == "lan" and name == "Internet":
             keys = [("L", "Ping internetu", lambda: self.open_ping(None, "net", "net")),
-                    ("R", "Prędkość internetu", lambda: self.open_speed("internet"))]
+                    ("R", "Prędkość", lambda: self.open_speed("internet")), ("X", "Trasa", self.start_mtr)]
         elif self.kind == "lan" and name == "DNS i porty":
             keys = [("L", "Porty wychodzące", self.check_egress), ("R", "Porównaj DNS", self.check_dns)]
         elif self.kind == "lan" and name == "Switch (LLDP)":
@@ -4966,6 +5057,8 @@ class App(QMainWindow):
                   ("Ping bramy", "Brama · L", "długi pomiar: przerwy i opóźnienia w sieci lokalnej", lambda: self.open_ping(None, "gw", "gw")),
                   ("Prędkość w sieci lokalnej", "Brama · R", "do komputera z programem iperf3", lambda: self.open_speed("lan")),
                   ("Ping internetu", "Internet · L", "długi pomiar: przerwy i opóźnienia do internetu", lambda: self.open_ping(None, "net", "net")),
+                  ("Trasa z jakością przeskoków", "Internet · X", "na którym routerze po drodze giną pakiety – dowód dla operatora",
+                   self.start_mtr),
                   ("Prędkość internetu", "Internet · R", "pobieranie, wysyłanie i opóźnienie pod obciążeniem", lambda: self.open_speed("internet")),
                   ("Porty wychodzące", "DNS i porty · L", "czy z tej sieci wyjdzie poczta, VPN, kamery w chmurze", self.check_egress),
                   ("Porównanie DNS", "DNS i porty · R", "czy DNS sieci nie spowalnia otwierania stron", self.check_dns),
@@ -5047,6 +5140,56 @@ class App(QMainWindow):
         p.readyReadStandardOutput.connect(on_out)
         p.finished.connect(done)
         p.start("sudo", ["-n", "/usr/bin/python3", ENGINE, "--discover-full"])
+
+    # --- trasa z jakością przeskoków (X w szczegółach Internet, 2026-12-20)
+    def start_mtr(self):
+        if self.mtr_proc or self.tdr_proc or self.blink_proc or self.disc_proc or self._running():
+            return
+        if not self._carrier():
+            self.show_overlay("Brak kabla", 2000)
+            return
+        if self.stack.currentWidget() is not self.mtr_page:
+            self.mtr_back = self.stack.currentWidget()
+        p = QProcess(self)
+        self.mtr_proc, buf = p, [b""]
+        self.mtr_page.reset()
+        self.stack.setCurrentWidget(self.mtr_page)
+
+        def on_out():
+            buf[0] += bytes(p.readAllStandardOutput())
+            *lines, buf[0] = buf[0].split(b"\n")
+            for ln in lines:
+                try:
+                    m = json.loads(ln)
+                except json.JSONDecodeError:
+                    continue
+                if m.get("type") == "mtr":
+                    self.mtr_page.add(m)
+                elif m.get("type") == "mtr_error":
+                    self.mtr_page.state.setText(m.get("text", "błąd"))
+
+        def done(_code, _st):
+            on_out()
+            self.mtr_proc = None
+            self.mtr_page.finish()
+            if self.mtr_page.hops:
+                st, txt = mtr_verdict(self.mtr_page.hops)
+                self.attach("trasa", {"status": st, "text": txt, "seconds": self.mtr_page.round, "hops": self.mtr_page.hops,
+                                      "time": time.strftime("%H:%M")})
+                log_event(f"trasa: {st}, {self.mtr_page.round} s")
+        p.readyReadStandardOutput.connect(on_out)
+        p.finished.connect(done)
+        p.start("sudo", ["-n", "/usr/bin/python3", ENGINE, "--mtr"])
+
+    def stop_mtr(self):
+        if self.mtr_proc:
+            self.mtr_proc.write(b"stop\n")
+            return
+        back = getattr(self, "mtr_back", None)
+        if back is self.detail or back is self.tests_page:
+            self.stack.setCurrentWidget(back)
+        else:
+            self.go_results()
 
     # --- czuwanie (X w szczegółach Brama, 2026-12-20)
     def watch_text(self, e):
@@ -5847,6 +5990,11 @@ class App(QMainWindow):
             else:
                 return False
             return True
+        if cur is self.mtr_page:
+            if k in (Qt.Key.Key_Escape, Qt.Key.Key_Backspace, Qt.Key.Key_Left):
+                self.stop_mtr()
+                return True
+            return False
         if cur is self.watch_page:
             if k in (Qt.Key.Key_Escape, Qt.Key.Key_Backspace, Qt.Key.Key_Left):
                 self.stop_watch()
