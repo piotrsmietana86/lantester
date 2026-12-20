@@ -3108,12 +3108,14 @@ class L2Page(QWidget):
         self.nums.setStyleSheet(f"font:13px '{MONO}';")
         body.addWidget(self.nums)
         self.chart = L2Chart()
-        body.addWidget(self.chart, 1)
+        self.chart.setFixedHeight(150)              # stała wysokość: lista pod spodem nie przesuwa wykresu (prośba Piotra 2026-12-20)
+        body.addWidget(self.chart)
         self.top = QLabel("")
         self.top.setTextFormat(Qt.TextFormat.PlainText)
         self.top.setWordWrap(True)
+        self.top.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
         self.top.setStyleSheet(f"color:{MUTED}; font:12px '{MONO}';")
-        body.addWidget(self.top)
+        body.addWidget(self.top, 1)
         lay.addLayout(body, 1)
         foot, _ = button_footer("Select: zakończ")
         lay.addWidget(foot)
@@ -3148,13 +3150,14 @@ class L2Page(QWidget):
         elif v >= STORM_WARN_GUI:
             st, col = f"Dużo rozgłoszeń: {v}/s", "UWAGA"
         else:
-            st, col = f"Spokojnie: {v}/s", "OK"
+            st, col = "Spokojnie – mało ramek do wszystkich", "OK"
         if self.loop_s and not loop:
             st += f" · pętla była przez {self.loop_s} s"
+        st += f"\nsłucham od {fmt_long(len(d))}"
         self.state.setText(st)
         self.state.setStyleSheet(f"font-size:16px; font-weight:700; color:{STATUS_BG[col]};")
-        self.nums.setText(f"teraz: rozgłoszenia {m.get('bcast', 0)}/s, multicast {m.get('mcast', 0)}/s\n"
-                          f"średnio {avg:.0f}/s · najwięcej {self.peak}/s po {fmt_long(self.peak_t)}")
+        self.nums.setText(f"ramek na sekundę – teraz {v} (rozgłoszenia {m.get('bcast', 0)}, multicast {m.get('mcast', 0)})\n"
+                          f"średnio {avg:.0f} · najwięcej {self.peak} po {fmt_long(self.peak_t)} · uwaga od {STORM_WARN_GUI}")
         top = m.get("top") or []
         self.top.setText(("Najwięcej teraz:\n" + "\n".join(f"{mac}  {n:>5}/s  {ven}" for mac, ven, n in top) if top
                           else "Nikt teraz nic nie rozgłasza.")
