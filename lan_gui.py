@@ -4444,8 +4444,60 @@ class App(QMainWindow):
         self.detail.show_result("L4", f"Usługi · {name}", disp, back=self.neighbors_page.back_here,
                                 hint="↑↓ przewijanie   Select: lista", header=f"{r['ip']} · {summ} · {fmt_dur(r['duration_s'])}")
         x = next((x for x in self.neighbors_page.entries() if x.get("addr") == r["ip"]), None)
-        self.detail.foot.set_keys([("A", "Sprawdź ponownie", lambda: x and self.neighbors_page.services_for(x))])
+        self.detail.foot.set_keys([("L", "Wszystkie porty", lambda: x and self.full_ports(x)),
+                                   ("A", "Sprawdź ponownie", lambda: x and self.neighbors_page.services_for(x))])
         self.stack.setCurrentWidget(self.detail)
+
+    def full_ports(self, x):
+        """Wszystkie porty TCP jednego urządzenia i typowe UDP (2026-12-20), ok. 15–60 s, z postępem."""
+        addr, name = x.get("addr") or "", x.get("name") or x.get("addr") or ""
+        if x.get("other"):
+            self.with_alias(x, lambda: self._full_ports(addr, name, True))
+        elif self._can_measure():
+            self._full_ports(addr, name, False)
+
+    def _full_ports(self, ip, name, alias):
+        if not self.link_up:
+            if alias:
+                self.clear_alias()
+            self.show_overlay("Brak kabla", 2000)
+            return
+        st = {"pct": 0, "n": 0}
+        tick = QTimer(self)
+        tick.timeout.connect(lambda: self.show_overlay(f"Wszystkie porty {ip}…\n{st['pct']}% · otwarte: {st['n']}", 0))
+        tick.start(500)
+        self.show_overlay(f"Wszystkie porty {ip}…\nok. 15–60 s", 0)
+
+        def prog(pct, n):
+            st["pct"], st["n"] = pct, n
+
+        def done(r):
+            tick.stop()
+            self.overlay.hide()
+            if alias:
+                self.clear_alias()
+            if isinstance(r, Exception):
+                self.show_overlay(f"Nie udało się sprawdzić\n{type(r).__name__}", 3000, danger=True)
+                return
+            us = dict(self.extra.get("uslugi") or {})
+            us[ip] = {**(us.get(ip) or {"ip": ip, "name": name, "open": [], "warnings": [], "notes": []}), "all_ports": r}
+            self.attach("uslugi", us)
+            log_event(f"wszystkie porty: {len(r['open'])} TCP, {len(r['udp'])} UDP, {r['duration_s']} s")
+            det = {f"{o['port']} · {o['label']}": o.get("info") or "otwarty" for o in r["open"]}
+            for o in r["udp"]:
+                det[f"{o['port']}/udp · {o['label']}"] = "odpowiada"
+            if not det:
+                det["Porty"] = "żaden port TCP nie jest otwarty"
+            det["Jak sprawdzone"] = ("wszystkie porty TCP 1–65535 (samo połączenie) i typowe UDP: DNS, NTP, SNMP, UPnP, BACnet. "
+                                     "Opis „wg numeru portu” to tylko zwykłe przeznaczenie tego numeru.")
+            n = len(r["open"])
+            summ = f"otwarte TCP: {n}" + (f", UDP: {len(r['udp'])}" if r["udp"] else "")
+            self.detail.show_result("L4", f"Porty · {name}", {"status": "OK", "summary": summ, "details": det, "duration_s": r["duration_s"]},
+                                    back=self.neighbors_page.back_here, hint="↑↓ przewijanie   Select: lista",
+                                    header=f"{ip} · {summ} · {fmt_dur(r['duration_s'])}")
+            self.detail.foot.set_keys([])
+            self.stack.setCurrentWidget(self.detail)
+        self.run_bg(lambda: uslugi.full_scan(ip, prog), done)
 
     def check_egress(self):
         """Porty wychodzące do internetu (zapora klienta) – ze szczegółów „DNS i porty”."""
@@ -5104,6 +5156,8 @@ class App(QMainWindow):
                    nb("Wybierz urządzenie strzałkami\ni naciśnij Start")),
                   ("Usługi urządzenia", "Sąsiedzi · A", "otwarte porty, strony, kamery, uwagi o bezpieczeństwie",
                    nb("Wybierz urządzenie strzałkami\ni naciśnij A")),
+                  ("Wszystkie porty urządzenia", "Usługi · L", "wszystkie 65 tys. portów TCP i typowe UDP, ok. 15–60 s",
+                   nb("Wybierz urządzenie strzałkami,\nnaciśnij A, potem L")),
                   ("Szukaj innych adresacji", "Sąsiedzi · Y", "urządzenia ze stałymi adresami z innej sieci, ok. 22 s", self.start_quick),
                   ("Sprawdź wpisany adres", "Sąsiedzi · R", "ping, port albo strona WWW urządzenia spoza listy",
                    nb("", lambda: self.neighbors_page.type_addr())),

@@ -628,3 +628,92 @@ def dns_compare(local):
             warn.append(f"serwer DNS {r['server']} wolny nawet przy znanych nazwach ({r['warm']:.0f} ms)")
     status = "BŁĄD" if any("nie odpowiada" in w for w in warn) else "UWAGA" if warn else "OK"
     return {"rows": rows, "warnings": warn, "status": status, "duration_s": round(time.monotonic() - t0, 1)}
+
+
+# ---------------------------------------------------------------- wszystkie porty jednego urządzenia (2026-12-20)
+PRINTER_PORTS = {515, 631, 9100}
+UDP_PROBES = [(53, "DNS", b"\x12\x34\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x01"),
+              (123, "NTP (czas)", b"\x1b" + bytes(47)),
+              (161, "SNMP", None), (1900, "UPnP SSDP", b"M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 1\r\nST: ssdp:all\r\n\r\n"),
+              (47808, "BACnet", None), (5060, "SIP (telefony)", None), (69, "TFTP", None)]
+
+
+def full_scan(ip, progress=None, stop=None, batch=800, wait=0.8):
+    """Wszystkie porty TCP 1–65535 (samo połączenie, partiami po `batch` naraz) i kilka typowych UDP.
+    Ok. 1 min. progress(procent, ile otwartych); stop() → True przerywa. Na porty drukarek nic nie wysyłamy."""
+    import errno
+    import selectors
+    t0, opened = time.monotonic(), []
+    for start in range(1, 65536, batch):
+        if stop and stop():
+            break
+        socks = {}
+        sel = selectors.DefaultSelector()
+        for port in range(start, min(start + batch, 65536)):
+            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            s.setblocking(False)
+            r = s.connect_ex((ip, port))
+            if r in (0, errno.EINPROGRESS):
+                socks[s] = port
+                sel.register(s, selectors.EVENT_WRITE)
+            else:
+                s.close()
+        end = time.monotonic() + wait
+        while socks and (left := end - time.monotonic()) > 0:
+            for key, _ in sel.select(left):
+                s = key.fileobj
+                if s.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR) == 0:
+                    opened.append(socks[s])
+                sel.unregister(s)
+                s.close()
+                socks.pop(s, None)
+        for s in socks:
+            s.close()
+        sel.close()
+        if progress:
+            progress(min(100, round(100 * (start + batch) / 65536)), len(opened))
+    known = {p: (lab, pr) for p, lab, pr in PORTS}
+    found = []
+    with cf.ThreadPoolExecutor(16) as ex:
+        def info(port):
+            if port in PRINTER_PORTS:
+                return {}
+            lab, pr = known.get(port, (None, None))
+            try:
+                if pr:
+                    return PROBES[pr](ip, port) or {}
+                for f in (probe_banner, probe_http, probe_https):     # nieznany port: baner, potem strona WWW
+                    d = f(ip, port) or {}
+                    if d.get("info") and d["info"] != "przyjmuje połączenie" and "HTTPS port" not in d["info"]:
+                        return d
+            except (OSError, ValueError, ssl.SSLError):
+                pass
+            return {}
+        for port, d in zip(opened, ex.map(info, opened)):
+            lab = known.get(port, (None,))[0]
+            if not lab:
+                try:
+                    lab = socket.getservbyport(port, "tcp") + " (wg numeru portu)"
+                except OSError:
+                    lab = "nieznana usługa"
+            found.append({"port": port, "label": lab, **d})
+    udp = []
+    for port, lab, payload in UDP_PROBES:
+        if port == 161:
+            ok = bool(snmp(ip))
+        elif port == 47808:
+            ok = bool(bacnet(ip))
+        elif payload is None:
+            continue
+        else:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                s.settimeout(1.0)
+                try:
+                    s.sendto(payload, (ip, port))
+                    ok = bool(s.recv(2048))
+                except OSError:
+                    ok = False
+        if ok:
+            udp.append({"port": port, "label": lab})
+    return {"ip": ip, "open": found, "udp": udp, "complete": not (stop and stop()),
+            "duration_s": round(time.monotonic() - t0, 1)}
