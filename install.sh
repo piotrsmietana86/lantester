@@ -15,6 +15,7 @@ echo "== 1/6 Pakiety (Qt dla Pythona i narzędzia sieciowe)"
 sudo apt-get update -qq
 sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
   python3-pyside6.qtwidgets ethtool lldpd arp-scan nmap tcpdump iputils-ping fonts-dejavu-core curl ieee-data iw bluez rfkill wlopm iperf3 gocryptfs iputils-arping avahi-utils
+sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends smbclient    # foldery bez hasła (Usługi)
 
 echo "== 2/6 Program do $DEST (właściciel root, żeby nikt go nie podmienił)"
 sudo install -d -o root -g root -m 755 "$DEST"

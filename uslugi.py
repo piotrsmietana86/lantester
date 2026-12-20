@@ -25,7 +25,7 @@ import time
 CONNECT_S = 1.2
 # (port, nazwa, sonda); sonda None = tylko sprawdzenie, czy port przyjmuje połączenie
 PORTS = [
-    (21, "FTP", "banner"), (22, "SSH", "banner"), (23, "Telnet", "telnet"), (25, "poczta SMTP", "banner"),
+    (21, "FTP", "banner"), (22, "SSH", "ssh"), (23, "Telnet", "telnet"), (25, "poczta SMTP", "banner"),
     (53, "DNS", None), (80, "WWW", "http"), (81, "WWW", "http"), (102, "Siemens S7 (PLC)", None),
     (135, "Windows RPC", None), (139, "NetBIOS (udziały Windows)", None), (443, "WWW szyfrowane", "https"),
     (445, "SMB (udziały Windows)", "smb"), (502, "Modbus TCP", "modbus"), (515, "drukarka LPD", None),
@@ -214,6 +214,50 @@ def probe_rtsp(ip, port):
     return {"info": (srv.group(1).strip()[:60] if srv else "odpowiada") if b.startswith("RTSP/") else "usługa nie-RTSP"}
 
 
+def probe_ssh(ip, port):
+    """Baner i sposoby logowania (2026-12-20): klient ssh pyta tylko „jak mogę się zalogować” (metoda none, użytkownik
+    „lantester”), serwer odpowiada listą – nic nie jest próbowane. Urządzenie zapisze to u siebie jako nieudane logowanie."""
+    d = probe_banner(ip, port)
+    try:
+        p = subprocess.run(["timeout", "6", "ssh", "-N", "-o", "BatchMode=yes", "-o", "PreferredAuthentications=none",
+                            "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "-o", "ConnectTimeout=4",
+                            "-o", "LogLevel=ERROR", "-p", str(port), f"lantester@{ip}"],
+                           capture_output=True, text=True, timeout=8, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return d
+    m = re.search(r"Permission denied \(([^)]*)\)", p.stderr)
+    if m:
+        d["auth"] = [x for x in m.group(1).split(",") if x]
+    elif p.returncode == 124:                 # wpuszczony bez żadnego hasła – połączenie wisiało do końca czasu
+        d["auth"] = ["none"]
+    if d.get("auth"):
+        names = {"publickey": "klucz", "password": "hasło", "keyboard-interactive": "hasło", "none": "BEZ HASŁA"}
+        d["info"] = " · ".join(x for x in (d.get("info"), "logowanie: " + ", ".join(dict.fromkeys(names.get(a, a) for a in d["auth"]))) if x)
+    return d
+
+
+def smb_shares(ip):
+    """Udziały widoczne i otwarte bez hasła (smbclient, gość/anonim). Tylko lista i odczyt spisu – nic nie zapisujemy,
+    nazw plików nie zapamiętujemy. {"listed": [...], "open": [...]} albo None, gdy lista wymaga logowania."""
+    def smb(*args):
+        try:
+            return subprocess.run(["smbclient", "-N", "-t", "4", *args], capture_output=True, text=True, timeout=10,
+                                  stdin=subprocess.DEVNULL)
+        except (OSError, subprocess.SubprocessError):
+            return None
+    p = smb("-g", "-L", f"//{ip}")
+    if not p or p.returncode != 0:
+        return None
+    disks = [ln.split("|")[1] for ln in p.stdout.splitlines() if ln.startswith("Disk|") and len(ln.split("|")) > 1]
+    listed = [x for x in disks if not x.endswith("$")]
+    opened = []
+    for name in listed[:10]:
+        q = smb(f"//{ip}/{name}", "-c", "ls")
+        if q and q.returncode == 0:
+            opened.append(name)
+    return {"listed": listed, "open": opened}
+
+
 def probe_smb(ip, port):
     """Czy urządzenie zgadza się na SMB w wersji 1 (przestarzałe, podatne): samo powitanie, bez logowania."""
     dialects = b"\x02NT LM 0.12\x00"
@@ -263,7 +307,7 @@ def probe_modbus(ip, port):
 
 
 PROBES = {"banner": probe_banner, "telnet": probe_telnet, "http": probe_http, "https": probe_https,
-          "rtsp": probe_rtsp, "smb": probe_smb, "modbus": probe_modbus}
+          "rtsp": probe_rtsp, "smb": probe_smb, "modbus": probe_modbus, "ssh": probe_ssh}
 
 
 # ---------------------------------------------------------------- SNMP (v2c/v1, hasło „public”, tylko odczyt)
@@ -405,6 +449,7 @@ def scan(ip):
                     d = {}
             found.append({"port": port, "label": label, **d})
         snm, bac = sn.result(), bn.result()
+        shares = smb_shares(ip) if any(x["port"] in (139, 445) for x in found) else None
     warn, notes = [], []
     has_tls_web = any(x.get("cert") is not None for x in found)
     for x in found:
@@ -429,12 +474,21 @@ def scan(ip):
             notes.append("TR-069: urządzenie zarządzane przez operatora")
         elif p in AUTOMATION:
             notes.append(f"{x['label']}: protokół automatyki bez zabezpieczeń – nie powinien być osiągalny z sieci biurowej")
+    if shares and shares["open"]:
+        warn.append("foldery do odczytu bez hasła: " + ", ".join(shares["open"]))
+    elif shares and shares["listed"]:
+        notes.append("lista udostępnionych folderów widoczna bez hasła: " + ", ".join(shares["listed"][:8]))
+    for x in found:
+        if "none" in x.get("auth", []):
+            warn.append(f"SSH (port {x['port']}) wpuszcza bez hasła")
+        elif any(a in ("password", "keyboard-interactive") for a in x.get("auth", [])):
+            notes.append(f"SSH (port {x['port']}) przyjmuje hasło – odporniejsze jest logowanie kluczem")
     if snm:
         warn.append("SNMP z domyślnym hasłem „public”: każdy w sieci odczyta opis i ustawienia urządzenia")
     seen = set()
     warn = [w for w in warn if not (w in seen or seen.add(w))]
     return {"ip": ip, "time": time.strftime("%Y-%m-%d %H:%M:%S"), "duration_s": round(time.monotonic() - t0, 1),
-            "checked": len(PORTS), "open": sorted(found, key=lambda x: x["port"]), "snmp": snm, "bacnet": bac,
+            "checked": len(PORTS), "open": sorted(found, key=lambda x: x["port"]), "snmp": snm, "bacnet": bac, "shares": shares,
             "warnings": warn, "notes": notes, "status": "UWAGA" if warn else "OK"}
 
 
