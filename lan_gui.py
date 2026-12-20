@@ -1015,8 +1015,7 @@ class ResultsPage(QWidget):
         fl = QHBoxLayout(foot)
         fl.setContentsMargins(10, 4, 10, 4)
         fl.setSpacing(8)
-        hint = HintLabel("Start: szczegóły")
-        fl.addWidget(hint, 1)
+        fl.addStretch(1)                  # bez podpowiedzi „Start: szczegóły” – sześć przycisków zajmuje całą szerokość
         # ping i prędkość są w szczegółach Bramy i Internetu (decyzja Piotra 2026-12-19)
         self.sockets_btn = KeyButton("L", "Gniazda")
         self.sockets_btn.clicked.connect(app.open_sockets)
@@ -1028,7 +1027,9 @@ class ResultsPage(QWidget):
         self.again_btn.clicked.connect(lambda: app.start_test(app.kind))
         self.record_btn = KeyButton("R", "Nagraj")       # wcześniej tylko litera N (prośba Piotra 2026-12-19)
         self.record_btn.clicked.connect(app.open_record)
-        for b in (self.sockets_btn, self.record_btn, self.blink_btn, self.save_btn, self.again_btn):
+        self.tests_btn = KeyButton("B", "Testy")         # wszystkie testy na życzenie (prośba Piotra 2026-12-20)
+        self.tests_btn.clicked.connect(app.open_tests)
+        for b in (self.sockets_btn, self.record_btn, self.blink_btn, self.save_btn, self.again_btn, self.tests_btn):
             fl.addWidget(b)
         lay.addWidget(foot)
         self.tiles, self._plan = [], []
@@ -2892,16 +2893,18 @@ class App(QMainWindow):
         self.ping_page, self.speed_page, self.ping_back = PingPage(self), SpeedPage(self), None
         self.record_page, self.recordings_page = RecordPage(self), RecordingsPage(self)
         self.tdr_page, self.settings_page = TdrPage(self), ListPage(self, "Ustawienia")
+        self.tests_page = ListPage(self, "Wszystkie testy")
         self.disc_page, self.disc_proc = DiscPage(self), None
         self.alias = None                          # dodatkowy adres do pingu urządzenia z inną adresacją: {"net", "ip"}
         QProcess.startDetached("sudo", ["-n", "/usr/bin/python3", ADDR, "--alias-clear"])   # pozostałość po awarii
         self.tdr_proc, self.tdr_last, self.settings = None, None, load_settings()
+        self.tests_back = None
         self.name_for = self.name_back = None      # zapisywany wynik i strona, na którą wrócić
         self.sending = False
         for p in (self.home, self.results_page, self.detail, self.msg, self.wifi_menu,
                   self.list_page, self.pw_page, self.name_page, self.sockets_page, self.ping_page, self.speed_page,
                   self.record_page, self.recordings_page, self.form_page, self.targets_page, self.neighbors_page,
-                  self.tdr_page, self.settings_page, self.disc_page):
+                  self.tdr_page, self.settings_page, self.disc_page, self.tests_page):
             self.stack.addWidget(p)
         self.kind = "lan"
         self.bg = Bg()
@@ -4148,6 +4151,8 @@ class App(QMainWindow):
             self.go_results()
         elif self.ping_back is self.detail:              # ping / prędkość ze szczegółów Bramy albo Internetu
             self.stack.setCurrentWidget(self.detail)
+        elif self.ping_back is self.tests_page:          # z listy „Wszystkie testy”
+            self.stack.setCurrentWidget(self.tests_page)
         else:
             self.go_home()
 
@@ -4623,6 +4628,72 @@ class App(QMainWindow):
         p.start("sudo", ["-n", "/usr/bin/python3", ENGINE, "--tdr"])
 
     # --- sieć bez DHCP: szukanie dalej (etap C)
+    # --- wszystkie testy na życzenie (B „Testy”, prośba Piotra 2026-12-20: żeby nie pamiętać, w którym kafelku co jest)
+    def tests_items(self, mode):
+        """(nazwa, gdzie mieszka, do czego służy, co uruchomić) – po kolei jak kafelki. Gdzie = droga na skróty."""
+        def tile(name):
+            i = next((n for n, (_, nm) in enumerate(self.plan) if nm == name), None)
+            return self.results.get(i) if i is not None else None
+
+        def nb(text, then=None):
+            def go():
+                self.neighbors_page.net = cele.network(IFNAME) or self.neighbors_page.net
+                self.neighbors_page.back_here()
+                if then:
+                    then()
+                else:
+                    self.show_overlay(text, 3500)
+            return go
+        if mode == "lan":
+            no_ip = self.no_ipv4()
+            t = [("Mruganie portem switcha", "kafelki · X", "dioda portu na switchu mruga – tak znajdziesz gniazdo w szafie", self.start_blink),
+                 ("Pomiar długości kabla", "Kabel (TDR)", "tylko bez linku: wolny koniec albo przerwany kabel; ekran główny", self.start_tdr),
+                 ("Ustaw adres" if no_ip else "Stały adres", "Adres IP · L", "własny adres testera w sieci bez DHCP albo zamiast DHCP",
+                  lambda: self.ask_static(tile("Adres IP")))]
+            if no_ip:
+                t.append(("Szukaj urządzeń dalej", "Adres IP · R", "pełne szukanie w sieci bez DHCP, nawet ok. 25 min", self.start_discover))
+            t += [("Ping urządzenia", "Sąsiedzi · Start", "wybierz urządzenie z listy",
+                   nb("Wybierz urządzenie strzałkami\ni naciśnij Start")),
+                  ("Usługi urządzenia", "Sąsiedzi · A", "otwarte porty, strony, kamery, uwagi o bezpieczeństwie",
+                   nb("Wybierz urządzenie strzałkami\ni naciśnij A")),
+                  ("Szukaj innych adresacji", "Sąsiedzi · Y", "urządzenia ze stałymi adresami z innej sieci, ok. 22 s", self.start_quick),
+                  ("Sprawdź wpisany adres", "Sąsiedzi · R", "ping, port albo strona WWW urządzenia spoza listy",
+                   nb("", lambda: self.neighbors_page.type_addr())),
+                  ("Wybrane urządzenia", "Sąsiedzi · X", "urządzenia sprawdzane przy każdym teście w tej sieci", self.open_targets),
+                  ("Ping bramy", "Brama · L", "długi pomiar: przerwy i opóźnienia w sieci lokalnej", lambda: self.open_ping(None, "gw", "gw")),
+                  ("Prędkość w sieci lokalnej", "Brama · R", "do komputera z programem iperf3", lambda: self.open_speed("lan")),
+                  ("Ping internetu", "Internet · L", "długi pomiar: przerwy i opóźnienia do internetu", lambda: self.open_ping(None, "net", "net")),
+                  ("Prędkość internetu", "Internet · R", "pobieranie, wysyłanie i opóźnienie pod obciążeniem", lambda: self.open_speed("internet")),
+                  ("Porty wychodzące", "DNS i porty · L", "czy z tej sieci wyjdzie poczta, VPN, kamery w chmurze", self.check_egress),
+                  ("Nagrywanie ruchu", "kafelki · R", "zapis ruchu z kabla do pliku dla Wiresharka", self.open_record),
+                  ("Zapisz gniazdo", "kafelki · Y", "wynik pod nazwą gniazda, do raportu PDF", self.save_report),
+                  ("Gniazda i raport PDF", "kafelki · L", "zapisane gniazda, uwagi, raport dla klienta", self.open_sockets)]
+        elif mode == "wifi":
+            t = [("Lista sieci Wi-Fi", "Wi-Fi · skan", "sieci w okolicy: kanały, sygnał, zabezpieczenia", self.start_wifi_scan),
+                 ("Test wybranej sieci", "lista sieci · Start", "połączenie i 12 testów jak w LAN", self.start_wifi_scan)]
+            if self.stack.currentWidget() is self.results_page or self.tests_back is self.results_page:
+                t += [("Powtórz test", "kafelki · A", "ten sam test Wi-Fi od nowa", lambda: self.start_test("wifi")),
+                      ("Zapisz wynik", "kafelki · Y", "wynik testu Wi-Fi do pliku", self.save_report)]
+        else:
+            t = [("Skanuj ponownie", "lista · A", "urządzenia Bluetooth w okolicy, do 3 minut", self.start_bt_scan),
+                 ("Zapisz listę", "lista · Y", "lista urządzeń do pliku", self.save_list)]
+        return t
+
+    def open_tests(self):
+        cur = self.stack.currentWidget()
+        if cur is self.tests_page:
+            return
+        mode = self.kind if cur is self.results_page else (self.list_kind if cur is self.list_page else "lan")
+        self.tests_back = cur
+        tp = self.tests_page
+        tp.back_cb = lambda: (self.stack.setCurrentWidget(self.tests_back), self.tests_back.setFocus())
+        items = [{"title": n, "right": where, "sub": what, "color": ACCENT, "payload": {"run": run}}
+                 for n, where, what, run in self.tests_items(mode)]
+        title = {"lan": "LAN", "wifi": "Wi-Fi", "bt": "Bluetooth"}.get(mode, "")
+        tp.set_items(f"Testy na życzenie – {title}. Z prawej: gdzie jeszcze je znajdziesz.", items,
+                     lambda p: p["run"](), "↑↓ wybór · Start: uruchom · Select: wstecz")
+        self.stack.setCurrentWidget(tp)
+
     def no_ipv4(self):
         r = self.results.get(ADDR_IDX) or {}
         return self.kind == "lan" and r.get("name") == "Adres IP" and not (r.get("details") or {}).get("ip")
@@ -4917,7 +4988,8 @@ class App(QMainWindow):
         self.list_page.back_cb = self.go_home
         self.list_page.set_items(summ, items, self.open_wifi_net, "↑↓ wybór · Start: szczegóły", data)
         self.list_kind = "wifi"
-        self.list_page.foot.set_keys([("A", "Skanuj ponownie", self.start_wifi_scan), ("Y", "Zapisz", self.save_list)])
+        self.list_page.foot.set_keys([("A", "Skanuj ponownie", self.start_wifi_scan), ("Y", "Zapisz", self.save_list),
+                                      ("B", "Testy", self.open_tests)])
         self.stack.setCurrentWidget(self.list_page)
 
     def back_to_wifi_list(self):
@@ -5080,7 +5152,8 @@ class App(QMainWindow):
         (self.list_page.update_items if live else self.list_page.set_items)(
             summ, items, self.open_bt_dev, "↑↓ wybór · Start: szczegóły", data)
         if not live:
-            self.list_page.foot.set_keys([("A", "Skanuj ponownie", self.start_bt_scan), ("Y", "Zapisz", self.save_list)])
+            self.list_page.foot.set_keys([("A", "Skanuj ponownie", self.start_bt_scan), ("Y", "Zapisz", self.save_list),
+                                          ("B", "Testy", self.open_tests)])
         if not live:                       # w trakcie skanu nie wyrywaj z ekranu szczegółów
             self.stack.setCurrentWidget(self.list_page)
 
@@ -5338,6 +5411,17 @@ class App(QMainWindow):
                 sp.open_current()
             elif k in (Qt.Key.Key_Escape, Qt.Key.Key_Backspace, Qt.Key.Key_Left):
                 sp.back_cb()
+            else:
+                return False
+            return True
+        if cur is self.tests_page:
+            tp = self.tests_page
+            if k in (Qt.Key.Key_Down, Qt.Key.Key_Up):
+                tp.move(1 if k == Qt.Key.Key_Down else -1)
+            elif k in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space, Qt.Key.Key_Right):
+                tp.open_current()
+            elif k in (Qt.Key.Key_Escape, Qt.Key.Key_Backspace, Qt.Key.Key_Left):
+                tp.back_cb()
             else:
                 return False
             return True
