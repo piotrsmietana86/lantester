@@ -77,6 +77,12 @@ def extra_rows(r):
     if eg:
         txt = ("zablokowane: " + ", ".join(map(str, eg["blocked"])) if eg.get("blocked") else "wszystkie sprawdzone przechodzą")
         rows.append(("Porty wychodzące", eg.get("status", ""), txt + (f" ({eg['error']})" if eg.get("error") else "")))
+    rb = ex.get("rozgloszenia")                     # pomiar na żywo (2026-12-20)
+    if rb:
+        st = "BŁĄD" if rb.get("loop_s") or rb.get("peak", 0) >= 1500 else "UWAGA" if rb.get("peak", 0) >= 300 else "OK"
+        mins = max(1, round(rb.get("secs", 0) / 60))
+        rows.append(("Rozgłoszenia w sieci", st, f"pomiar {mins} min: średnio {rb.get('avg', 0):.0f}/s, najwięcej {rb.get('peak', 0)}/s"
+                     + (f"; pętla przez {rb['loop_s']} s" if rb.get("loop_s") else "")))
     done = set()
     for ip, u in sorted((ex.get("uslugi") or {}).items()):
         if u.get("warnings"):

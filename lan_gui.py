@@ -2785,6 +2785,127 @@ class TdrPage(QWidget):
             labs[2].setText(f"{m:.1f} m".replace(".", ",") if m is not None else "–")
 
 
+class L2Chart(QWidget):
+    """Słupki: ramki do wszystkich na sekundę od początku pomiaru (przy dłuższym – największa wartość z kilku sekund)."""
+
+    def __init__(self):
+        super().__init__()
+        self.data, self.loops = [], []
+        self.setMinimumHeight(150)
+
+    def paintEvent(self, _):
+        q, w, h = QPainter(self), self.width(), self.height()
+        q.fillRect(0, 0, w, h, QColor(PANEL))
+        if not self.data:
+            return
+        n = len(self.data)
+        step = max(1, -(-n // w))                 # sekund na piksel
+        cols = [(max(self.data[i:i + step]), any(self.loops[i:i + step])) for i in range(0, n, step)]
+        top = max(50, max(v for v, _ in cols) * 1.15)
+        for y_val in (STORM_WARN_GUI, STORM_FAIL_GUI):
+            if y_val < top:
+                y = h - 1 - int(y_val / top * (h - 16))
+                q.setPen(QPen(QColor(STATUS_BG["UWAGA"] if y_val == STORM_WARN_GUI else STATUS_BG["BŁĄD"]), 1, Qt.PenStyle.DashLine))
+                q.drawLine(0, y, w, y)
+        bw = max(1, min(6, w // max(1, len(cols))))
+        for i, (v, loop) in enumerate(cols):
+            bh = int(v / top * (h - 16))
+            c = STATUS_BG["BŁĄD"] if loop or v >= STORM_FAIL_GUI else STATUS_BG["UWAGA"] if v >= STORM_WARN_GUI else ACCENT
+            q.fillRect(i * bw, h - 1 - bh, max(1, bw - (1 if bw > 2 else 0)), bh + 1, QColor(c))
+        q.setPen(QColor(MUTED))
+        f = QFont("DejaVu Sans")
+        f.setPixelSize(11)
+        q.setFont(f)
+        q.drawText(4, 12, f"skala do {top:.0f}/s · {fmt_long(n)}" + (f" · słupek = {step} s" if step > 1 else ""))
+
+
+STORM_WARN_GUI, STORM_FAIL_GUI = 300, 1500     # jak STORM_WARN / STORM_FAIL w silniku
+
+
+class L2Page(QWidget):
+    """Rozgłoszenia i multicast na żywo (prośba Piotra 2026-12-20): burza, pętla, kto najwięcej wysyła. Tylko słucha."""
+
+    def __init__(self, app):
+        super().__init__()
+        self.app = app
+        self.setObjectName("page")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        lay.addWidget(TopBar("Rozgłoszenia na żywo", on_back=app.stop_l2))
+        body = QVBoxLayout()
+        body.setContentsMargins(12, 8, 12, 6)
+        body.setSpacing(6)
+        self.state = QLabel("Słucham…")
+        self.state.setWordWrap(True)
+        self.state.setStyleSheet("font-size:16px; font-weight:700;")
+        body.addWidget(self.state)
+        self.nums = QLabel("")
+        self.nums.setStyleSheet(f"font:13px '{MONO}';")
+        body.addWidget(self.nums)
+        self.chart = L2Chart()
+        body.addWidget(self.chart, 1)
+        self.top = QLabel("")
+        self.top.setTextFormat(Qt.TextFormat.PlainText)
+        self.top.setWordWrap(True)
+        self.top.setStyleSheet(f"color:{MUTED}; font:12px '{MONO}';")
+        body.addWidget(self.top)
+        lay.addLayout(body, 1)
+        foot, _ = button_footer("Select: zakończ")
+        lay.addWidget(foot)
+        self.reset()
+
+    def reset(self):
+        self.chart.data, self.chart.loops = [], []
+        self.peak, self.peak_t, self.loop_s, self.eap = 0, 0, 0, 0
+        self.state.setText("Słucham… pierwszy wynik za sekundę")
+        self.state.setStyleSheet("font-size:16px; font-weight:700;")
+        self.nums.setText("")
+        self.top.setText("Tester tylko słucha. Przepinaj go w różne miejsca – tam, gdzie słupki są najwyższe, jest bliżej źródła.")
+        self.chart.update()
+
+    def add(self, m):
+        v = int(m.get("bcast", 0)) + int(m.get("mcast", 0))
+        loop = int(m.get("repeat", 0)) >= 5
+        self.chart.data.append(v)
+        self.chart.loops.append(loop)
+        if len(self.chart.data) > 24 * 3600:
+            del self.chart.data[0], self.chart.loops[0]
+        self.loop_s += loop
+        self.eap += int(m.get("eap", 0))
+        if v > self.peak:
+            self.peak, self.peak_t = v, len(self.chart.data)
+        d = self.chart.data
+        avg = sum(d) / len(d)
+        if loop:
+            st, col = "PĘTLA? Ta sama ramka krąży w kółko", "BŁĄD"
+        elif v >= STORM_FAIL_GUI:
+            st, col = f"Burza rozgłoszeń: {v}/s", "BŁĄD"
+        elif v >= STORM_WARN_GUI:
+            st, col = f"Dużo rozgłoszeń: {v}/s", "UWAGA"
+        else:
+            st, col = f"Spokojnie: {v}/s", "OK"
+        if self.loop_s and not loop:
+            st += f" · pętla była przez {self.loop_s} s"
+        self.state.setText(st)
+        self.state.setStyleSheet(f"font-size:16px; font-weight:700; color:{STATUS_BG[col]};")
+        self.nums.setText(f"teraz: rozgłoszenia {m.get('bcast', 0)}/s, multicast {m.get('mcast', 0)}/s\n"
+                          f"średnio {avg:.0f}/s · najwięcej {self.peak}/s po {fmt_long(self.peak_t)}")
+        top = m.get("top") or []
+        self.top.setText(("Najwięcej teraz:\n" + "\n".join(f"{mac}  {n:>5}/s  {ven}" for mac, ven, n in top) if top
+                          else "Nikt teraz nic nie rozgłasza.")
+                         + (f"\nRamki 802.1X: {self.eap} (port wymaga logowania)" if self.eap else ""))
+        self.chart.update()
+
+    def summary(self):
+        d = self.chart.data
+        if not d:
+            return None
+        return {"secs": len(d), "avg": round(sum(d) / len(d), 1), "peak": self.peak, "loop_s": self.loop_s,
+                "time": time.strftime("%H:%M")}
+
+
+
 class DiscPage(QWidget):
     """Etap C szukania w sieci bez DHCP: zakres, postęp, znalezione sieci. Esc przerywa (wynik zostaje)."""
 
@@ -2896,6 +3017,7 @@ class App(QMainWindow):
         self.record_page, self.recordings_page = RecordPage(self), RecordingsPage(self)
         self.tdr_page, self.settings_page = TdrPage(self), ListPage(self, "Ustawienia")
         self.tests_page = ListPage(self, "Wszystkie testy")
+        self.l2_page, self.l2_proc = L2Page(self), None
         self.disc_page, self.disc_proc = DiscPage(self), None
         self.alias = None                          # dodatkowy adres do pingu urządzenia z inną adresacją: {"net", "ip"}
         QProcess.startDetached("sudo", ["-n", "/usr/bin/python3", ADDR, "--alias-clear"])   # pozostałość po awarii
@@ -2906,7 +3028,7 @@ class App(QMainWindow):
         for p in (self.home, self.results_page, self.detail, self.msg, self.wifi_menu,
                   self.list_page, self.pw_page, self.name_page, self.sockets_page, self.ping_page, self.speed_page,
                   self.record_page, self.recordings_page, self.form_page, self.targets_page, self.neighbors_page,
-                  self.tdr_page, self.settings_page, self.disc_page, self.tests_page):
+                  self.tdr_page, self.settings_page, self.disc_page, self.tests_page, self.l2_page):
             self.stack.addWidget(p)
         self.kind = "lan"
         self.bg = Bg()
@@ -3298,6 +3420,9 @@ class App(QMainWindow):
         if self.disc_proc:
             self.disc_proc.write(b"stop\n")
             self.disc_proc.waitForFinished(5000)
+        if self.l2_proc:
+            self.l2_proc.write(b"stop\n")
+            self.l2_proc.waitForFinished(3000)
         if self.alias:
             self.clear_alias()
         self.speed_page.stop()
@@ -3437,6 +3562,8 @@ class App(QMainWindow):
     def check_link(self):
         if self.blink_proc or self.probing or self.tdr_proc:   # pomiar kabla resetuje kartę
             return
+        if self.l2_proc and not self._carrier():            # rozgłoszenia: wypięty kabel = koniec pomiaru
+            self.l2_proc.write(b"stop\n")
         if self.disc_proc:                                    # szukanie dalej: wypięty kabel = koniec, wynik zostaje
             if not self._carrier():
                 self.disc_proc.write(b"stop\n")
@@ -3627,6 +3754,8 @@ class App(QMainWindow):
                     ("R", "Prędkość internetu", lambda: self.open_speed("internet"))]
         elif self.kind == "lan" and name == "DNS i porty":
             keys = [("L", "Porty wychodzące", self.check_egress)]
+        elif self.kind == "lan" and name == "Switch (LLDP)":
+            keys = [("L", "Rozgłoszenia na żywo", self.start_l2)]
         self.detail.show_result(layer, name, r, hint="↑↓ przewijanie   Select: kafelki" if keys else None)
         self.detail.foot.set_keys(keys)
         self.stack.setCurrentWidget(self.detail)
@@ -4648,7 +4777,8 @@ class App(QMainWindow):
             return go
         if mode == "lan":
             no_ip = self.no_ipv4()
-            t = [("Mruganie portem switcha", "kafelki · X", "dioda portu na switchu mruga – tak znajdziesz gniazdo w szafie", self.start_blink),
+            t = [("Rozgłoszenia na żywo", "Switch · L", "wykres burzy rozgłoszeń i pętli, kto najwięcej wysyła", self.start_l2),
+                 ("Mruganie portem switcha", "kafelki · X", "dioda portu na switchu mruga – tak znajdziesz gniazdo w szafie", self.start_blink),
                  ("Pomiar długości kabla", "Kabel (TDR)", "tylko bez linku: wolny koniec albo przerwany kabel; ekran główny", self.start_tdr),
                  ("Ustaw adres" if no_ip else "Stały adres", "Adres IP · L", "własny adres testera w sieci bez DHCP albo zamiast DHCP",
                   lambda: self.ask_static(tile("Adres IP")))]
@@ -4745,6 +4875,62 @@ class App(QMainWindow):
         p.readyReadStandardOutput.connect(on_out)
         p.finished.connect(done)
         p.start("sudo", ["-n", "/usr/bin/python3", ENGINE, "--discover-full"])
+
+    # --- rozgłoszenia na żywo (L w szczegółach Switch, 2026-12-20)
+    def start_l2(self):
+        if self.l2_proc or self.tdr_proc or self.blink_proc or self.disc_proc:
+            return
+        if not self._carrier():
+            self.show_overlay("Brak kabla", 2000)
+            return
+        self.l2_back = self.stack.currentWidget()
+        p = QProcess(self)
+        self.l2_proc, buf = p, [b""]
+        self.l2_page.reset()
+        self.stack.setCurrentWidget(self.l2_page)
+        log_event("rozgłoszenia na żywo: start")
+
+        def on_out():
+            buf[0] += bytes(p.readAllStandardOutput())
+            *lines, buf[0] = buf[0].split(b"\n")
+            for ln in lines:
+                try:
+                    m = json.loads(ln)
+                except json.JSONDecodeError:
+                    continue
+                if m.get("type") == "l2":
+                    self.l2_page.add(m)
+
+        def done(_code, _st):
+            on_out()
+            err = bytes(p.readAllStandardError()).decode(errors="replace").strip()
+            self.l2_proc = None
+            sm = self.l2_page.summary()
+            if sm:
+                self.attach("rozgloszenia", sm)
+                log_event(f"rozgłoszenia: {sm['secs']} s, średnio {sm['avg']}/s, najwięcej {sm['peak']}/s, pętla {sm['loop_s']} s")
+            elif err:
+                self.show_overlay("Pomiar nie zadziałał\n" + ("uruchom ponownie install.sh" if "sudo" in err.lower() else err[-80:]),
+                                  5000, danger=True)
+            if self.stack.currentWidget() is self.l2_page:
+                self.leave_l2()
+        p.readyReadStandardOutput.connect(on_out)
+        p.finished.connect(done)
+        p.start("sudo", ["-n", "/usr/bin/python3", ENGINE, "--l2-live"])
+
+    def stop_l2(self):
+        if self.l2_proc:
+            self.l2_proc.write(b"stop\n")
+            self.l2_page.state.setText("Kończę…")
+        else:
+            self.leave_l2()
+
+    def leave_l2(self):
+        back = getattr(self, "l2_back", None)
+        if back is self.detail or back is self.tests_page:
+            self.stack.setCurrentWidget(back)
+        else:
+            self.go_results()
 
     def stop_discover(self):
         if self.disc_proc:
@@ -5416,6 +5602,11 @@ class App(QMainWindow):
             else:
                 return False
             return True
+        if cur is self.l2_page:
+            if k in (Qt.Key.Key_Escape, Qt.Key.Key_Backspace, Qt.Key.Key_Left):
+                self.stop_l2()
+                return True
+            return False
         if cur is self.tests_page:
             tp = self.tests_page
             if k in (Qt.Key.Key_Down, Qt.Key.Key_Up):

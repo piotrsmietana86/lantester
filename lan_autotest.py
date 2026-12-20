@@ -736,6 +736,55 @@ def l2_listen(ifname, secs=L2_LISTEN_S, eapol_start=True):
             "top": [(m, n / dur) for m, n in top], "repeat": max(frames.values(), default=0), "eap": eap}
 
 
+def l2_live(ifname, out, stop_ev, max_s=24 * 3600):
+    """Rozgłoszenia i multicast na żywo (L w szczegółach Switch, 2026-12-20): co sekundę linia JSON {"type": "l2", ...}.
+    Tylko słucha. Pętla = ta sama ramka rozgłoszeniowa ≥ 5 razy w ciągu sekundy."""
+    own = bytes.fromhex(sysfs(f"/sys/class/net/{ifname}/address").replace(":", ""))
+    s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(0x0003))
+    s.bind((ifname, 0))
+    s.setsockopt(263, 1, struct.pack("IHH8s", socket.if_nametoindex(ifname), 2, 0, b""))
+    s.settimeout(0.1)
+    oui = threading.Thread(target=oui_vendor, args=("00:00:00:00:00:00",), daemon=True)   # baza producentów: ok. 3 s
+    oui.start()
+    t0 = nxt = time.monotonic()
+    nxt += 1
+    bc = mc = eap = 0
+    senders, frames, names = {}, {}, {}
+    try:
+        while not stop_ev.is_set() and time.monotonic() - t0 < max_s:
+            try:
+                f, addr = s.recvfrom(256)
+                if addr[2] != socket.PACKET_OUTGOING and f[6:12] != own and len(f) >= 14:
+                    if f[12:14] == b"\x88\x8e":
+                        eap += 1
+                    elif f[0] & 1:
+                        b = f[0:6] == b"\xff" * 6
+                        bc += b
+                        mc += not b
+                        src = f[6:12]
+                        senders[src] = senders.get(src, 0) + 1
+                        if b:
+                            h = hash(f[:200])
+                            frames[h] = frames.get(h, 0) + 1
+            except (TimeoutError, socket.timeout):
+                pass
+            if time.monotonic() >= nxt:
+                top = []
+                for m, n in sorted(senders.items(), key=lambda kv: -kv[1])[:3]:
+                    mac = m.hex(":")
+                    if mac not in names and not oui.is_alive():
+                        names[mac] = oui_vendor(mac) or ""
+                    top.append([mac, names.get(mac, ""), n])
+                out({"type": "l2", "t": round(time.monotonic() - t0), "bcast": bc, "mcast": mc,
+                     "repeat": max(frames.values(), default=0), "eap": eap, "top": top})
+                bc = mc = eap = 0
+                senders, frames = {}, {}
+                nxt = max(nxt + 1, time.monotonic() + 0.5)
+    finally:
+        s.close()
+    out({"type": "l2_done"})
+
+
 def _l2_apply(r, l2):
     """Dopisuje do wyniku Switch: 802.1X i rozgłoszenia. Ostrzeżenie zmienia stan, ale nie zasłania nazwy switcha."""
     if not l2:
@@ -2684,6 +2733,8 @@ def main():
                     help="sieć bez DHCP: szukanie urządzeń w całych zakresach prywatnych (linia „stop” na wejściu przerywa)")
     ap.add_argument("--discover-quick", action="store_true",
                     help="szukanie urządzeń z inną adresacją na tym kablu, także przy adresie z DHCP (linia „stop” przerywa)")
+    ap.add_argument("--l2-live", action="store_true",
+                    help="rozgłoszenia i multicast na żywo, co sekundę (linia „stop” na wejściu kończy)")
     ap.add_argument("--lldp-wait", type=int, default=LLDP_WAIT_S,
                     help=f"ile sekund czekać na LLDP (domyślnie {LLDP_WAIT_S})")
     args = ap.parse_args()
@@ -2702,7 +2753,7 @@ def main():
     if args.tdr:
         tdr(args.interface, out)
         return
-    if args.discover_full or args.discover_quick:
+    if args.discover_full or args.discover_quick or args.l2_live:
         stop_ev = threading.Event()
 
         def watch_stdin():
@@ -2711,7 +2762,7 @@ def main():
                     stop_ev.set()
                     return
         threading.Thread(target=watch_stdin, daemon=True).start()
-        (discover_full if args.discover_full else discover_quick)(args.interface, out, stop_ev)
+        (discover_full if args.discover_full else discover_quick if args.discover_quick else l2_live)(args.interface, out, stop_ev)
         return
 
     if args.stream:

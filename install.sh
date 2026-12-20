@@ -30,8 +30,9 @@ R="$USR ALL=(root) NOPASSWD: /usr/bin/python3 $DEST/radio_autotest.py"
 RULE3="$USR ALL=(root) NOPASSWD: /usr/bin/python3 $DEST/lan_autotest.py --blink"   # dioda portu w switchu
 RULE4="$USR ALL=(root) NOPASSWD: /usr/bin/python3 $DEST/lan_autotest.py --tdr"     # pomiar kabla bez linku
 RULE5="$USR ALL=(root) NOPASSWD: /usr/bin/python3 $DEST/lan_autotest.py --discover-full"   # sieć bez DHCP: szukanie dalej
-RULE6="$USR ALL=(root) NOPASSWD: /usr/bin/python3 $DEST/lan_autotest.py --discover-quick"  # S na liście Sąsiedzi: inna adresacja
-printf '%s\n' "$RULE" "$RULE2" "$RULE3" "$RULE4" "$RULE5" "$RULE6" "$R --wifi-scan" "$R --wifi-stream" "$R --bt-scan" \
+RULE6="$USR ALL=(root) NOPASSWD: /usr/bin/python3 $DEST/lan_autotest.py --discover-quick"  # Y na liście Sąsiedzi: inna adresacja
+RULE7="$USR ALL=(root) NOPASSWD: /usr/bin/python3 $DEST/lan_autotest.py --l2-live"  # rozgłoszenia na żywo (Switch, L)
+printf '%s\n' "$RULE" "$RULE2" "$RULE3" "$RULE4" "$RULE5" "$RULE6" "$RULE7" "$R --wifi-scan" "$R --wifi-stream" "$R --bt-scan" \
   "$USR ALL=(root) NOPASSWD: /usr/bin/nmcli radio wifi on" "$USR ALL=(root) NOPASSWD: /usr/bin/nmcli radio wifi off" \
   "$USR ALL=(root) NOPASSWD: /usr/sbin/rfkill block bluetooth" "$USR ALL=(root) NOPASSWD: /usr/sbin/rfkill unblock bluetooth" \
   "$USR ALL=(root) NOPASSWD: /usr/bin/tcpdump -i eth0 -Z $USR -B 65536 -n -U -w -" \
