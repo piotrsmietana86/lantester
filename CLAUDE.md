@@ -338,7 +338,7 @@ Pełny opis: `docs/przystawka/specyfikacja.md` i `docs/przystawka/projekt-elektr
   powtarzalne. Koniec w switchu 100 Mb/s: pary 1,2 i 3,6 OPEN bez długości (0xFFFF), 4,5 i 7,8 INVALID – z urządzeniem na końcu wynik
   bezużyteczny; w porcie 1 Gb/s wszystkie pary INVALID bez długości (raz „OK” na jednej). Czyli TDR tylko bez linku (wolny albo przerwany
   kabel). Pusty port testera: 4 × OPEN z długością 0 w każdym pomiarze → „Nic nie jest wpięte w tester” (2026-12-16).
-- **Wi-Fi**: test porównawczy między dwiema sieciami Piotra: główną (WPA3, nie wirtualny AP) i tą dla urządzeń smart home.
+- **Wi-Fi**: porównanie dwóch sieci Piotra zrobione 2026-12-20 – ten sam AP i kanały (5 GHz kan. 40/80 MHz, 2,4 GHz kan. 6), sygnał ok. −60 dBm, brama 4,5 / 4,9 ms, 0% strat, pobieranie ok. 106 Mb/s; różnica tylko w zabezpieczeniach (główna WPA2/WPA3, druga WPA2). Zamknięte.
 - **Pendrive**: sprawdzić kopiowanie nagrania na prawdziwy pendrive (dotąd tylko wykrywanie na sucho i zgoda polkit).
 - **IPv6 na żywo**: sprawdzić test przy okazji w cudzej sieci z IPv6 (dotąd tylko symulacja w `ip netns`); Piotr zapisze tam gniazdo.
   U siebie IPv6 nie włączamy i nie pytamy operatora (decyzja Piotra 2026-12-14).
