@@ -232,6 +232,8 @@ LABELS = {  # polskie nazwy pól w szczegółach
     "ext_ip": "Adres w internecie", "operator": "Operator", "ext_name": "Nazwa tego adresu", "nat": "NAT",
     "outages": "Przerwy od najnowszej", "trace": "Droga do internetu", "trace_end": "Koniec drogi", "last_hop": "Ostatni odpowiada",
     "poe": "PoE (wg switcha)",
+    "dot1x": "802.1X", "dot1x_text": "Komunikat switcha", "dot1x_note": "Co to znaczy",
+    "l2_rate": "Ramki do wszystkich", "l2_top": "Najwięcej wysyła", "l2_loop": "Pętla",
     "heard_nets": "Znalezione sieci", "found": "Urządzenia (bez adresu testera)", "found_note": "Jak szukano", "proposal": "Proponowany adres", "proposal_gw": "Proponowana brama",
     "port_label": "Port", "port_source": "Źródło numeru portu", "stp_bridge": "Most STP (MAC)",
     "stp_port": "Port wg STP", "stp_root": "Most główny STP", "stp_role": "Rola portu STP",

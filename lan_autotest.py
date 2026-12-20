@@ -670,14 +670,129 @@ def _same_device(mac_a, mac_b):
     return abs(a - b) < 64
 
 
+L2_LISTEN_S = 6            # nasłuch rozgłoszeń i 802.1X w teście Switch
+EAPOL_START_AFTER_S = 2.5  # bez pytania switcha o tożsamość – jedno EAPOL-Start (prośba Piotra 2026-12-20)
+STORM_WARN, STORM_FAIL = 300, 1500      # rozgłoszenia + multicast na sekundę
+LOOP_REPEATS = 20          # ta sama ramka rozgłoszeniowa tyle razy w czasie nasłuchu = krąży w pętli
+
+
+def l2_listen(ifname, secs=L2_LISTEN_S, eapol_start=True):
+    """Nasłuch ramek do wszystkich (rozgłoszenia, multicast) i 802.1X. Tylko słucha; wyjątek: gdy switch sam nie zapytał
+    o tożsamość, po EAPOL_START_AFTER_S jedno EAPOL-Start (pytanie „czy ten port wymaga logowania”, nic się nie loguje).
+
+    Zwraca {"bcast", "mcast": ramek/s, "top": [(mac, ramek/s)], "repeat": najczęstsza powtórzona ramka, "eap": [...]}.
+    Własne ramki testera (sonda DHCP, skan ARP) się nie liczą."""
+    own = bytes.fromhex(sysfs(f"/sys/class/net/{ifname}/address").replace(":", ""))
+    s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(0x0003))
+    try:
+        s.bind((ifname, 0))
+        idx = socket.if_nametoindex(ifname)
+        # multicast z każdej grupy (karta inaczej je odfiltrowuje); zdejmuje się samo z zamknięciem gniazda
+        s.setsockopt(263, 1, struct.pack("IHH8s", idx, 2, 0, b""))     # SOL_PACKET, PACKET_ADD_MEMBERSHIP, PACKET_MR_ALLMULTI
+        s.settimeout(0.2)
+        t0 = time.monotonic()
+        bc = mc = 0
+        senders, frames, eap = {}, {}, []
+        sent = not eapol_start
+        while (el := time.monotonic() - t0) < secs:
+            if not sent and el > EAPOL_START_AFTER_S and not eap:
+                sent = True
+                try:
+                    s.send((b"\x01\x80\xc2\x00\x00\x03" + own + b"\x88\x8e" + b"\x01\x01\x00\x00").ljust(60, b"\0"))
+                except OSError:
+                    pass
+            try:
+                f, addr = s.recvfrom(2048)
+            except (TimeoutError, socket.timeout):
+                continue
+            if addr[2] == socket.PACKET_OUTGOING or f[6:12] == own or len(f) < 14:
+                continue
+            if f[12:14] == b"\x88\x8e" and len(f) >= 18:
+                typ = f[15]
+                code = f[18] if typ == 0 and len(f) > 22 else None
+                etype = f[22] if code == 1 and len(f) > 22 else None
+                eap.append({"src": f[6:12].hex(":"), "eapol_type": typ, "code": code, "type": etype,
+                            "t": round(el, 1), "text": f[23:23 + max(0, struct.unpack(">H", f[20:22])[0] - 5)].decode("utf-8", "replace")
+                            if etype == 1 else ""})
+                continue
+            if not f[0] & 1:
+                continue
+            if f[0:6] == b"\xff" * 6:
+                bc += 1
+            else:
+                mc += 1
+            src = f[6:12].hex(":")
+            senders[src] = senders.get(src, 0) + 1
+            if f[0:6] == b"\xff" * 6:
+                h = hash(f[:200])
+                frames[h] = frames.get(h, 0) + 1
+    except OSError:
+        return None
+    finally:
+        s.close()
+    dur = max(1.0, secs)
+    top = sorted(senders.items(), key=lambda kv: -kv[1])[:3]
+    return {"bcast": bc / dur, "mcast": mc / dur, "secs": secs, "sent_start": sent and eapol_start,
+            "top": [(m, n / dur) for m, n in top], "repeat": max(frames.values(), default=0), "eap": eap}
+
+
+def _l2_apply(r, l2):
+    """Dopisuje do wyniku Switch: 802.1X i rozgłoszenia. Ostrzeżenie zmienia stan, ale nie zasłania nazwy switcha."""
+    if not l2:
+        return r
+    d = r.details
+    eap = l2["eap"]
+    req = [e for e in eap if e["code"] == 1]
+    if eap:
+        who = eap[0]["src"]
+        txt = "port wymaga logowania 802.1X – switch " + ("zapytał o tożsamość" if req else "odpowiada na ramki 802.1X")
+        if any(e["code"] == 4 for e in eap):
+            txt += "; odmówił dostępu (tester nie ma loginu)"
+        d["dot1x"] = txt + f" ({who})"
+        if req and req[0]["text"].strip():
+            d["dot1x_text"] = req[0]["text"].strip()[:120]
+        d["dot1x_note"] = ("Bez zalogowania switch nie wpuszcza do sieci albo daje osobną sieć dla gości. Jeśli tester ma adres, "
+                           "port wpuścił go warunkowo (sieć awaryjna, wpis MAC-a) – sprawdź, czy to właściwa sieć. "
+                           "Brak adresu to wtedy nie usterka kabla ani DHCP – do sprawdzenia z administratorem.")
+        r.summary = "802.1X · " + r.summary
+        if r.status == OK:
+            r.status = WARN
+    elif l2.get("sent_start"):
+        d["dot1x"] = "nie (switch nie odpowiedział na pytanie o logowanie)"
+    rate = l2["bcast"] + l2["mcast"]
+    d["l2_rate"] = (f"rozgłoszenia {_n(l2['bcast'], 0)}/s, multicast {_n(l2['mcast'], 0)}/s "
+                    f"(nasłuch {l2['secs']} s; w zwykłej sieci biurowej kilka–kilkadziesiąt na sekundę)")
+    l2["top"] = [(m, n) for m, n in l2["top"] if n >= 1]
+    if l2["top"]:
+        d["l2_top"] = ", ".join(f"{m} {oui_vendor(m) or ''} {_n(n, 0)}/s".replace("  ", " ") for m, n in l2["top"])
+    loop = l2["repeat"] >= LOOP_REPEATS
+    if loop:
+        d["l2_loop"] = (f"ta sama ramka rozgłoszeniowa przyszła {l2['repeat']} razy w {l2['secs']} s – krąży w kółko, "
+                        "prawdopodobnie pętla (kabel wpięty dwoma końcami w ten sam switch albo dwa połączenia między switchami)")
+    if loop or rate >= STORM_FAIL:
+        r.status = FAIL
+        r.summary = ("pętla? " if loop else "") + f"burza rozgłoszeń {_n(rate, 0)}/s · " + r.summary
+        d["_l2_short"] = "PĘTLA?" if loop else f"burza {_n(rate, 0)}/s"
+    elif rate >= STORM_WARN:
+        if r.status == OK:
+            r.status = WARN
+        r.summary = f"dużo rozgłoszeń {_n(rate, 0)}/s · " + r.summary
+        d["_l2_short"] = f"rozgł. {_n(rate, 0)}/s"
+    if eap:
+        d["_dot1x_short"] = "802.1X: logowanie"
+    return r
+
+
 def t_lldp(ctx, wait_s):
     if not have("lldpctl"):
         return Result("L2", "Switch (LLDP)", SKIP, "brak lldpd (sudo apt install lldpd)")
-    with cf.ThreadPoolExecutor(max_workers=1) as ex:      # STP słuchamy równolegle
+    with cf.ThreadPoolExecutor(max_workers=2) as ex:      # STP, rozgłoszenia i 802.1X słuchamy równolegle
         stp_f = ex.submit(stp_info, ctx.ifname)
+        l2_f = ex.submit(l2_listen, ctx.ifname)
         res = _lldp_wait(ctx, wait_s)
         stp = stp_f.result()
-    return _lldp_result(ctx, wait_s, res, stp)
+        l2 = l2_f.result()
+    return _l2_apply(_lldp_result(ctx, wait_s, res, stp), l2)
 
 
 def _since_link_up(ifname):
@@ -1538,7 +1653,7 @@ def address_result(found, ifname, how, sent=None, asked=None):
         prop["ip"] = first_free(prop["free"], ifname)
     if v6_only:
         how += (f" {v6_only} {_pl(v6_only, 'urządzenie odpowiedziało', 'urządzenia odpowiedziały', 'urządzeń odpowiedziało')} "
-                "tylko po IPv6 – adres IPv4 spoza przeszukanych zakresów (C: szukaj dalej).")
+                "tylko po IPv6 – adres IPv4 spoza przeszukanych zakresów (R w szczegółach: szukaj dalej).")
     if len(order) > 1:
         how += " Kilka adresacji w jednym segmencie – propozycja w najliczniejszej."
     det["found_note"] = how
@@ -1604,7 +1719,7 @@ def discover_full(ifname, emit, stop_ev):
         if stop_ev.is_set():
             ended = "przerwane"
     mins = (time.monotonic() - t0) / 60
-    how = ("Szukanie dalej (C): " + (", ".join(searched) or "–") + f" · {_n(mins, 0)} min, {ended}. "
+    how = ("Szukanie dalej (R): " + (", ".join(searched) or "–") + f" · {_n(mins, 0)} min, {ended}. "
            "Zapytania ARP z 0.0.0.0, ping IPv6 do wszystkich, mDNS, BACnet. 10.x.x.x w całości (ok. 4,5 h) – nie przeszukiwane.")
     r = address_result(found, ifname, how)
     r.short = shorten(r)
@@ -2273,10 +2388,10 @@ def shorten(r):
         hn = d.get("heard_nets")
         if isinstance(hn, list) and hn:
             net, _, cnt = str(hn[0]).partition(" · ")
-            return f"brak adresu IP\nznaleziono sieć\n{net}\n{cnt}\nEnter: propozycja"
+            return f"brak adresu IP\nznaleziono sieć\n{net}\n{cnt}\nStart: propozycja"
         if "tylko po IPv6" in str(hn):
-            return "brak adresu IP\n" + str(hn).split(" tylko")[0] + "\ntylko po IPv6\nC: szukaj dalej"
-        return "brak adresu IP\nnikt nie odpowiada\nC: szukaj dalej"
+            return "brak adresu IP\n" + str(hn).split(" tylko")[0] + "\ntylko po IPv6\nStart, potem R"
+        return "brak adresu IP\nnikt nie odpowiada\nStart, potem R"
     if r.summary.startswith("brak bramy domy"):
         return "brak bramy"
     if r.status == SKIP or (r.status == FAIL and not d):
@@ -2315,6 +2430,10 @@ def shorten(r):
                  (f"zmiany linku {d['carrier_changes']}" if "carrier_changes" in d
                   else d.get("_short_period", "od podłączenia"))]
         elif n == "Switch (LLDP)":
+            top = [d[k] for k in ("_l2_short", "_dot1x_short") if d.get(k)]
+            if top:
+                r2 = Result(r.layer, n, r.status, r.summary, {k: v for k, v in d.items() if k not in ("_l2_short", "_dot1x_short")})
+                return "\n".join((top + shorten(r2).split("\n"))[:5])
             if "system_name" not in d:
                 if d.get("stp_bridge"):
                     return (f"brak LLDP\n{d.get('port_label')}\nmost STP:\n{d['stp_bridge']}")
