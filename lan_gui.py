@@ -3877,7 +3877,7 @@ class App(QMainWindow):
             keys = [("L", "Ping internetu", lambda: self.open_ping(None, "net", "net")),
                     ("R", "Prędkość internetu", lambda: self.open_speed("internet"))]
         elif self.kind == "lan" and name == "DNS i porty":
-            keys = [("L", "Porty wychodzące", self.check_egress)]
+            keys = [("L", "Porty wychodzące", self.check_egress), ("R", "Porównaj DNS", self.check_dns)]
         elif self.kind == "lan" and name == "Switch (LLDP)":
             keys = [("L", "Rozgłoszenia na żywo", self.start_l2)]
         self.detail.show_result(layer, name, r, hint="↑↓ przewijanie   Select: kafelki" if keys else None)
@@ -4333,6 +4333,40 @@ class App(QMainWindow):
             self.detail.foot.set_keys([("A", "Sprawdź ponownie", self.check_egress)])
             self.stack.setCurrentWidget(self.detail)
         self.run_bg(uslugi.egress, done)
+
+    def check_dns(self):
+        """Porównanie serwerów DNS (2026-12-20): DNS z sieci klienta i trzy publiczne – znane i nowe nazwy."""
+        if not self._can_measure():
+            return
+        idx = self.last_idx
+        addr = next(((r.get("details") or {}) for r in self.results.values() if r.get("name") == "Adres IP"), {})
+        dns = [x for x in (addr.get("dns") or []) if re.match(r"\d+\.\d+\.\d+\.\d+$", str(x))]
+        self.show_overlay("Porównuję serwery DNS…\nok. 3 s" + ("" if dns else "\n(sieć nie podała DNS – tylko publiczne)"), 0)
+
+        def done(r):
+            self.overlay.hide()
+            if isinstance(r, Exception):
+                self.show_overlay(f"Nie udało się sprawdzić\n{type(r).__name__}", 3000, danger=True)
+                return
+            self.attach("dns_porownanie", r)
+            det = {}
+            if r["warnings"]:
+                det["Uwagi"] = "\n".join("• " + w for w in r["warnings"])
+
+            def ms(v):
+                return "brak odpowiedzi" if v is None else f"{num(v, 0 if v >= 10 else 1)} ms"
+            for x in r["rows"]:
+                det[f"{x['server']} · {x['name']}"] = (f"znane nazwy {ms(x['warm'])} · nowe {ms(x['cold'])}"
+                                                      + (f" · zgubione {x['lost']} z {x['asked']}" if x["lost"] else ""))
+            det["Co to znaczy"] = ("„Znane” – nazwy, które serwer zwykle ma w pamięci (google.com, wp.pl…); „nowe” – serwer musi zapytać dalej, "
+                                   "tak jak przy pierwszym otwarciu strony. Wolny DNS = strony długo się otwierają, choć internet jest szybki.")
+            summ = "DNS w porządku" if not r["warnings"] else f"uwagi: {len(r['warnings'])}"
+            disp = {"status": r["status"], "summary": summ, "details": det, "duration_s": r["duration_s"]}
+            self.detail.show_result("L4", "Porównanie DNS", disp, back=lambda: self.open_detail(idx),
+                                    hint="↑↓ przewijanie   Select: wstecz", header=f"{summ} · {fmt_dur(r['duration_s'])}")
+            self.detail.foot.set_keys([("A", "Sprawdź ponownie", self.check_dns)])
+            self.stack.setCurrentWidget(self.detail)
+        self.run_bg(lambda: uslugi.dns_compare([(x, "z sieci") for x in dns]), done)
 
     def _can_measure(self):
         if self._running() or self.blink_proc or self.dark_pending or self.shutdown_left is not None:
@@ -4934,6 +4968,7 @@ class App(QMainWindow):
                   ("Ping internetu", "Internet · L", "długi pomiar: przerwy i opóźnienia do internetu", lambda: self.open_ping(None, "net", "net")),
                   ("Prędkość internetu", "Internet · R", "pobieranie, wysyłanie i opóźnienie pod obciążeniem", lambda: self.open_speed("internet")),
                   ("Porty wychodzące", "DNS i porty · L", "czy z tej sieci wyjdzie poczta, VPN, kamery w chmurze", self.check_egress),
+                  ("Porównanie DNS", "DNS i porty · R", "czy DNS sieci nie spowalnia otwierania stron", self.check_dns),
                   ("Nagrywanie ruchu", "kafelki · R", "zapis ruchu z kabla do pliku dla Wiresharka", self.open_record),
                   ("Zapisz gniazdo", "kafelki · Y", "wynik pod nazwą gniazda, do raportu PDF", self.save_report),
                   ("Gniazda i raport PDF", "kafelki · L", "zapisane gniazda, uwagi, raport dla klienta", self.open_sockets)]

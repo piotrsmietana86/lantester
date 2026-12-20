@@ -569,3 +569,62 @@ if __name__ == "__main__":
         print(json.dumps(scan(sys.argv[1]), ensure_ascii=False, indent=1))
     else:
         print(__doc__)
+
+
+# ---------------------------------------------------------------- porównanie serwerów DNS (2026-12-20)
+DNS_PUBLIC = [("1.1.1.1", "Cloudflare"), ("8.8.8.8", "Google"), ("9.9.9.9", "Quad9")]
+DNS_NAMES = ["google.com", "youtube.com", "facebook.com", "wp.pl", "onet.pl", "allegro.pl", "microsoft.com", "wikipedia.org"]
+
+
+def _dns_query(server, name, timeout=2.0):
+    """Czas odpowiedzi w ms (A, z rekurencją) albo None. Wynik nas nie obchodzi – tylko czy i kiedy przyszedł."""
+    import random
+    qid = random.randrange(65536)
+    q = struct.pack(">HHHHHH", qid, 0x0100, 1, 0, 0, 0) + b"".join(bytes([len(x)]) + x.encode() for x in name.split(".")) \
+        + b"\0" + struct.pack(">HH", 1, 1)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sk:
+        sk.settimeout(timeout)
+        t0 = time.monotonic()
+        try:
+            sk.sendto(q, (server, 53))
+            while True:
+                b, _ = sk.recvfrom(1500)
+                if len(b) >= 4 and struct.unpack(">H", b[:2])[0] == qid:
+                    return round((time.monotonic() - t0) * 1000, 1) if b[3] & 15 in (0, 3) else None   # NOERROR / NXDOMAIN
+        except OSError:
+            return None
+
+
+def dns_compare(local):
+    """local: [(adres, opis)] – serwery DNS z sieci klienta. Dla każdego: znane nazwy (zwykle już w pamięci serwera)
+    i nowe (losowa nazwa – serwer musi zapytać dalej). Mediany w ms; wolny DNS sieci = UWAGA."""
+    import random
+    import statistics as stt
+    servers = [(a, d, True) for a, d in local] + [(a, d, False) for a, d in DNS_PUBLIC if a not in {x for x, _ in local}]
+    t0 = time.monotonic()
+
+    def one(srv):
+        addr = srv[0]
+        warm = [_dns_query(addr, n) for n in DNS_NAMES]
+        cold = [_dns_query(addr, f"lt{random.getrandbits(40):x}.{n}") for n in DNS_NAMES[:4]]
+        ok_w, ok_c = [x for x in warm if x is not None], [x for x in cold if x is not None]
+        return {"server": addr, "name": srv[1], "local": srv[2], "lost": (len(warm) - len(ok_w)) + (len(cold) - len(ok_c)),
+                "asked": len(warm) + len(cold), "warm": stt.median(ok_w) if ok_w else None, "cold": stt.median(ok_c) if ok_c else None}
+    with cf.ThreadPoolExecutor(len(servers) or 1) as ex:
+        rows = list(ex.map(one, servers))
+    pub = [r for r in rows if not r["local"] and r["cold"] is not None]
+    best = min((r["cold"] for r in pub), default=None)
+    warn = []
+    for r in rows:
+        if not r["local"]:
+            continue
+        if r["warm"] is None and r["cold"] is None:
+            warn.append(f"serwer DNS {r['server']} nie odpowiada")
+        elif r["lost"]:
+            warn.append(f"serwer DNS {r['server']} gubi zapytania ({r['lost']} z {r['asked']})")
+        elif best is not None and r["cold"] is not None and r["cold"] > max(100, 2 * best):
+            warn.append(f"serwer DNS {r['server']} wolny przy nowych nazwach ({r['cold']:.0f} ms, najlepszy publiczny {best:.0f} ms)")
+        elif r["warm"] is not None and r["warm"] > 50:
+            warn.append(f"serwer DNS {r['server']} wolny nawet przy znanych nazwach ({r['warm']:.0f} ms)")
+    status = "BŁĄD" if any("nie odpowiada" in w for w in warn) else "UWAGA" if warn else "OK"
+    return {"rows": rows, "warnings": warn, "status": status, "duration_s": round(time.monotonic() - t0, 1)}

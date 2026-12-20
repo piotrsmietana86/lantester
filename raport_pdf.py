@@ -90,6 +90,11 @@ def extra_rows(r):
             return re.sub(r"\s*\(był\s*\)|:\s*$", "", re.sub(r"MAC:\s*", "MAC ", t)).strip()
         lines = [f"{_t.strftime('%H:%M', _t.localtime(e['t']))} {nomac(e['text'])}" for e in bad[:12]]
         rows.append(("Czuwanie", st, txt + ("; " + "; ".join(lines) if lines else "") + (" …" if len(bad) > 12 else "")))
+    dn = ex.get("dns_porownanie")                   # porównanie serwerów DNS (2026-12-20)
+    if dn:
+        loc = [x for x in dn.get("rows") or [] if x.get("local")]
+        txt = "; ".join(f"{x['server']}: {x['warm'] or 0:.0f} / {x['cold'] or 0:.0f} ms" for x in loc) or "sieć nie podała serwera"
+        rows.append(("Serwery DNS", dn.get("status", ""), txt + " (znane / nowe nazwy)" + ("; " + "; ".join(dn["warnings"]) if dn.get("warnings") else "")))
     rb = ex.get("rozgloszenia")                     # pomiar na żywo (2026-12-20)
     if rb:
         st = "BŁĄD" if rb.get("loop_s") or rb.get("peak", 0) >= 1500 else "UWAGA" if rb.get("peak", 0) >= 300 else "OK"
