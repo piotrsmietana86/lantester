@@ -41,8 +41,8 @@ Rzeczy, których nie da się zrobić zdalnie. Dopisywać na bieżąco, zrobione 
 ## Lutowanie (pomiar prądu baterii)
 - [ ] **INA260 zamiast MAX17048** (decyzja Piotra 2026-12-18: mało miejsca, INA260 mierzy prąd i napięcie). Kolejność:
   1. `sudo poweroff`, zielona dioda przestaje mrugać, 2× przycisk, **odłączyć ogniwo** od modułu UPS.
-  2. Sprawdzić omomierzem: minus ogniwa ↔ GND Pi (pin 6) – ma być zwarcie (wspólna masa); VBus ↔ VIN+ na płytce INA260 – jeśli nie ma
-     zwarcia, połączyć VBus z VIN+ drucikiem (inaczej napięcie baterii = 0).
+  2. ~~Sprawdzić omomierzem~~ – zrobione 2026-12-20: minus ogniwa ↔ pin 6 = 0 Ω, VBus ↔ VIN+ ≈ 0 Ω (drucik niepotrzebny).
+     Dalej czeka na czas Piotra (stan 2026-12-23: nie lutowane).
   3. Wylutować MAX17048 (cztery przewody na pinach 1, 3, 5, 6 zostają dla INA260).
   4. Plus: ogniwo → **VIN+**, **VIN−** → wejście „+” baterii w module UPS (przewód ≥ 0,5 mm², krótko). Minus ogniwa bez zmian.
   5. Logika: VCC → pin 1 (3,3 V), GND → pin 6, SDA → pin 3, SCL → pin 5. Alert nie podłączać. Adres 0x40 (wolny na szynie).
@@ -75,6 +75,10 @@ Rzeczy, których nie da się zrobić zdalnie. Dopisywać na bieżąco, zrobione 
 - [ ] Switch **z PoE** wysyłający PoE portu w LLDP (Cisco, Aruba, HP, Extreme, Dell) – czy kafelek Switch pokazuje PoE i moc portu. USW-Flex (2026-12-15) PoE portu nie wysyła – szczegóły to wyjaśniają.
 
 ## Do ogarnięcia w aplikacji (zdalnie, gdy Piotr wróci do tematu)
+- [ ] **Dostęp zdalny przez internet – Tailscale** (temat odłożony przez Piotra 2026-12-23). Propozycja: Tailscale na testerze domyślnie
+  wyłączony, włączany w Ustawieniach („Dostęp zdalny”), po restarcie znowu wyłączony (u klienta łączy się z internetem – wyjątek od
+  „tylko słucha”); zapora wpuszcza z `tailscale0` tylko SSH, logowanie kluczem; zmiana zapory z samoczynnym cofnięciem. Piotr: konto
+  Tailscale, instalacja na laptopie (sam wpisuje hasło), jedno kliknięcie linku logowania testera. Raspberry Pi Connect nie wystarcza (brak SSH dla Claude'a).
 - [x] ~~**Raport PDF przy 1–2 gniazdach** na jednej stronie~~ – 2026-12-15: gdy całość się mieści, jedna strona z mniejszymi odstępami (1–2 gniazda), inaczej jak dawniej.
 
 
