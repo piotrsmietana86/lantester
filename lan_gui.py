@@ -174,6 +174,7 @@ def log_event(msg):
         pass
 ENGINE = os.path.join(HERE, "lan_autotest.py")
 RADIO = os.path.join(HERE, "radio_autotest.py")
+GONE = os.path.join(HERE, "zniknelo.py")        # „Co zniknęło?” (root): kto przestał odpowiadać po odłączeniu czegoś
 WATCH = os.path.join(HERE, "czuwanie.py")       # czuwanie (root): zdarzenia w sieci przez godziny
 ADDR = os.path.join(HERE, "adres.py")          # stały adres w sieci bez DHCP (root, --apply / --clear)
 ADDR_IDX = 7                                        # „Adres IP”
@@ -1639,6 +1640,8 @@ class NeighborsPage(ListPage):
         out.append({"key": "+", "name": "Wpisz adres…", "right": "", "sub": "gdy urządzenia nie ma na liście: adres IP, nazwa, port albo strona",
                     "color": LINE, "type": True})
         if hosts:
+            out.append({"key": "gone", "name": "Co zniknęło?…", "right": "", "color": LINE, "gone": True,
+                        "sub": "odłącz bezpiecznik albo przełącznik i zobacz, co na nim wisi"})
             out.append({"key": "csv", "name": "Lista na pendrive (arkusz CSV)…", "right": "", "color": LINE, "csv": True,
                         "sub": "wszystkie urządzenia z rodzajem, nazwą, historią i usługami – do Excela"})
         return out
@@ -1692,6 +1695,8 @@ class NeighborsPage(ListPage):
         x = self.payloads[self.current()]
         if x.get("csv"):
             t = "Start: zapisz"
+        elif x.get("gone"):
+            t = "Start: uruchom"
         elif x.get("find"):
             t = "Start: pokaż wszystko" if self.query else "Start: szukaj"
         elif x.get("search"):
@@ -1744,6 +1749,8 @@ class NeighborsPage(ListPage):
         self.keep = x["key"]
         if x.get("csv"):
             self.app.export_csv()
+        elif x.get("gone"):
+            self.app.start_gone()
         elif x.get("find"):
             if self.query:
                 self.query = ""
@@ -3044,6 +3051,161 @@ class WatchPage(QWidget):
 
 
 
+class GonePage(QWidget):
+    """„Co zniknęło?” (prośba Piotra 2026-12-24): zapamiętane urządzenia, potem te, które przestały odpowiadać – najnowsze na górze.
+    Jedna próba = jedno odłączenie (bezpiecznik, switch); próby zostają z nazwami, więc na koniec wiadomo, co na czym wisi."""
+
+    def __init__(self, app):
+        super().__init__()
+        self.app = app
+        self.setObjectName("page")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        lay.addWidget(TopBar("Co zniknęło?", on_back=app.stop_gone))
+        head = QVBoxLayout()
+        head.setContentsMargins(12, 8, 12, 4)
+        head.setSpacing(3)
+        self.state, self.note = QLabel(""), QLabel("")
+        self.state.setWordWrap(True)
+        self.note.setWordWrap(True)
+        self.note.setTextFormat(Qt.TextFormat.PlainText)
+        self.note.setStyleSheet(f"color:{MUTED}; font-size:13px;")
+        head.addWidget(self.state)
+        head.addWidget(self.note)
+        lay.addLayout(head)
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        touch_scroll(self.scroll)
+        lay.addWidget(self.scroll, 1)
+        foot, (self.name_btn, self.next_btn) = button_footer("↑↓ przewijanie   Select: zakończ", ("Y|Nazwij próbę", app.name_gone),
+                                                             ("A|Nowa próba", app.next_gone))
+        lay.addWidget(foot)
+        self.reset()
+
+    def reset(self):
+        self.dev, self.rounds, self.items, self.name = {}, [], {}, ""      # mac → opis; zakończone próby; mac → co zniknęło w tej próbie
+        self.phase, self.left, self.link, self.ended, self.error = "learn", None, True, False, ""
+        self.absent, self.n = set(), 0                                     # nieobecne już na początku próby
+        self.show_state()
+        self.draw()
+
+    def add(self, m):
+        k = m.get("type")
+        if k == "status":
+            self.phase, self.left, self.link = m["phase"], m["left"], m["link"]
+            self.n = m["n"] if self.phase == "learn" and not self.dev else len(self.dev)
+        elif k == "base":
+            self.phase = "watch"
+            self.dev.update({x["mac"]: x for x in m["new"]})
+            self.n = len(self.dev)
+        elif k == "gone":
+            if m["mac"] in self.items:                                     # zniknęło drugi raz w tej samej próbie
+                self.items[m["mac"]].update(t=m["t"], back=None)
+            else:
+                self.items[m["mac"]] = {"mac": m["mac"], "ip": m["ip"], "t": m["t"], "back": None}
+        elif k == "back":
+            self.absent.discard(m["mac"])
+            if m["mac"] in self.items:
+                self.items[m["mac"]].update(back=m["t"], ip=m["ip"])
+        elif k == "link":
+            self.link = m["up"]
+        elif k == "error":
+            self.error = m["text"]
+        self.show_state()
+        if k in ("gone", "back", "base"):
+            self.draw()
+
+    def away(self):
+        return [x for x in self.items.values() if not x["back"]]
+
+    def describe(self, mac):
+        """(nazwa, rodzaj) – z listy Sąsiedzi, a gdy jej nie ma, producent karty."""
+        d = self.dev.get(mac) or {}
+        h = next((h for h in self.app.lan_hosts() or [] if h.get("mac") == mac), {})
+        label = self.app.neighbors_page.hist(mac).get("label")
+        return label or h.get("name") or h.get("vendor") or d.get("vendor") or "producent nieznany", h.get("kind")
+
+    def show_state(self):
+        gone, away = len(self.items), len(self.away())
+        col, note = TEXT, ""
+        if self.error:
+            txt, col = self.error[:1].upper() + self.error[1:], STATUS_BG["BŁĄD"]
+        elif self.ended:
+            txt = "Zakończone" + (f" · zniknęło {gone}, nie wróciło {away}" if gone else "")
+        elif not self.link:
+            txt, col = "Tester stracił połączenie", STATUS_BG["BŁĄD"]
+            note = "Kabel testera albo przełącznik, w który jest wpięty. Liczenie wstrzymane do powrotu."
+        elif self.phase == "learn":
+            txt = f"Zapamiętuję, kto jest w sieci: {self.n}" + (f" · jeszcze {self.left} s" if self.left else "")
+            note = "Jeszcze niczego nie odłączaj."
+        elif not gone:
+            txt, col = f"Zapamiętane: {self.n}. Teraz coś odłącz.", STATUS_BG["OK"]
+            note = "Bezpiecznik, przełącznik, punkt Wi-Fi albo kabel. Wynik po ok. 5–10 s."
+        elif away:
+            txt, col = f"Zniknęło: {away} z {self.n}", STATUS_BG["UWAGA"]
+            if gone > away:
+                txt = f"Wróciło {gone - away} z {gone}, brakuje: {away}"
+            kinds = rodzaj.summary([self.describe(x["mac"])[1] for x in self.away()], 4)
+            note = ", ".join(kinds)
+            if away >= 3 and away >= self.n - len(self.absent):
+                note = "Zniknęło wszystko – odłączone jest chyba coś, przez co przechodzi też tester."
+        else:
+            txt, col = f"Wróciło wszystko: {gone} z {gone}", STATUS_BG["OK"]
+            note = "A: nowa próba z czymś innym."
+        self.state.setText(txt)
+        self.state.setStyleSheet(f"font-size:18px; font-weight:700; color:{col};")
+        extra = [f"Ta próba: {self.name}"] if self.name else []
+        extra += ["Poprzednie: " + ", ".join(f"{r['name']} ({len(r['devices'])})" for r in self.rounds[-4:])] if self.rounds else []
+        self.note.setText("\n".join(x for x in [note, *extra] if x))
+        ready = self.phase == "watch" and not self.ended and not self.error
+        self.name_btn.setVisible(bool(self.items) and not self.error)
+        self.next_btn.setVisible(ready and bool(self.items))
+
+    def draw(self):
+        body = QWidget()
+        body.setObjectName("page")
+        v = QVBoxLayout(body)
+        v.setContentsMargins(10, 4, 10, 4)
+        v.setSpacing(3)
+        rows = sorted(self.items.values(), key=lambda x: (bool(x["back"]), -(x["back"] or x["t"])))
+        for x in rows[:200]:
+            name, kind = self.describe(x["mac"])
+            clock = time.strftime("%H:%M:%S", time.localtime(x["back"] or x["t"]))
+            sub = " · ".join(p for p in (("wróciło " if x["back"] else "ostatnio ") + clock, x["ip"], kind if kind != "inne" else "",
+                                         "może samo zasnęło" if not x["back"] and (self.dev.get(x["mac"]) or {}).get("unsteady") else "") if p)
+            lab = QLabel(f"{'✓' if x['back'] else '✗'} {name}\n    {sub}")
+            lab.setTextFormat(Qt.TextFormat.PlainText)
+            lab.setWordWrap(True)
+            lab.setStyleSheet(f"color:{STATUS_BG['OK'] if x['back'] else TEXT}; font-size:14px;")
+            v.addWidget(lab)
+        v.addStretch()
+        self.scroll.setWidget(body)
+
+    def round_rec(self):
+        """Bieżąca próba do zapisania; None, gdy nic nie zniknęło."""
+        if not self.items:
+            return None
+        devs = []
+        for x in self.items.values():
+            name, kind = self.describe(x["mac"])
+            devs.append({**x, "name": name, "kind": kind})
+        return {"name": self.name or f"próba {len(self.rounds) + 1}", "time": time.strftime("%H:%M", time.localtime(min(x["t"] for x in devs))),
+                "devices": devs, "missing": len(self.away())}
+
+    def close_round(self):
+        r = self.round_rec()
+        if r:
+            self.rounds.append(r)
+        self.absent |= {x["mac"] for x in self.away()}
+        self.items, self.name = {}, ""
+
+    def report(self):
+        cur = self.round_rec()
+        rounds = self.rounds + ([cur] if cur else [])
+        return {"n": self.n, "rounds": rounds} if rounds else None
+
+
 def kinds_tile(arp):
     """Kafelek Sąsiedzi: zamiast producentów kart – rodzaje urządzeń (kamery 12, drukarki 3…); w szczegółach całe zestawienie."""
     hosts = (arp.get("details") or {}).get("hosts") or []
@@ -3296,6 +3458,7 @@ class App(QMainWindow):
         self.l2_page, self.l2_proc = L2Page(self), None
         self.watch_page, self.watch_proc, self.watch_stop_at = WatchPage(self), None, 0
         self.mtr_page, self.mtr_proc = MtrPage(self), None
+        self.gone_page, self.gone_proc = GonePage(self), None
         self.disc_page, self.disc_proc = DiscPage(self), None
         self.alias = None                          # dodatkowy adres do pingu urządzenia z inną adresacją: {"net", "ip"}
         QProcess.startDetached("sudo", ["-n", "/usr/bin/python3", ADDR, "--alias-clear"])   # pozostałość po awarii
@@ -3306,7 +3469,7 @@ class App(QMainWindow):
         for p in (self.home, self.results_page, self.detail, self.msg, self.wifi_menu,
                   self.list_page, self.pw_page, self.name_page, self.sockets_page, self.ping_page, self.speed_page,
                   self.record_page, self.recordings_page, self.form_page, self.targets_page, self.neighbors_page,
-                  self.tdr_page, self.settings_page, self.disc_page, self.tests_page, self.l2_page, self.watch_page, self.mtr_page):
+                  self.tdr_page, self.settings_page, self.disc_page, self.tests_page, self.l2_page, self.watch_page, self.mtr_page, self.gone_page):
             self.stack.addWidget(p)
         self.kind = "lan"
         self.bg = Bg()
@@ -3713,6 +3876,9 @@ class App(QMainWindow):
         if self.watch_proc:
             self.watch_proc.write(b"stop\n")
             self.watch_proc.waitForFinished(5000)
+        if self.gone_proc:
+            self.gone_proc.write(b"stop\n")
+            self.gone_proc.waitForFinished(3000)
         if self.alias:
             self.clear_alias()
         self.speed_page.stop()
@@ -3860,7 +4026,7 @@ class App(QMainWindow):
             return
         up, at_home = self._carrier(), self.stack.currentWidget() is self.home
         quiet = (at_home or self.record_page.running() or self.ping_page.running() or self.speed_page.running()
-                 or self.watch_proc is not None)            # długi ping sam pokazuje wypięty kabel
+                 or self.watch_proc is not None or self.gone_proc is not None)            # długi ping sam pokazuje wypięty kabel
         if up != self.link_up:                     # ktoś jest przy testerze
             self.screen_on()
             self.active_at = time.monotonic()
@@ -3870,7 +4036,7 @@ class App(QMainWindow):
             self.wait_ip_until = time.monotonic() + 15
             self.lan_due, self.lan_note = AUTO_TEST, ""
             self.manual = []
-            if (not self.ping_page.running() or self.ping_page.dev) and not self.watch_proc:   # długi ping / czuwanie: ten sam kabel
+            if (not self.ping_page.running() or self.ping_page.dev) and not self.watch_proc and not self.gone_proc:   # długi ping / czuwanie: ten sam kabel
                 self.extra = {}                    # nowe gniazdo; zapisane wyniki trzymają swój słownik
             if AUTO_TEST and not quiet:
                 self.show_overlay("Link wykryty\nczekam na adres IP, potem autotest…", 3000)
@@ -5295,6 +5461,7 @@ class App(QMainWindow):
                    nb("", lambda: self.neighbors_page.type_addr())),
                   ("Lista urządzeń na pendrive", "Sąsiedzi · na dole", "arkusz CSV do Excela: rodzaj, nazwa, historia, usługi",
                    self.export_csv),
+                  ("Co zniknęło?", "Sąsiedzi · na dole", "odłącz bezpiecznik albo przełącznik i zobacz, co na nim wisi", self.start_gone),
                   ("Wybrane urządzenia", "Sąsiedzi · X", "urządzenia sprawdzane przy każdym teście w tej sieci", self.open_targets),
                   ("Czuwanie", "Brama · X", "godziny w gnieździe: przerwy, nowe i znikające urządzenia, DHCP, pętle",
                    self.start_watch),
@@ -5646,6 +5813,91 @@ class App(QMainWindow):
         back = getattr(self, "mtr_back", None)
         if back is self.detail or back is self.tests_page:
             self.stack.setCurrentWidget(back)
+        else:
+            self.go_results()
+
+    # --- „Co zniknęło?” (wiersz na liście Sąsiedzi, 2026-12-24)
+    def start_gone(self):
+        if self.gone_proc or self.tdr_proc or self.blink_proc or self.disc_proc or self._running():
+            self.show_overlay("Poczekaj na koniec testu", 2000)
+            return
+        if not self._carrier():
+            self.show_overlay("Brak kabla", 2000)
+            return
+        gp = self.gone_page
+        self.gone_back = self.stack.currentWidget()
+        p = QProcess(self)
+        self.gone_proc, buf = p, [b""]
+        gp.reset()
+        self.stack.setCurrentWidget(gp)
+        log_event("co zniknęło: start")
+
+        def on_out():
+            buf[0] += bytes(p.readAllStandardOutput())
+            *lines, buf[0] = buf[0].split(b"\n")
+            for ln in lines:
+                try:
+                    m = json.loads(ln)
+                except json.JSONDecodeError:
+                    continue
+                if m.get("type") in ("gone", "back", "base", "link"):      # ktoś stoi przy rozdzielnicy i czeka na wynik
+                    self.screen_on()
+                    self.eco_off()
+                    self.active_at = time.monotonic()
+                gp.add(m)
+
+        def done(_code, _st):
+            on_out()
+            err = bytes(p.readAllStandardError()).decode(errors="replace").strip()
+            self.gone_proc = None
+            gp.ended = True
+            if err and not gp.dev and not gp.error:
+                gp.error = "Nie zadziałało: " + ("uruchom ponownie install.sh" if "sudo" in err.lower() else err[-80:])
+            gp.show_state()
+            rep = gp.report()
+            if rep:
+                self.attach("znikniete", rep)
+            log_event(f"co zniknęło: koniec, prób {len(rep['rounds']) if rep else 0}")
+        p.readyReadStandardOutput.connect(on_out)
+        p.finished.connect(done)
+        p.start("sudo", ["-n", "/usr/bin/python3", GONE])
+
+    def next_gone(self):
+        """A: następne odłączenie. To, co jeszcze nie wróciło, w nowej próbie się nie liczy."""
+        if self.gone_proc and self.gone_page.phase == "watch":
+            self.gone_page.close_round()
+            self.gone_page.phase, self.gone_page.left = "learn", None
+            self.gone_proc.write(b"round\n")
+            self.gone_page.show_state()
+            self.gone_page.draw()
+
+    def name_gone(self):
+        gp = self.gone_page
+
+        def back():
+            self.stack.setCurrentWidget(gp)
+
+        def done(name):
+            gp.name = name
+            gp.show_state()
+            back()
+            if not self.gone_proc and gp.report():                        # nazwa po zakończeniu: popraw to, co już zapisane
+                self.attach("znikniete", gp.report())
+        self.form_page.ask("Nazwij próbę", "Co było odłączone? Na przykład „bezpiecznik 3” albo „przełącznik na poddaszu”.",
+                           [("Nazwa:", gp.name, 40)], "Zapisz", done, back)
+        self.stack.setCurrentWidget(self.form_page)
+        self.form_page.focus()
+
+    def stop_gone(self):
+        """Pierwsze Select kończy i zostawia wynik na ekranie, następne wraca. Gdy nic nie zniknęło, wraca od razu."""
+        if self.gone_proc:
+            self.gone_proc.write(b"stop\n")
+            if self.gone_page.items or self.gone_page.rounds:
+                return
+        if self.gone_back is self.neighbors_page:
+            self.neighbors_page.back_here()
+        elif self.gone_back in (self.detail, self.tests_page):
+            self.stack.setCurrentWidget(self.gone_back)
         else:
             self.go_results()
 
@@ -6804,6 +7056,15 @@ class App(QMainWindow):
                 self.stop_mtr()
                 return True
             return False
+        if cur is self.gone_page:
+            if k in (Qt.Key.Key_Escape, Qt.Key.Key_Backspace, Qt.Key.Key_Left):
+                self.stop_gone()
+            elif k in (Qt.Key.Key_Down, Qt.Key.Key_Up):
+                sb = self.gone_page.scroll.verticalScrollBar()
+                sb.setValue(sb.value() + (40 if k == Qt.Key.Key_Down else -40))
+            else:
+                return False
+            return True
         if cur is self.watch_page:
             if k in (Qt.Key.Key_Escape, Qt.Key.Key_Backspace, Qt.Key.Key_Left):
                 self.stop_watch()

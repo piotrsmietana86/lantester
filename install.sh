@@ -7,7 +7,7 @@ cd "$(dirname "$0")"
 USR="${SUDO_USER:-$USER}"
 DEST=/opt/lantester
 
-for f in system/firewall.nft lan_autotest.py lan_gui.py radio_autotest.py battery_log.py pomiary.py dlugi_ping.py predkosc.py nagrywanie.py raport_pdf.py cele.py sejf.py adres.py spis.py nazwy.py uslugi.py producenci.py rodzaj.py czuwanie.py czas.py wiek.py izolacja.py aktualizacje.py; do
+for f in system/firewall.nft lan_autotest.py lan_gui.py radio_autotest.py battery_log.py pomiary.py dlugi_ping.py predkosc.py nagrywanie.py raport_pdf.py cele.py sejf.py adres.py spis.py nazwy.py uslugi.py producenci.py rodzaj.py czuwanie.py zniknelo.py czas.py wiek.py izolacja.py aktualizacje.py; do
   [ -f "$f" ] || { echo "Brak pliku $f w tym folderze."; exit 1; }
 done
 
@@ -19,7 +19,7 @@ sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends s
 
 echo "== 2/6 Program do $DEST (właściciel root, żeby nikt go nie podmienił)"
 sudo install -d -o root -g root -m 755 "$DEST"
-sudo install -o root -g root -m 644 lan_autotest.py lan_gui.py radio_autotest.py battery_log.py pomiary.py dlugi_ping.py predkosc.py nagrywanie.py raport_pdf.py cele.py sejf.py adres.py spis.py nazwy.py uslugi.py producenci.py rodzaj.py czuwanie.py czas.py wiek.py izolacja.py aktualizacje.py "$DEST/"
+sudo install -o root -g root -m 644 lan_autotest.py lan_gui.py radio_autotest.py battery_log.py pomiary.py dlugi_ping.py predkosc.py nagrywanie.py raport_pdf.py cele.py sejf.py adres.py spis.py nazwy.py uslugi.py producenci.py rodzaj.py czuwanie.py zniknelo.py czas.py wiek.py izolacja.py aktualizacje.py "$DEST/"
 # skompilowany kod obok (użytkownik nie może zapisać __pycache__ w /opt) – aplikacja nie kompiluje modułów przy każdym starcie
 sudo python3 -m compileall -q "$DEST" >/dev/null || true
 
@@ -35,8 +35,9 @@ RULE6="$USR ALL=(root) NOPASSWD: /usr/bin/python3 $DEST/lan_autotest.py --discov
 RULE7="$USR ALL=(root) NOPASSWD: /usr/bin/python3 $DEST/lan_autotest.py --l2-live"  # rozgłoszenia na żywo (Switch, L)
 RULE10="$USR ALL=(root) NOPASSWD: /usr/bin/python3 $DEST/lan_autotest.py --vlan"  # test w VLAN-ach (VLAN, L)
 RULE9="$USR ALL=(root) NOPASSWD: /usr/bin/python3 $DEST/lan_autotest.py --mtr"  # trasa z jakością przeskoków (Internet, X)
+RULE11="$USR ALL=(root) NOPASSWD: /usr/bin/python3 $DEST/zniknelo.py \"\""  # „Co zniknęło?” (lista Sąsiedzi)
 RULE8="$USR ALL=(root) NOPASSWD: /usr/bin/python3 $DEST/czuwanie.py \"\""  # czuwanie (Brama, X)
-printf '%s\n' "$RULE" "$RULE2" "$RULE3" "$RULE4" "$RULE5" "$RULE6" "$RULE7" "$RULE8" "$RULE9" "$RULE10" "$R --wifi-scan" "$R --wifi-stream" "$R --bt-scan" \
+printf '%s\n' "$RULE" "$RULE2" "$RULE3" "$RULE4" "$RULE5" "$RULE6" "$RULE7" "$RULE8" "$RULE9" "$RULE10" "$RULE11" "$R --wifi-scan" "$R --wifi-stream" "$R --bt-scan" \
   "$USR ALL=(root) NOPASSWD: /usr/bin/nmcli radio wifi on" "$USR ALL=(root) NOPASSWD: /usr/bin/nmcli radio wifi off" \
   "$USR ALL=(root) NOPASSWD: /usr/sbin/rfkill block bluetooth" "$USR ALL=(root) NOPASSWD: /usr/sbin/rfkill unblock bluetooth" \
   "$USR ALL=(root) NOPASSWD: /usr/bin/tcpdump -i eth0 -Z $USR -B 65536 -n -U -w -" \

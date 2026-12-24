@@ -117,6 +117,14 @@ def extra_rows(r):
     iz = ex.get("izolacja")                         # izolacja gości (2026-12-24)
     if iz:
         rows.append(("Izolacja sieci gości", iz.get("status", ""), "; ".join(iz.get("warnings") or []) or iz.get("summary", "")))
+    zn = ex.get("znikniete")                        # „Co zniknęło?” (2026-12-24): próby z nazwami, bez nazw i adresów urządzeń
+    if zn:
+        import rodzaj
+        parts = []
+        for p in zn.get("rounds") or []:
+            kinds = ", ".join(rodzaj.summary([d.get("kind") or "inne" for d in p["devices"]]))
+            parts.append(f"{p['name']}: urządzeń {len(p['devices'])} ({kinds})" + (f", nie wróciło do końca pomiaru: {p['missing']}" if p.get("missing") else ""))
+        rows.append(("Próby odłączania", "", "; ".join(parts)))
     sw = next((x for x in r.get("results") or [] if x and x["name"] == "Switch (LLDP)"), {})
     if (sw.get("details") or {}).get("firmware_age"):
         rows.append(("Oprogramowanie przełącznika", "UWAGA", sw["details"]["firmware_age"]))
