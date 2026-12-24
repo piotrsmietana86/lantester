@@ -113,5 +113,5 @@ Rzeczy, których nie da się zrobić zdalnie. Dopisywać na bieżąco, zrobione 
 - [x] **Zapora:** z sieci gości zablokować porty zarządzania routera (22, 80, 443, 8080, 8443); DNS i DHCP zostawić, bez nich goście nie mają internetu. – 2026-12-24: zrobione, zmierzone; internet gości działa.
 - [x] **Po próbach:** wyłączyć „Lock to AP” dla Shelly i włączyć z powrotem sieć Wi-Fi urządzeń domowych; sprawdzić, czy wszystkie wróciły. – 2026-12-24: zrobione, wszystkie 12 urządzeń odpowiada.
 - [x] **Potem pomiar kontrolny** funkcją „Izolacja gości” (tester albo laptop): bez uwag o routerze i nazwach z innej sieci. – 2026-12-24: zrobione z laptopa, bez uwag.
-- [ ] **Urządzenie operatora przed routerem:** druga reguła zapory, z sieci gości do strefy „Zewnętrzne”, na adres tego urządzenia, TCP, wszystkie porty.
+- [x] **Urządzenie operatora przed routerem:** druga reguła zapory, z sieci gości do strefy „Zewnętrzne”, na adres tego urządzenia, TCP, wszystkie porty. – 2026-12-24: zrobione, zmierzone z laptopa; internet gości działa.
 - [ ] **Do rozważenia:** „Device Isolation (ACL)” – goście na dwóch różnych punktach dostępowych; najpierw sprawdzić, czy przełączniki Flex i Flex Mini to obsługują. W domu niekonieczne.
