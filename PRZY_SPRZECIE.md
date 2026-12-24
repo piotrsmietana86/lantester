@@ -109,8 +109,9 @@ Rzeczy, których nie da się zrobić zdalnie. Dopisywać na bieżąco, zrobione 
 - [ ] **Izolacja gości:** najpierw test LAN po kablu, potem skan Wi-Fi, sieć gości, Start, X „Izolacja gości”. Drugi raz z telefonem w tej samej sieci (wpisać jego adres): raz na tym samym punkcie dostępowym co tester, raz na innym.
 
 ## Sieć gości w UniFi (Piotr, w ustawieniach)
-- [ ] **mDNS:** wyłączyć przekazywanie ogłoszeń do sieci gości (chyba że goście mają wyświetlać filmy na projektorze).
-- [ ] **Zapora:** z sieci gości zablokować porty zarządzania routera (22, 80, 443, 8080, 8443); DNS i DHCP zostawić, bez nich goście nie mają internetu.
+- [x] **mDNS:** wyłączyć przekazywanie ogłoszeń do sieci gości (chyba że goście mają wyświetlać filmy na projektorze). – 2026-12-24: zrobione, zmierzone z laptopa.
+- [x] **Zapora:** z sieci gości zablokować porty zarządzania routera (22, 80, 443, 8080, 8443); DNS i DHCP zostawić, bez nich goście nie mają internetu. – 2026-12-24: zrobione, zmierzone; internet gości działa.
 - [x] **Po próbach:** wyłączyć „Lock to AP” dla Shelly i włączyć z powrotem sieć Wi-Fi urządzeń domowych; sprawdzić, czy wszystkie wróciły. – 2026-12-24: zrobione, wszystkie 12 urządzeń odpowiada.
-- [ ] **Potem pomiar kontrolny** funkcją „Izolacja gości” (tester albo laptop): bez uwag o routerze i nazwach z innej sieci.
+- [x] **Potem pomiar kontrolny** funkcją „Izolacja gości” (tester albo laptop): bez uwag o routerze i nazwach z innej sieci. – 2026-12-24: zrobione z laptopa, bez uwag.
+- [ ] **Urządzenie operatora przed routerem:** druga reguła zapory, z sieci gości do strefy „Zewnętrzne”, na adres tego urządzenia, TCP, wszystkie porty.
 - [ ] **Do rozważenia:** „Device Isolation (ACL)” – goście na dwóch różnych punktach dostępowych; najpierw sprawdzić, czy przełączniki Flex i Flex Mini to obsługują. W domu niekonieczne.
