@@ -7,7 +7,9 @@ Tester jest gościem (połączony z badaną siecią) i sprawdza trzy rzeczy:
   2. sieć główna: adresy z ostatniego testu po kablu (brama i urządzenia), wołane przez Wi-Fi,
   3. router: czy z sieci gości otwierają się jego porty do zarządzania.
 Na porty tylko połączenie, bez danych. Cisza nie dowodzi izolacji, gdy nie wiadomo, czy ktoś w ogóle jest obok – stąd uwaga
-o drugim urządzeniu (telefon w tej samej sieci).
+o drugim urządzeniu (telefon w tej samej sieci); jego adres można wpisać, wtedy tester pyta go dłużej i mówi o nim wprost.
+  4. ogłoszenia nazw (mDNS) urządzeń spoza podsieci gości, które router przekazuje gościom (nazwy i adresy, bez dostępu).
+Izolacja w punkcie dostępowym zwykle działa tylko na jednym punkcie: goście na dwóch różnych się widzą (próba 2026-12-24).
 
   python3 izolacja.py KARTA [ADRES…]     wynik jako JSON; adresy = urządzenia z sieci głównej
 """
@@ -75,6 +77,18 @@ def probe(ex, ifname, ips, ports=PORTS):
                  "refused": any(pt[ip, p].result() == "refused" for p in ports)} for ip in ips}
 
 
+def announced(ifname, secs=4):
+    """{adres: [nazwy]} z ogłoszeń mDNS słyszanych na tej karcie (avahi-browse, bo zapora wpuszcza tylko jego port)."""
+    out = {}
+    for line in _run("timeout", str(secs), "avahi-browse", "-atrpk", timeout=secs + 3).splitlines():
+        f = line.split(";")
+        if len(f) > 7 and f[0] == "=" and f[1] == ifname and re.fullmatch(r"\d+(\.\d+){3}", f[7]):
+            name = f[6].removesuffix(".local")
+            if name and name not in out.setdefault(f[7], []):
+                out[f[7]].append(name)
+    return out
+
+
 def reached(d):
     return d["ping"] or bool(d["open"]) or d["refused"]
 
@@ -83,10 +97,11 @@ def _pl(n, a, b, c):
     return a if n == 1 else b if n % 10 in (2, 3, 4) and n % 100 not in (12, 13, 14) else c
 
 
-def judge(net, seen, main, main_sub, gw_open, internet, swept=True):
+def judge(net, seen, main, main_sub, gw_open, internet, swept=True, names=None, second=None):
     """Wynik z zebranych danych (osobno, żeby dało się sprawdzić bez sieci).
     seen = {ip: {"mac", "ping", "open", "refused"}} w podsieci gości bez bramy i testera; main = to samo dla sieci głównej;
-    main_sub = podsieć główna („192.168.1.0/24”) albo None; gw_open = otwarte porty bramy."""
+    main_sub = podsieć główna („192.168.1.0/24”) albo None; gw_open = otwarte porty bramy; names = ogłoszenia {ip: [nazwy]};
+    second = wpisany adres drugiego gościa."""
     warn, notes = [], []
     status = "OK"
     sub = str(ipaddress.ip_network(f"{net['ip']}/{net['prefix']}", strict=False))
@@ -94,6 +109,8 @@ def judge(net, seen, main, main_sub, gw_open, internet, swept=True):
     hit = sorted((ip for ip, d in seen.items() if reached(d)), key=ipaddress.ip_address)
     arp = sorted((ip for ip, d in seen.items() if not reached(d)), key=ipaddress.ip_address)
     mhit = sorted((ip for ip, d in main.items() if reached(d)), key=ipaddress.ip_address)
+    inside = ipaddress.ip_network(sub)
+    foreign = {ip: n for ip, n in (names or {}).items() if ipaddress.ip_address(ip) not in inside and ipaddress.ip_address(ip).is_private}
     if hit:
         status = "BŁĄD"
         warn.append(f"gość dosięga {len(hit)} {_pl(len(hit), 'urządzenia', 'urządzeń', 'urządzeń')} w swojej podsieci: brak izolacji albo niepełna. "
@@ -107,26 +124,37 @@ def judge(net, seen, main, main_sub, gw_open, internet, swept=True):
     if gw_open:
         status = "BŁĄD" if status == "BŁĄD" else "UWAGA"
         warn.append("z sieci gości otwiera się router: " + ", ".join(f"{ADMIN[p]}" for p in gw_open) + " – to może być zarządzanie albo strona powitalna")
+    if foreign:
+        status = "BŁĄD" if status == "BŁĄD" else "UWAGA"
+        warn.append(f"gość widzi nazwy i adresy {len(foreign)} {_pl(len(foreign), 'urządzenia', 'urządzeń', 'urządzeń')} z innej sieci: "
+                    "router przekazuje ogłoszenia mDNS do sieci gości")
+    if second and second not in hit:
+        if second in arp:
+            notes.append(f"drugi gość {second} odpowiada tylko na pytanie o adres MAC")
+        else:
+            notes.append(f"drugi gość {second} nie odpowiada: izolacja działa, o ile jest teraz połączony. "
+                         "Powtórz, gdy będzie na innym punkcie dostępowym – izolacja często działa tylko w obrębie jednego")
     if arp:
         notes.append(f"{len(arp)} {_pl(len(arp), 'urządzenie odpowiada', 'urządzenia odpowiadają', 'urządzeń odpowiada')} tylko na pytanie o adres MAC, "
                      "a na ping i porty nie: gość wie, że są, ale się z nimi nie połączył")
     if not swept:
         status = "UWAGA" if status == "OK" else status
         notes.append("podsieć gości za duża do przejrzenia w całości")
-    if not hit and not arp and swept:
-        notes.append("nie widać innych urządzeń w podsieci gości. To izolacja albo po prostu nikogo nie ma – dla pewności połącz z tą siecią telefon i sprawdź ponownie")
+    if not hit and not arp and swept and not second:
+        notes.append("nie widać innych urządzeń w podsieci gości. To izolacja albo po prostu nikogo nie ma – dla pewności połącz z tą siecią telefon i wpisz jego adres w polu drugiego gościa")
     if not main_sub:
         notes.append("sieci głównej nie sprawdzono: najpierw zrób test LAN po kablu w sieci głównej, wtedy tester zna jej adresy")
     if internet is False:
         notes.append("internet z sieci gości nie odpowiada")
     summ = ("gość widzi inne urządzenia" if hit or mhit else "wspólna podsieć z siecią główną" if same
-            else "router otwarty dla gości" if gw_open else "nie widać innych urządzeń")
+            else "router otwarty dla gości" if gw_open else "gość widzi nazwy urządzeń" if foreign else "nie widać innych urządzeń")
     return {"status": status, "summary": summ, "warnings": warn, "notes": notes, "subnet": sub, "main_subnet": main_sub, "same_subnet": same,
             "reached": [{"ip": ip, **seen[ip]} for ip in hit], "arp_only": [{"ip": ip, **seen[ip]} for ip in arp],
-            "main_reached": [{"ip": ip, **main[ip]} for ip in mhit], "main_checked": len(main), "gw_open": gw_open, "internet": internet}
+            "main_reached": [{"ip": ip, **main[ip]} for ip in mhit], "main_checked": len(main), "gw_open": gw_open, "internet": internet,
+            "names": foreign, "second": second, "second_reached": second in hit if second else None}
 
 
-def check(ifname, main_ips=(), main_sub=None):
+def check(ifname, main_ips=(), main_sub=None, second=None):
     t0 = time.monotonic()
     net = net_of(ifname)
     if not net:
@@ -135,10 +163,14 @@ def check(ifname, main_ips=(), main_sub=None):
     sub = ipaddress.ip_network(f"{net['ip']}/{net['prefix']}", strict=False)
     swept = net["prefix"] >= MIN_PREFIX
     skip = {net["gw"], *re.findall(r"inet (\d+\.\d+\.\d+\.\d+)", _run("ip", "-4", "-o", "addr"))}       # własne adresy (kabel) to nie sąsiedzi
+    if second and (second in skip or ipaddress.ip_address(second) not in sub):
+        return {"status": "BŁĄD", "summary": "zły adres drugiego gościa", "notes": [], "duration_s": round(time.monotonic() - t0, 1),
+                "warnings": [f"{second} nie jest adresem innego urządzenia w podsieci gości {sub}"]}
     with cf.ThreadPoolExecutor(64) as ex:
+        heard = ex.submit(announced, ifname)
         ips = [str(x) for x in sub.hosts() if str(x) not in skip] if swept else []
         alive = {ip for ip, ok in zip(ips, ex.map(lambda i: ping(ifname, i), ips)) if ok}
-        near = sorted(alive | (set(neigh(ifname)) & set(ips)))
+        near = sorted(alive | (set(neigh(ifname)) & set(ips)) | ({second} if second else set()))
         got = probe(ex, ifname, near)
         for ip in alive:
             got[ip]["ping"] = True
@@ -148,7 +180,8 @@ def check(ifname, main_ips=(), main_sub=None):
         main = probe(ex, ifname, far)
         gw_open = [p for p, r in zip(ADMIN, ex.map(lambda p: port(ifname, net["gw"], p), ADMIN)) if r == "open"] if net["gw"] else []
         internet = port(ifname, "1.1.1.1", 443, 3) == "open"
-    r = judge(net, seen, main, main_sub, gw_open, internet, swept)
+        names = heard.result()
+    r = judge(net, seen, main, main_sub, gw_open, internet, swept, names, second)
     r["duration_s"] = round(time.monotonic() - t0, 1)
     return r
 

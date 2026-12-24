@@ -63,5 +63,18 @@ check("ta sama podsieć i widać urządzenia", j({"192.168.50.30": YES}, sub="19
 check("router otwarty", j(gw=[443]), ("UWAGA", 1, "router otwarty dla gości"))
 check("za duża podsieć", j(swept=False)[0], "UWAGA")
 check("bez testu po kablu", j(sub=None)[0], "OK")
+
+
+def jj(seen=None, **k):
+    return izolacja.judge(NET, seen or {}, {}, "192.168.1.0/24", [], True, **k)
+
+
+r = jj(names={"192.168.1.10": ["NAS"], "192.168.50.30": ["telefon"], "192.168.50.1": ["router"]})
+check("nazwy z sieci głównej", (r["status"], list(r["names"]), r["summary"]), ("UWAGA", ["192.168.1.10"], "gość widzi nazwy urządzeń"))
+check("nazwy tylko z podsieci gości", jj(names={"192.168.50.30": ["telefon"]})["status"], "OK")
+r = jj({"192.168.50.30": YES}, second="192.168.50.30")
+check("drugi gość dostępny", (r["status"], r["second_reached"]), ("BŁĄD", True))
+r = jj(second="192.168.50.30")
+check("drugi gość milczy", (r["status"], r["second_reached"], len(r["notes"])), ("OK", False, 1))
 print("\nwszystko dobrze" if not bad else f"\nbłędów: {bad}")
 sys.exit(bool(bad))

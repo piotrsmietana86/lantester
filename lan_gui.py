@@ -3329,6 +3329,7 @@ class App(QMainWindow):
         self.bt_live = False              # trwa skan Bluetooth i lista czeka na wyniki
         self.bt_on, self.bt_idle_at = None, time.monotonic()      # None = nie wiadomo – po starcie wyłączamy
         self.last_wifi_scan = None
+        self.second_guest = ""            # adres drugiego gościa w próbie izolacji
         self.wifi_then = "test"           # co po połączeniu z wybraną siecią: 12 testów albo „izolacja”
         self.main_net = None              # adresy z ostatniego testu po kablu (izolacja gości): {"ips", "sub", "time"}
         self.wifi_session = None          # {"prev": nazwa, "connect_s": s} gdy łączyliśmy się sami
@@ -6045,7 +6046,7 @@ class App(QMainWindow):
                                 back=self.back_to_wifi_list, hint=hint,
                                 header=f"{n['signal']} dBm · kanał {n['channel']} · {n['security']}")
         if can:
-            self.detail.foot.set_keys([("X", "Izolacja gości", lambda: self.wifi_connect_chosen("izolacja"))])
+            self.detail.foot.set_keys([("X", "Izolacja gości", lambda: self.ask_isolation(n))])
         self.stack.setCurrentWidget(self.detail)
 
     SUSPECT_NOTE = ("To podejrzenie, nie dowód: tak samo wygląda wzmacniacz albo router innej firmy z tą samą nazwą. "
@@ -6073,6 +6074,25 @@ class App(QMainWindow):
         self.stack.setCurrentWidget(self.detail)
 
     # --- izolacja sieci gości (2026-12-24): tester łączy się jak gość i sprawdza, do czego się dostaje
+    def ask_isolation(self, n):
+        """Adres drugiego gościa jest nieobowiązkowy: bez niego cisza może znaczyć, że nikogo obok nie ma."""
+        self.form_page.ask("Izolacja gości", f"Sieć: <b>{html.escape(n['ssid'])}</b><br>Połącz z nią telefon, najlepiej przy innym punkcie dostępowym, "
+                           "i wpisz jego adres z ustawień Wi-Fi. Bez telefonu zostaw puste.",
+                           [("Adres drugiego gościa (można pominąć):", self.second_guest, 15)],
+                           "Dalej", lambda ip: self.isolation_go(n, ip), lambda: self.open_wifi_net(n))
+        self.stack.setCurrentWidget(self.form_page)
+        self.form_page.focus()
+
+    def isolation_go(self, n, ip):
+        if ip:
+            try:
+                ip = str(ipaddress.IPv4Address(ip))
+            except ValueError:
+                self.show_overlay("To nie jest adres IP\nnp. 192.168.4.20", 2500, danger=True)
+                return
+        self.second_guest, self.pending_net = ip, n
+        self.wifi_connect_chosen("izolacja")
+
     def start_isolation(self):
         m = self.main_net or {}
         self.show_overlay("Sprawdzam, co widzi gość…\nok. 10 s", 0)
@@ -6089,7 +6109,7 @@ class App(QMainWindow):
             if self.link_up:
                 self.attach("izolacja", r)
             self.show_isolation(r, m)
-        self.run_bg(lambda: izolacja.check(WIFI_IF, m.get("ips") or (), m.get("sub")), done)
+        self.run_bg(lambda: izolacja.check(WIFI_IF, m.get("ips") or (), m.get("sub"), self.second_guest or None), done)
 
     def show_isolation(self, r, m):
         def dev(x):
@@ -6105,10 +6125,14 @@ class App(QMainWindow):
             det["Sieć główna"] = f"{r['main_subnet']}, z testu po kablu o {m.get('time')}" if r["main_subnet"] else "nieznana"
             if r["main_checked"]:
                 det["Urządzenia z sieci głównej"] = f"dostępne dla gościa: {len(r['main_reached'])} z {r['main_checked']} sprawdzonych"
+            if r["second"]:
+                det["Drugi gość"] = f"{r['second']} – " + ("dostępny: goście widzą się nawzajem" if r["second_reached"] else "nie odpowiada")
             det["Internet"] = "działa" if r["internet"] else "nie odpowiada"
             for k, t in (("reached", "Widoczne w podsieci gości"), ("main_reached", "Widoczne w sieci głównej"), ("arp_only", "Tylko adres MAC")):
                 if r[k]:
                     det[t] = "\n".join(dev(x) if k != "arp_only" else x["ip"] for x in r[k][:30]) + (f"\ni {len(r[k]) - 30} więcej" if len(r[k]) > 30 else "")
+            if r["names"]:
+                det["Nazwy z innej sieci"] = "\n".join(f"{ip}  {', '.join(n[:2])}" for ip, n in sorted(r["names"].items(), key=lambda x: ipaddress.ip_address(x[0])))
         self.pending_net = None
         self.detail.show_result("L2", "Izolacja gości", {"status": r["status"], "summary": r["summary"], "details": det},
                                 back=self.back_to_wifi_list, hint="↑↓ przewijanie   Select: lista",
