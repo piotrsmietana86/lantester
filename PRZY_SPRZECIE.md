@@ -116,3 +116,9 @@ Rzeczy, których nie da się zrobić zdalnie. Dopisywać na bieżąco, zrobione 
 - [x] **Potem pomiar kontrolny** funkcją „Izolacja gości” (tester albo laptop): bez uwag o routerze i nazwach z innej sieci. – 2026-12-24: zrobione z laptopa, bez uwag.
 - [x] **Urządzenie operatora przed routerem:** druga reguła zapory, z sieci gości do strefy „Zewnętrzne”, na adres tego urządzenia, TCP, wszystkie porty. – 2026-12-24: zrobione, zmierzone z laptopa; internet gości działa.
 - [ ] **Do rozważenia:** „Device Isolation (ACL)” – goście na dwóch różnych punktach dostępowych; najpierw sprawdzić, czy przełączniki Flex i Flex Mini to obsługują. W domu niekonieczne.
+
+## Laptop: samoczynny start po zaniku prądu (ustawiony 2026-12-24)
+Sam restart sprawdzony: logowanie i wznowienie obu rozmów w ok. 40 s. Zostaje próba z wtyczką, gdy Piotr jest przy laptopie i żadna rozmowa nie pracuje:
+- [ ] Zamknąć system z menu, poczekać aż zgaśnie, wyjąć wtyczkę na pół minuty, włożyć bez naciskania przycisku. Laptop ma włączyć się sam (ustawienie BIOS-u „AC Power Recovery”). Jeśli nie: włączanie codziennie o stałej godzinie.
+- [ ] To samo z przerwą co najmniej półtorej godziny – czy Claude wznawia rozmowę bez pytania o streszczenie.
+- [ ] Na koniec raz wyjąć wtyczkę przy włączonym laptopie (tak wygląda prawdziwy zanik).
