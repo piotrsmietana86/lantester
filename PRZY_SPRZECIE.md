@@ -107,6 +107,7 @@ Rzeczy, których nie da się zrobić zdalnie. Dopisywać na bieżąco, zrobione 
 - [ ] **Oprogramowanie urządzeń:** na kafelkach B „Testy”, pozycja „Oprogramowanie urządzeń” – mają być kamery i rejestrator UniFi z wersjami.
 - [ ] **Podszyty punkt:** skan Wi-Fi u siebie – żadna z Twoich sieci nie ma być oznaczona. Próba: telefon jako punkt dostępowy z nazwą Twojej sieci, bez hasła – ma się pojawić czerwone „Możliwe podszywanie”.
 - [ ] **Izolacja gości:** najpierw test LAN po kablu, potem skan Wi-Fi, sieć gości, Start, X „Izolacja gości”. Drugi raz z telefonem w tej samej sieci (wpisać jego adres): raz na tym samym punkcie dostępowym co tester, raz na innym.
+- [ ] **Aktualizacje:** po pierwszej ręcznej aktualizacji wejść w Ustawienia → Aktualizacje, X „To moja sieć”, A „Sprawdź”, z ładowarką A „Zainstaluj”, na końcu „Uruchom ponownie”. Potem sprawdzić: czas startu, dotyk, jasność ekranu, test LAN i czy przy następnym włączeniu w domu tester sam sprawdza.
 
 ## Sieć gości w UniFi (Piotr, w ustawieniach)
 - [x] **mDNS:** wyłączyć przekazywanie ogłoszeń do sieci gości (chyba że goście mają wyświetlać filmy na projektorze). – 2026-12-24: zrobione, zmierzone z laptopa.

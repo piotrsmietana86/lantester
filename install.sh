@@ -7,7 +7,7 @@ cd "$(dirname "$0")"
 USR="${SUDO_USER:-$USER}"
 DEST=/opt/lantester
 
-for f in system/firewall.nft lan_autotest.py lan_gui.py radio_autotest.py battery_log.py pomiary.py dlugi_ping.py predkosc.py nagrywanie.py raport_pdf.py cele.py sejf.py adres.py spis.py nazwy.py uslugi.py producenci.py rodzaj.py czuwanie.py czas.py wiek.py izolacja.py; do
+for f in system/firewall.nft lan_autotest.py lan_gui.py radio_autotest.py battery_log.py pomiary.py dlugi_ping.py predkosc.py nagrywanie.py raport_pdf.py cele.py sejf.py adres.py spis.py nazwy.py uslugi.py producenci.py rodzaj.py czuwanie.py czas.py wiek.py izolacja.py aktualizacje.py; do
   [ -f "$f" ] || { echo "Brak pliku $f w tym folderze."; exit 1; }
 done
 
@@ -19,7 +19,7 @@ sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends s
 
 echo "== 2/6 Program do $DEST (właściciel root, żeby nikt go nie podmienił)"
 sudo install -d -o root -g root -m 755 "$DEST"
-sudo install -o root -g root -m 644 lan_autotest.py lan_gui.py radio_autotest.py battery_log.py pomiary.py dlugi_ping.py predkosc.py nagrywanie.py raport_pdf.py cele.py sejf.py adres.py spis.py nazwy.py uslugi.py producenci.py rodzaj.py czuwanie.py czas.py wiek.py izolacja.py "$DEST/"
+sudo install -o root -g root -m 644 lan_autotest.py lan_gui.py radio_autotest.py battery_log.py pomiary.py dlugi_ping.py predkosc.py nagrywanie.py raport_pdf.py cele.py sejf.py adres.py spis.py nazwy.py uslugi.py producenci.py rodzaj.py czuwanie.py czas.py wiek.py izolacja.py aktualizacje.py "$DEST/"
 # skompilowany kod obok (użytkownik nie może zapisać __pycache__ w /opt) – aplikacja nie kompiluje modułów przy każdym starcie
 sudo python3 -m compileall -q "$DEST" >/dev/null || true
 
@@ -41,6 +41,8 @@ printf '%s\n' "$RULE" "$RULE2" "$RULE3" "$RULE4" "$RULE5" "$RULE6" "$RULE7" "$RU
   "$USR ALL=(root) NOPASSWD: /usr/sbin/rfkill block bluetooth" "$USR ALL=(root) NOPASSWD: /usr/sbin/rfkill unblock bluetooth" \
   "$USR ALL=(root) NOPASSWD: /usr/bin/tcpdump -i eth0 -Z $USR -B 65536 -n -U -w -" \
   "$USR ALL=(root) NOPASSWD: /usr/bin/python3 $DEST/adres.py --apply" "$USR ALL=(root) NOPASSWD: /usr/bin/python3 $DEST/adres.py --clear" \
+  "$USR ALL=(root) NOPASSWD: /usr/bin/python3 $DEST/aktualizacje.py --check" "$USR ALL=(root) NOPASSWD: /usr/bin/python3 $DEST/aktualizacje.py --install" \
+  "$USR ALL=(root) NOPASSWD: /usr/bin/systemctl reboot" \
   "$USR ALL=(root) NOPASSWD: /usr/bin/python3 $DEST/adres.py --alias" "$USR ALL=(root) NOPASSWD: /usr/bin/python3 $DEST/adres.py --alias-clear" \
   > "$SUDO_TMP"
 # Sprawdzenie PRZED podmianą: plik z błędem w /etc/sudoers.d wyłącza całe sudo, a Pi nie ma hasła roota
@@ -211,7 +213,7 @@ if [ -f "$BOOTCFG" ] && grep -q '^auto_initramfs=1' "$BOOTCFG"; then
 fi
 # cloud-init (konfiguracja z Imagera, potrzebna tylko przy pierwszym uruchomieniu) stał na drodze startu
 # ok. 2,7 s; PackageKit (sprawdzanie aktualizacji z panelu) przy każdym starcie pobierał listy pakietów – w sieci klienta tester ma tylko słuchać,
-# a aktualizacje i tak idą przez update.sh / apt
+# a aktualizacji pilnuje aplikacja (aktualizacje.py): sama tylko w sieci oznaczonej jako własna, gdzie indziej na żądanie
 [ -d /etc/cloud ] && [ ! -e /etc/cloud/cloud-init.disabled ] && sudo touch /etc/cloud/cloud-init.disabled
 sudo systemctl mask -q packagekit.service 2>/dev/null || true
 # Szybszy start, etap 2 (2026-12-19; test od startu jądra 20,8 → ok. 14 s):

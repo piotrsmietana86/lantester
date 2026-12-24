@@ -44,6 +44,7 @@ from PySide6.QtWidgets import (
     QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
 )
 
+import aktualizacje
 import cele
 import czas
 import izolacja
@@ -80,6 +81,8 @@ BAT_MAP = [(8, 0), (10, 1.9), (15, 5.6), (20, 9.8), (25, 14.2), (30, 19.1), (35,
            (90, 95.4), (93, 100)]
 BAT_JUMP_V = 0.10                      # podłączenie ładowarki podnosi napięcie o ok. 0,3 V, koniec testu najwyżej o 0,04 V
 SHUTDOWN_COUNTDOWN_S = 30
+UPDATE_REMIND_S = 14 * 86400            # po tylu dniach bez sprawdzenia kafelek Ustawienia przypomina o aktualizacjach
+UPDATE_MIN_BAT = 60                    # % baterii potrzebny do instalacji bez ładowarki
 WIFI_IDLE_OFF_S = 300                  # tyle bez dotykania na ekranach Wi-Fi i radio gaśnie (bateria 2026-12-20); Wi-Fi wraca samo przy teście/skanie
 WIFI_OFF_DELAY_S = 10                  # tyle po wyjściu z trybu Wi-Fi radio jeszcze działa
 BT_OFF_DELAY_S = 10                    # tyle po skanie Bluetooth radio BT jeszcze działa
@@ -180,6 +183,7 @@ SPEED = os.path.join(HERE, "predkosc.py")          # bez roota
 RECORDER = os.path.join(HERE, "nagrywanie.py")     # bez roota (sam tcpdump przez sudo)
 WIFI_IF = "wlan0"
 TMP_CON = "lantester-tmp"
+UPDATER = os.path.join(HERE, "aktualizacje.py")
 ENGINE_CMD = {"lan": [ENGINE, "--stream"], "wifi": [RADIO, "--wifi-stream"]}
 CLOCK_OK = "/run/systemd/timesync/synchronized"      # powstaje, gdy zegar ustawił się z internetu
 REPORT_DIR = os.path.expanduser("~/raporty")
@@ -3329,6 +3333,8 @@ class App(QMainWindow):
         self.bt_live = False              # trwa skan Bluetooth i lista czeka na wyniki
         self.bt_on, self.bt_idle_at = None, time.monotonic()      # None = nie wiadomo – po starcie wyłączamy
         self.last_wifi_scan = None
+        # aktualizacje: wynik ostatniego sprawdzenia, trwający proces, postęp instalacji
+        self.upd, self.upd_proc, self.upd_stage, self.upd_show, self.upd_auto_done = None, None, "", False, False
         self.second_guest = ""            # adres drugiego gościa w próbie izolacji
         self.wifi_then = "test"           # co po połączeniu z wybraną siecią: 12 testów albo „izolacja”
         self.main_net = None              # adresy z ostatniego testu po kablu (izolacja gości): {"ips", "sub", "time"}
@@ -3522,7 +3528,8 @@ class App(QMainWindow):
             self.home.tdr.set_view(t["status"], f"{t['time'][11:16]} · {t['text']}")
         else:
             self.home.tdr.set_view(None, "długość kabla, przerwy,\nzwarcia · bez linku")
-        self.home.settings.set_view(None, f"ekran {self.settings['bright']}% · gaśnie po {dark_text(self.settings['dark_s'])}")
+        self.home.settings.set_view("UWAGA" if self.updates_count() else None, self.updates_text() if self.updates_count() or self.updates_old() or self.upd_stage
+                                    else f"ekran {self.settings['bright']}% · gaśnie po {dark_text(self.settings['dark_s'])}")
         self.home.save_btn.setEnabled(self.can_save_socket())
         locked = sejf.locked()
         self.home.bar.title.setText("Tester sieci · bez zapisu" if locked else "Tester sieci")
@@ -3972,6 +3979,9 @@ class App(QMainWindow):
         if self._running():
             self.show_overlay("Poczekaj na koniec testu", 2000)
             return
+        if self.upd_stage:
+            self.show_overlay("Trwa instalowanie aktualizacji\npoczekaj na koniec", 3000, danger=True)
+            return
         self.manual_off, self.shutdown_left = True, 5
         log_event("wyłączanie z menu: odliczanie")
         self.sd_timer.start(1000)
@@ -3995,6 +4005,8 @@ class App(QMainWindow):
         self.update_home()
         self.stack.setCurrentWidget(self.home)
         self.home.tiles[0].setFocus()
+        if self.upd_show:                                  # wynik sprawdzania czekał na powrót na ekran główny
+            QTimer.singleShot(0, self.offer_updates)
 
     def go_results(self):
         self.stack.setCurrentWidget(self.results_page)
@@ -4349,6 +4361,9 @@ class App(QMainWindow):
             if a.get("ip") and a.get("prefix"):
                 self.main_net = {"ips": [h["ip"] for h in self.lan_hosts() or []], "time": time.strftime("%H:%M"),
                                  "sub": str(ipaddress.ip_network(f"{a['ip']}/{a['prefix']}", strict=False))}
+            net_ok = next((r["status"] for r in self.results.values() if r.get("name") == "Internet"), None) in ("OK", "UWAGA")
+            if net_ok:
+                QTimer.singleShot(1000, self.auto_updates)
         self.update_state()
 
     def update_state(self):
@@ -5898,6 +5913,242 @@ class App(QMainWindow):
         self.alias = None
         QProcess.startDetached("sudo", ["-n", "/usr/bin/python3", ADDR, "--alias-clear"])
 
+    # --- aktualizacje (prośba Piotra 2026-12-24)
+    def updates_count(self):
+        u = self.upd or {}
+        return len(u.get("packages") or []) + len(u.get("program") or [])
+
+    def updates_old(self):
+        """Od ostatniego sprawdzenia minęły dwa tygodnie (albo nie było żadnego)."""
+        return time.time() - aktualizacje.load()["checked"] > UPDATE_REMIND_S
+
+    def updates_text(self):
+        if self.upd_stage:
+            return "aktualizuję: " + self.upd_stage
+        if self.upd and self.upd.get("installed"):
+            return "aktualizacje zainstalowane – uruchom ponownie"
+        if self.updates_count():
+            return f"są aktualizacje: {self.updates_count()} · Start: otwórz"
+        t = aktualizacje.load()["checked"]
+        if not t:
+            return "aktualizacji jeszcze nie sprawdzano"
+        d = max(0, int((time.time() - t) // 86400))
+        return "aktualizacje sprawdzone " + ("dzisiaj" if d == 0 else "wczoraj" if d == 1 else f"{d} dni temu")
+
+    def home_net(self):
+        """Skrót bramy sieci, w której jest teraz tester – po nim aplikacja poznaje sieć oznaczoną jako własna."""
+        try:
+            return aktualizacje.net_id((cele.network(IFNAME) or {}).get("gw"))
+        except (OSError, ValueError):
+            return None
+
+    def auto_updates(self):
+        """Po teście LAN, raz na włączenie i tylko w sieci oznaczonej jako własna: w sieci klienta nic się samo nie pobiera."""
+        if self.upd_auto_done or self.upd_proc or self.upd_stage or not self.link_up:
+            return
+        nid = self.home_net()
+        if nid and nid in aktualizacje.load()["home"]:
+            self.upd_auto_done = True
+            self.check_updates(auto=True)
+
+    def check_updates(self, auto=False):
+        if self.upd_proc or self.upd_stage:
+            return
+        if not auto and (not self._can_measure() or not self.link_up):
+            if not self.link_up:
+                self.show_overlay("Brak kabla\npotrzebny internet", 2500)
+            return
+        if not auto:
+            self.show_overlay("Sprawdzam aktualizacje…\ndo minuty", 0)
+        self.run_updater("--check", lambda r: self.run_bg(aktualizacje.check_program, lambda prog: self.updates_checked(r, prog, auto)))
+
+    def run_updater(self, arg, cb, progress=None):
+        p = QProcess(self)
+        self.upd_proc, st = p, {"buf": b"", "res": None}
+
+        def on_out():
+            st["buf"] += bytes(p.readAllStandardOutput())
+            *lines, st["buf"] = st["buf"].split(b"\n")
+            for ln in lines:
+                try:
+                    m = json.loads(ln)
+                except ValueError:
+                    continue
+                if m.get("type") == "done":
+                    st["res"] = m
+                elif progress:
+                    progress(m)
+
+        def done(*_):
+            on_out()
+            err = bytes(p.readAllStandardError()).decode(errors="replace")
+            self.upd_proc = None
+            cb(st["res"] or {"ok": False, "error": "brak uprawnień – uruchom ponownie install.sh" if "sudo" in err or "password" in err
+                             else "program aktualizacji nie odpowiedział"})
+        p.readyReadStandardOutput.connect(on_out)
+        p.finished.connect(done)
+        p.errorOccurred.connect(lambda e: done() if e == QProcess.ProcessError.FailedToStart else None)
+        p.start("sudo", ["-n", "/usr/bin/python3", UPDATER, arg])
+
+    def updates_checked(self, r, prog, auto):
+        if isinstance(prog, Exception):
+            prog = None
+        self.upd = {"packages": r.get("packages") or [], "program": prog or [], "error": None if r.get("ok") else r.get("error"),
+                    "program_ok": prog is not None}
+        log_event(f"aktualizacje: pakiety {len(self.upd['packages'])}, program {len(self.upd['program'])}" + (", błąd" if self.upd["error"] else ""))
+        if r.get("ok"):
+            d = aktualizacje.load()
+            try:
+                aktualizacje.save({**d, "checked": time.time()})
+            except OSError:
+                pass
+        self.update_home()
+        if not auto:
+            self.overlay.hide()
+            self.show_updates()
+        elif self.updates_count():
+            self.upd_show = True
+            self.offer_updates()
+
+    def offer_updates(self):
+        """Sama z siebie pokazuje się tylko na ekranie głównym i tylko raz; w innym miejscu czeka na powrót."""
+        if self.upd_show and self.stack.currentWidget() is self.home and not self.dark and self.shutdown_left is None:
+            self.upd_show = False
+            self.show_updates(offer=True)
+
+    def show_updates(self, offer=False):
+        if self.upd_stage:
+            self.show_update_progress()
+            return
+        back = self.go_home if offer else self.open_settings
+        u, det, keys = self.upd or {}, {}, []
+        pk, pr = u.get("packages") or [], u.get("program") or []
+        sec = [x for x in pk if x["security"]]
+        if u.get("installed"):
+            det["Wynik"] = "zainstalowane. Nowe wersje zadziałają po ponownym uruchomieniu testera"
+            keys = [("A", "Uruchom ponownie", self.reboot)]
+        elif u:
+            if u["error"]:
+                det["Nie sprawdzono systemu"] = u["error"]
+            else:
+                det["System"] = (f"{len(pk)} do zainstalowania, w tym poprawki bezpieczeństwa: {len(sec)}" if pk else "aktualny")
+            det["Program testera"] = (f"nowsza wersja, zmian: {len(pr)}" if pr else "aktualny" if u["program_ok"] else "nie udało się sprawdzić")
+            if pr:
+                det["Co nowego"] = "\n".join("• " + x for x in pr[:8]) + (f"\ni {len(pr) - 8} więcej" if len(pr) > 8 else "")
+            if pk:
+                det["Pakiety"] = ", ".join(x["name"] for x in sorted(pk, key=lambda x: (not x["security"], x["name"]))[:40]) + (" …" if len(pk) > 40 else "")
+        if self.updates_count() and not u.get("installed"):
+            det["Przed instalacją"] = "podłącz ładowarkę i zostaw kabel z internetem. Potrwa od kilku do kilkunastu minut"
+            keys = [("A", "Zainstaluj", self.install_updates), ("B", "Później", back)]
+        elif not u.get("installed"):
+            keys = [("A", "Sprawdź", self.check_updates)]
+        nid, home = self.home_net(), aktualizacje.load()["home"]
+        det["Sprawdzanie samo"] = ("w tej sieci po każdym włączeniu" if nid and nid in home else
+                                   "w tej sieci wyłączone. Włącz je u siebie, nie u klienta" if nid else "tylko w sieciach oznaczonych jako Twoje")
+        if nid and not u.get("installed"):
+            keys.append(("X", "Nie sprawdzaj tu" if nid in home else "To moja sieć", lambda: self.toggle_home_net(nid, offer)))
+        summ = self.updates_text().split(" · ")[0]
+        self.pending_net = None
+        self.detail.show_result("L4", "Aktualizacje", {"status": "UWAGA" if self.updates_count() or u.get("error") else "OK", "summary": summ, "details": det},
+                                back=back, hint="Select: wstecz", header=summ)
+        self.detail.foot.set_keys(keys)
+        self.stack.setCurrentWidget(self.detail)
+
+    def toggle_home_net(self, nid, offer):
+        d = aktualizacje.load()
+        d["home"] = [x for x in d["home"] if x != nid] if nid in d["home"] else (d["home"] + [nid])[-8:]
+        try:
+            aktualizacje.save(d)
+        except OSError as e:
+            self.show_overlay(f"Nie udało się zapisać\n{e.strerror}", 3000)
+        self.show_updates(offer)
+
+    def install_updates(self):
+        if self.upd_stage or not self._can_measure():
+            return
+        if not self.link_up:
+            self.show_overlay("Brak kabla\npotrzebny internet", 2500)
+            return
+        b = SysStats.battery()
+        # prąd nie może zniknąć w połowie instalacji: ładowarka albo duży zapas
+        if b and bat_state(b["soc"], b["v"], b.get("rate_avg"), b.get("v_min")) != "charging" and bat_show(b["soc"]) < UPDATE_MIN_BAT:
+            self.show_overlay(f"Bateria {bat_show(b['soc']):.0f}%\nnajpierw podłącz ładowarkę", 4000, danger=True)
+            return
+        log_event("aktualizacje: instalowanie")
+        self.upd_stage = "przygotowuję"
+        self.show_update_progress()
+        if self.upd["packages"]:
+            self.run_updater("--install", self.system_updated, self.update_progress)
+        else:
+            self.system_updated({"ok": True})
+
+    def update_progress(self, m):
+        self.upd_stage = f"system, {m.get('stage')} {m.get('pct')}%"
+        self.show_update_progress(False)
+
+    def show_update_progress(self, switch=True):
+        self.msg.bar.title.setText("Aktualizacje")
+        self.msg.text.setText(f"{self.upd_stage[:1].upper()}{self.upd_stage[1:]}\n\nNie wyłączaj testera i nie wypinaj kabla ani ładowarki.\n"
+                              "Możesz wyjść z tego ekranu, instalacja pójdzie dalej.")
+        if switch:
+            self.stack.setCurrentWidget(self.msg)
+
+    def system_updated(self, r):
+        if not r.get("ok"):
+            self.updates_failed("system: " + str(r.get("error")))
+            return
+        if not self.upd["program"]:
+            self.updates_done()
+            return
+        self.upd["packages"] = []
+        self.upd_stage = "program testera, kilka minut"
+        self.show_update_progress(False)
+
+        def job():
+            p = subprocess.run(["bash", os.path.join(aktualizacje.REPO, "update.sh")], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT, text=True, errors="replace", timeout=1800)
+            return p.returncode, (p.stdout.strip().splitlines() or [""])[-1][-160:]
+
+        def done(res):
+            if isinstance(res, Exception) or res[0]:
+                self.updates_failed("program testera: " + (type(res).__name__ if isinstance(res, Exception) else res[1]))
+            else:
+                self.updates_done()
+        self.run_bg(job, done)
+
+    def updates_failed(self, why):
+        log_event("aktualizacje: nieudane")
+        at = self.stack.currentWidget() is self.msg
+        self.upd_stage, self.upd = "", None
+        self.update_home()
+        self.msg.bar.title.setText("Aktualizacje · błąd")
+        self.msg.text.setText(f"Nie udało się zainstalować.\n\n{why}\n\nSprawdź internet i spróbuj ponownie: Ustawienia, Aktualizacje.")
+        if not at:
+            self.show_overlay("Aktualizacja nie powiodła się\nUstawienia, Aktualizacje", 6000, danger=True)
+
+    def updates_done(self):
+        log_event("aktualizacje: zainstalowane")
+        at = self.stack.currentWidget() is self.msg
+        self.upd_stage, self.upd = "", {"installed": True, "packages": [], "program": [], "error": None, "program_ok": True}
+        self.update_home()
+        if at:
+            self.show_updates()
+        else:
+            self.show_overlay("Aktualizacje zainstalowane\nuruchom tester ponownie", 6000)
+
+    def reboot(self):
+        if not self._can_measure():
+            return
+        self.show_overlay("Uruchamiam ponownie…", 0)
+        log_event("ponowne uruchomienie po aktualizacji")
+        self.ping_page.stop()
+        self.speed_page.stop()
+        self.record_page.stop(wait=True)
+        QApplication.processEvents()
+        os.sync()
+        if subprocess.run(["sudo", "-n", "/usr/bin/systemctl", "reboot"], capture_output=True).returncode:
+            self.show_overlay("Nie udało się\nwyłącz i włącz tester ręcznie", 5000, danger=True)
+
     # --- ustawienia
     def screen_summary(self):
         st = self.settings
@@ -5934,6 +6185,8 @@ class App(QMainWindow):
         items = [{"title": "Ekran", "right": "", "sub": self.screen_summary() + " · Start: otwórz",
                   "color": ACCENT, "payload": {"key": "screen"}},
                  {"title": "PIN i zapisane dane", "right": "", "sub": pin, "color": ACCENT, "payload": {"key": "pin"}},
+                 {"title": "Aktualizacje", "right": "", "sub": self.updates_text(), "color": STATUS_BG["UWAGA"] if self.updates_count() else ACCENT,
+                  "payload": {"key": "updates"}},
                  {"title": "Wyłącz tester", "right": "", "color": STATUS_BG["BŁĄD"],
                   "sub": "zamyka system (5 s na Select); gdy zielona dioda przestanie mrugać – 2× przycisk zasilania",
                   "payload": {"key": "off"}}]
@@ -5951,6 +6204,9 @@ class App(QMainWindow):
             return
         if key == "screen":
             self.open_settings(screen=True)
+            return
+        if key == "updates":
+            self.show_updates()
             return
         ch = SETTINGS_CHOICES[key]
         i = ch.index(self.settings[key]) + step            # „nigdy” (0) stoi na końcu list czasów
