@@ -111,6 +111,6 @@ Rzeczy, których nie da się zrobić zdalnie. Dopisywać na bieżąco, zrobione 
 ## Sieć gości w UniFi (Piotr, w ustawieniach)
 - [ ] **mDNS:** wyłączyć przekazywanie ogłoszeń do sieci gości (chyba że goście mają wyświetlać filmy na projektorze).
 - [ ] **Zapora:** z sieci gości zablokować porty zarządzania routera (22, 80, 443, 8080, 8443); DNS i DHCP zostawić, bez nich goście nie mają internetu.
-- [ ] **Po próbach:** wyłączyć „Lock to AP” dla Shelly i włączyć z powrotem sieć Wi-Fi urządzeń domowych; sprawdzić, czy wszystkie wróciły.
+- [x] **Po próbach:** wyłączyć „Lock to AP” dla Shelly i włączyć z powrotem sieć Wi-Fi urządzeń domowych; sprawdzić, czy wszystkie wróciły. – 2026-12-24: zrobione, wszystkie 12 urządzeń odpowiada.
 - [ ] **Potem pomiar kontrolny** funkcją „Izolacja gości” (tester albo laptop): bez uwag o routerze i nazwach z innej sieci.
 - [ ] **Do rozważenia:** „Device Isolation (ACL)” – goście na dwóch różnych punktach dostępowych; najpierw sprawdzić, czy przełączniki Flex i Flex Mini to obsługują. W domu niekonieczne.
