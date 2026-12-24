@@ -13,7 +13,9 @@
   python3 uslugi.py --porty      porty wychodzące jako JSON
 """
 import concurrent.futures as cf
+import email.utils
 import json
+import os
 import re
 import socket
 import ssl
@@ -21,6 +23,9 @@ import struct
 import subprocess
 import sys
 import time
+
+import czas
+import wiek
 
 CONNECT_S = 1.2
 # (port, nazwa, sonda); sonda None = tylko sprawdzenie, czy port przyjmuje połączenie
@@ -131,7 +136,12 @@ def _http_get(ip, port, tls, path="/", depth=0):
     text = body.decode("utf-8", "replace")
     t = re.search(r"<title[^>]*>(.*?)</title>", text, re.I | re.S)
     realm = re.search(r'realm="([^"]+)"', hdr.get("www-authenticate", ""))
-    return {"status": st, "server": hdr.get("server", "")[:60], "title": _printable(t.group(1).encode(), 70) if t else "",
+    clock = {}
+    try:                                               # nagłówek Date = zegar urządzenia (co do sekundy)
+        clock = {"clock_off": round(email.utils.parsedate_to_datetime(hdr["date"]).timestamp() - time.time())}
+    except (KeyError, ValueError, TypeError, OverflowError):
+        pass
+    return {**clock, "status": st, "server": hdr.get("server", "")[:60], "title": _printable(t.group(1).encode(), 70) if t else "",
             "realm": realm.group(1)[:60] if realm else "",
             "login": st == 401 or bool(re.search(r'type\s*=\s*["\']?password', text, re.I))}
 
@@ -428,6 +438,22 @@ def bacnet(ip):
     return out or None
 
 
+def device_clock(found):
+    """Zegar urządzenia ze strony WWW: (tekst, uwaga, do sprawdzenia). Tylko gdy zegar testera jest ustawiony z internetu."""
+    off = next((x["clock_off"] for x in found if x.get("clock_off") is not None), None)
+    if off is None or not os.path.exists(czas.CLOCK_OK):
+        return None, None, None
+    if abs(off) <= 5:
+        return "zgodny", None, None
+    txt = f"{'spieszy się' if off > 0 else 'spóźnia się'} o {czas.fmt_off(off)}"
+    h = round(off / 3600)
+    if h and abs(h) <= 14 and abs(off - h * 3600) <= 60:       # równe godziny = zwykle czas lokalny podany jako uniwersalny
+        return txt, None, f"zegar {txt} – równa liczba godzin, więc może to tylko strefa czasowa; porównaj godzinę na obrazie"
+    if abs(off) > 60:
+        return txt, f"zegar urządzenia {txt} – zdarzenia i nagrania mają złą godzinę; ustaw serwer czasu NTP", None
+    return txt, None, f"zegar {txt}"
+
+
 # ---------------------------------------------------------------- skan urządzenia
 def scan(ip):
     t0 = time.monotonic()
@@ -485,10 +511,16 @@ def scan(ip):
             notes.append(f"SSH (port {x['port']}) przyjmuje hasło – odporniejsze jest logowanie kluczem")
     if snm:
         warn.append("SNMP z domyślnym hasłem „public”: każdy w sieci odczyta opis i ustawienia urządzenia")
+    for x in found:
+        warn += wiek.from_service(x)
+    aged = wiek.from_descr((snm or {}).get("opis"))
+    clock, cw, cn = device_clock(found)
+    warn += [w for w in (aged, cw) if w]
+    notes += [cn] if cn else []
     seen = set()
     warn = [w for w in warn if not (w in seen or seen.add(w))]
     return {"ip": ip, "time": time.strftime("%Y-%m-%d %H:%M:%S"), "duration_s": round(time.monotonic() - t0, 1),
-            "checked": len(PORTS), "open": sorted(found, key=lambda x: x["port"]), "snmp": snm, "bacnet": bac, "shares": shares,
+            "checked": len(PORTS), "open": sorted(found, key=lambda x: x["port"]), "snmp": snm, "bacnet": bac, "shares": shares, "clock": clock,
             "warnings": warn, "notes": notes, "status": "UWAGA" if warn else "OK"}
 
 

@@ -102,3 +102,6 @@ Rzeczy, których nie da się zrobić zdalnie. Dopisywać na bieżąco, zrobione 
 - [ ] **Kabel na dwóch parach** w porcie 1 Gb/s – ma zostać żółte „switch umie 1000, sprawdź kabel”.
 - [ ] **Prędkość portu z LLDP:** kafelek Switch, wiersz „Prędkość portu (wg switcha)” – czy Twoje switche to podają.
 - [ ] **Sieć zamknięta:** ustawić stały adres bez bramy w sieci bez DHCP (np. obiekt z BMS) – Brama, Internet, DNS i porty mają być szare.
+- [ ] **Zgodność czasu:** kafelek „DNS i porty”, przycisk X – u Ciebie ma wyjść „czas w porządku”. U klienta z rejestratorem sprawdzić, czy pokazuje serwer czasu z DHCP.
+- [ ] **Zegar kamery:** lista Sąsiedzi, wybrać kamerę, A – wiersz „Zegar urządzenia” porównać z godziną na obrazie.
+- [ ] **Oprogramowanie urządzeń:** na kafelkach B „Testy”, pozycja „Oprogramowanie urządzeń” – mają być kamery i rejestrator UniFi z wersjami.

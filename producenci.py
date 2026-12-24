@@ -25,8 +25,9 @@ import sys
 import time
 import uuid
 
+import wiek
+
 WAIT_S = 2.5
-OLD_YEARS = 3                       # oprogramowanie starsze = uwaga „sprawdź aktualizację”
 
 
 def _sock(ifname, port, group=None):
@@ -51,20 +52,6 @@ def _tag(xml, name):
 def _mac(v):
     h = re.sub(r"[^0-9a-fA-F]", "", v or "")
     return ":".join(h[i:i + 2] for i in range(0, 12, 2)).lower() if len(h) == 12 else ""
-
-
-def _old(date):
-    """Uwaga o starym oprogramowaniu; data (RRRR, MM, DD). Bez ustawionego zegara (data w przyszłości) nic nie mówimy."""
-    try:
-        t = time.mktime((*date, 0, 0, 0, 0, 0, -1))
-    except (OverflowError, ValueError):
-        return None
-    age = (time.time() - t) / (365.25 * 86400)
-    if 0 < age < 40 and age > OLD_YEARS:
-        n = int(age)
-        word = "lata" if n % 10 in (2, 3, 4) and n % 100 not in (12, 13, 14) else "lat"
-        return f"oprogramowanie z {date[0]} r. (ponad {n} {word}) – sprawdź aktualizację u producenta"
-    return None
 
 
 # ---------------------------------------------------------------- Hikvision SADP
@@ -95,7 +82,7 @@ def hik_parse(data):
                              "ustaw serwer czasu NTP")
     m = re.search(r"build\s*(\d{2})(\d{2})(\d{2})", sw)
     if m:
-        w = _old((2000 + int(m.group(1)), int(m.group(2)), int(m.group(3))))
+        w = wiek.old((2000 + int(m.group(1)), int(m.group(2)), int(m.group(3))))
         if w:
             d["warnings"].append(w)
     return d
@@ -138,7 +125,7 @@ def dahua_parse(data):
     m = re.search(r"Build:\s*(\d{4})-(\d{2})-(\d{2})", ver) or re.search(r"\.(\d{2})(\d{2})(\d{2})$", ver)
     if m:
         y = int(m.group(1))
-        w = _old((y if y > 1000 else 2000 + y, int(m.group(2)), int(m.group(3))))
+        w = wiek.old((y if y > 1000 else 2000 + y, int(m.group(2)), int(m.group(3))))
         if w:
             d["warnings"].append(w)
     # stan inicjalizacji (hasło) Dahua podaje w polach, których znaczenia nie da się sprawdzić bez urządzenia – bez uwagi,
@@ -169,7 +156,7 @@ def xm_parse(data):
          "info": {"Numer seryjny": str(n.get("SN") or ""), "Porty": f"WWW {n.get('HttpPort', '')}, TCP {n.get('TCPPort', '')}"}}
     m = re.search(r"(\d{4})-(\d{2})-(\d{2})", str(n.get("BuildDate") or ""))
     if m:
-        w = _old((int(m.group(1)), int(m.group(2)), int(m.group(3))))
+        w = wiek.old((int(m.group(1)), int(m.group(2)), int(m.group(3))))
         if w:
             d["warnings"].append(w)
     return d
@@ -214,7 +201,8 @@ def mndp_parse(data):
     if not d.get("ip") or not d.get("mac"):
         return None
     return {"proto": "MikroTik MNDP", "vendor": "MikroTik", "ip": d["ip"], "mac": d["mac"], "name": d.get("name", ""),
-            "model": d.get("board", ""), "firmware": f"RouterOS {d.get('version', '').split(' ')[0]}".strip(), "warnings": [],
+            "model": d.get("board", ""), "firmware": f"RouterOS {d.get('version', '').split(' ')[0]}".strip(),
+            "warnings": [w for w in [wiek.routeros(d.get("version"))] if w],
             "info": {}}
 
 

@@ -44,6 +44,7 @@ from PySide6.QtWidgets import (
 )
 
 import cele
+import czas
 import dlugi_ping
 import nagrywanie
 import pomiary
@@ -235,7 +236,7 @@ LABELS = {  # polskie nazwy pól w szczegółach
     "ext_ip": "Adres w internecie", "operator": "Operator", "ext_name": "Nazwa tego adresu", "nat": "NAT",
     "outages": "Przerwy od najnowszej", "trace": "Droga do internetu", "trace_end": "Koniec drogi", "last_hop": "Ostatni odpowiada",
     "poe": "PoE (wg switcha)", "port_speed": "Prędkość portu (wg switcha)", "port_note": "Port", "cable_note": "Kabel",
-    "lldp_check": "Co mówi LLDP",
+    "lldp_check": "Co mówi LLDP", "firmware_age": "Wiek oprogramowania", "ntp": "Serwery czasu (z DHCP)",
     "kinds": "Rodzaje urządzeń",
     "dot1x": "802.1X", "dot1x_text": "Komunikat switcha", "dot1x_note": "Co to znaczy",
     "l2_rate": "Ramki do wszystkich", "l2_top": "Najwięcej wysyła", "l2_loop": "Pętla",
@@ -3293,7 +3294,7 @@ class App(QMainWindow):
         self.alias = None                          # dodatkowy adres do pingu urządzenia z inną adresacją: {"net", "ip"}
         QProcess.startDetached("sudo", ["-n", "/usr/bin/python3", ADDR, "--alias-clear"])   # pozostałość po awarii
         self.tdr_proc, self.tdr_last, self.settings = None, None, load_settings()
-        self.tests_back = None
+        self.tests_back, self.tests_row = None, 0
         self.name_for = self.name_back = None      # zapisywany wynik i strona, na którą wrócić
         self.sending = False
         for p in (self.home, self.results_page, self.detail, self.msg, self.wifi_menu,
@@ -4031,7 +4032,8 @@ class App(QMainWindow):
             keys = [("L", "Ping internetu", lambda: self.open_ping(None, "net", "net")),
                     ("R", "Prędkość", lambda: self.open_speed("internet")), ("X", "Trasa", self.start_mtr)]
         elif self.kind == "lan" and name == "DNS i porty":
-            keys = [("L", "Porty wychodzące", self.check_egress), ("R", "Porównaj DNS", self.check_dns)]
+            keys = [("L", "Porty wychodzące", self.check_egress), ("R", "Porównaj DNS", self.check_dns),
+                    ("X", "Czas", self.check_time)]
         elif self.kind == "lan" and name == "VLAN":
             keys = [("L", "Test w VLAN-ie", self.ask_vlan)]
         elif self.kind == "lan" and name == "Switch (LLDP)":
@@ -4445,6 +4447,8 @@ class App(QMainWindow):
             det[f"{x['port']} · {x['label']}"] = x.get("info") or "otwarty"
         if not r["open"]:
             det["Porty"] = f"żaden z {r['checked']} sprawdzanych nie jest otwarty"
+        if r.get("clock"):
+            det["Zegar urządzenia"] = r["clock"]
         if r.get("snmp"):
             det["SNMP (hasło public)"] = "\n".join(f"{k}: {v}" for k, v in r["snmp"].items())
         if r.get("bacnet"):
@@ -4578,6 +4582,93 @@ class App(QMainWindow):
             self.detail.foot.set_keys([("A", "Sprawdź ponownie", self.check_dns)])
             self.stack.setCurrentWidget(self.detail)
         self.run_bg(lambda: uslugi.dns_compare([(x, "z sieci") for x in dns]), done)
+
+    def check_time(self, back=None):
+        """Zgodność czasu (2026-12-24): serwer czasu z DHCP, brama i DNS z tej podsieci na tle serwerów internetowych."""
+        if not self._can_measure():
+            return
+        if not self.link_up:
+            self.show_overlay("Brak kabla", 2000)
+            return
+        if back is None:
+            idx = self.last_idx
+            self.tests_row = self.tests_page.current()
+            back = (lambda: self.open_detail(idx)) if self.stack.currentWidget() is self.detail else self.back_to_tests
+        a = next(((r.get("details") or {}) for r in self.results.values() if r.get("name") == "Adres IP"), {})
+        srv = {x: ("z DHCP", True) for x in a.get("ntp") or []}
+        for x in nazwy.local_servers(a.get("dns"), a.get("gateway"), a.get("ip"), a.get("prefix")) if a.get("ip") else []:
+            srv.setdefault(x, ("brama" if x == a.get("gateway") else "serwer DNS", False))
+        self.show_overlay("Sprawdzam czas…\nok. 5 s", 0)
+
+        def done(r):
+            self.overlay.hide()
+            if isinstance(r, Exception):
+                self.show_overlay(f"Nie udało się sprawdzić\n{type(r).__name__}", 3000, danger=True)
+                return
+            self.attach("czas", r)
+            log_event(f"zgodność czasu: uwagi {len(r['warnings'])}")          # bez adresów – dziennik jest jawny
+            det = {}
+            if r["warnings"]:
+                det["Uwagi"] = "\n".join("• " + w for w in r["warnings"])
+            if r["notes"]:
+                det["Dobrze wiedzieć"] = "\n".join("• " + w for w in r["notes"])
+            loc = [x for x in r["rows"] if x["local"]]
+            for x in loc:
+                det[f"{x['server']} · {x['name']}"] = x["text"]
+            if not loc:
+                det["W tej sieci"] = "brak serwera czasu (DHCP go nie podaje, brama nie odpowiada) – to normalne w małych sieciach"
+            for x in r["rows"]:
+                if not x["local"]:
+                    det[x["name"]] = x["text"]
+            if r["base"]:
+                det["Porównane z"] = r["base"]
+            if r["tester_s"] is not None:
+                t = r["tester_s"]
+                det["Zegar testera"] = "zgodny" if abs(t) < 0.5 else f"{'spieszy się' if t > 0 else 'spóźnia się'} o {czas.fmt_off(t)}"
+            det["Zegar kamery"] = "Sąsiedzi, wybierz urządzenie, A: wiersz „Zegar urządzenia” (jeśli jego strona WWW podaje czas)"
+            summ = "czas w porządku" if not r["warnings"] else f"uwagi: {len(r['warnings'])}"
+            self.detail.show_result("L4", "Zgodność czasu", {"status": r["status"], "summary": summ, "details": det, "duration_s": r["duration_s"]},
+                                    back=back, hint="↑↓ przewijanie   Select: wstecz", header=f"{summ} · {fmt_dur(r['duration_s'])}")
+            self.detail.foot.set_keys([("A", "Sprawdź ponownie", lambda: self.check_time(back))])
+            self.stack.setCurrentWidget(self.detail)
+        self.run_bg(lambda: czas.check([(k, *v) for k, v in srv.items()]), done)
+
+    def back_to_tests(self):
+        tp = self.tests_page
+        self.stack.setCurrentWidget(tp)
+        if tp.rows:
+            tp.rows[min(self.tests_row, len(tp.rows) - 1)].setFocus()
+
+    def show_firmware(self):
+        """Wiek oprogramowania – zebrane z ostatniego testu i „Usług”, bez pytań do sieci (2026-12-24)."""
+        self.tests_row = self.tests_page.current()
+        names = {h["ip"]: h.get("name") or "" for h in self.lan_hosts() or []}
+        det, n, words = {}, 0, ("oprogramowanie", "RouterOS", "program SSH", "system bez aktualizacji", "serwer WWW", "szyfrowanie")
+        res = self.results if self.kind == "lan" else (self.lan_saved or {}).get("results") or {}
+        sw = next(((r.get("details") or {}) for r in res.values() if r.get("name") == "Switch (LLDP)"), {})
+        if sw.get("firmware_age"):
+            det[f"Switch {sw.get('system_name') or ''}"] = sw["firmware_age"]
+            n += 1
+        dev = {}
+        for v in self.extra.get("producenci") or []:
+            dev.setdefault(v["ip"], [v.get("model") or v["vendor"], v.get("firmware") or "", []])[2].extend(v["warnings"])
+        for ip, u in (self.extra.get("uslugi") or {}).items():
+            dev.setdefault(ip, [u.get("name") or "", "", []])[2].extend(u.get("warnings") or [])
+        rows = []
+        for ip, (model, fw, warns) in dev.items():
+            aged = list(dict.fromkeys(w for w in warns if any(k in w for k in words)))
+            if aged or fw:
+                rows.append((not aged, f"{names.get(ip) or model} · {ip}", "\n".join(["• " + w for w in aged] or [fw])))
+                n += bool(aged)
+        for _, k, t in sorted(rows):
+            det[k] = t
+        det["Skąd to wiadomo"] = ("Tylko urządzenia, które same podają wersję: Hikvision, Dahua, XMeye, Ubiquiti, MikroTik, Netgear, switch z LLDP "
+                                  "oraz sprawdzone przyciskiem A na liście Sąsiedzi. Brak na liście nie znaczy, że oprogramowanie jest nowe.")
+        summ = f"do aktualizacji: {n}" if n else "nic starego nie znaleziono"
+        self.detail.show_result("L4", "Oprogramowanie urządzeń", {"status": "UWAGA" if n else "OK", "summary": summ, "details": det}, back=self.back_to_tests,
+                                hint="↑↓ przewijanie   Select: wstecz", header=summ)
+        self.detail.foot.set_keys([])
+        self.stack.setCurrentWidget(self.detail)
 
     def _can_measure(self):
         if self._running() or self.blink_proc or self.dark_pending or self.shutdown_left is not None:
@@ -5190,6 +5281,8 @@ class App(QMainWindow):
                   ("Prędkość internetu", "Internet · R", "pobieranie, wysyłanie i opóźnienie pod obciążeniem", lambda: self.open_speed("internet")),
                   ("Porty wychodzące", "DNS i porty · L", "czy z tej sieci wyjdzie poczta, VPN, kamery w chmurze", self.check_egress),
                   ("Porównanie DNS", "DNS i porty · R", "czy DNS sieci nie spowalnia otwierania stron", self.check_dns),
+                  ("Zgodność czasu", "DNS i porty · X", "czy serwer czasu w sieci działa i nie spóźnia się – kamery, alarmy", self.check_time),
+                  ("Oprogramowanie urządzeń", "tylko tutaj", "które urządzenia mają stare oprogramowanie, z tego co podały", self.show_firmware),
                   ("Nagrywanie ruchu", "kafelki · R", "zapis ruchu z kabla do pliku dla Wiresharka", self.open_record),
                   ("Zapisz gniazdo", "kafelki · Y", "wynik pod nazwą gniazda, do raportu PDF", self.save_report),
                   ("Gniazda i raport PDF", "kafelki · L", "zapisane gniazda, uwagi, raport dla klienta", self.open_sockets)]

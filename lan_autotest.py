@@ -31,6 +31,8 @@ import threading
 import time
 from dataclasses import dataclass, field, asdict
 
+import wiek
+
 OK, WARN, FAIL, SKIP = "OK", "UWAGA", "BŁĄD", "POMINIĘTO"
 
 # ---------------------------------------------------------------- ustawienia
@@ -1107,6 +1109,9 @@ def _lldp_result(ctx, wait_s, iface, stp):
         "port_label": port_label,
         "port_source": port_src,
     }
+    aged = wiek.from_descr(ch.get("descr"))
+    if aged:
+        det["firmware_age"] = aged
     poe_short, poe = _poe(iface)
     if poe:
         det["poe"], det["_poe_short"] = poe, poe_short
@@ -1949,6 +1954,8 @@ def t_address(ctx):
     det = {"ip": ctx.ip, "prefix": ctx.prefix, "gateway": ctx.gateway, "dns": ctx.dns,
            "dhcp_server": o.get("dhcp_server_identifier"),
            "lease_s": o.get("dhcp_lease_time"), "domain": o.get("domain_name")}
+    if o.get("ntp_servers"):
+        det["ntp"] = o["ntp_servers"].replace(",", " ").split()
     src = "DHCP" if o else "statyczny"
     lease = o.get("dhcp_lease_time")
     tail = f" · dzierżawa {int(lease) // 3600} h" if lease and lease.isdigit() else ""

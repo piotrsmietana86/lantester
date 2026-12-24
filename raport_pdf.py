@@ -110,6 +110,13 @@ def extra_rows(r):
         loc = [x for x in dn.get("rows") or [] if x.get("local")]
         txt = "; ".join(f"{x['server']}: {x['warm'] or 0:.0f} / {x['cold'] or 0:.0f} ms" for x in loc) or "sieć nie podała serwera"
         rows.append(("Serwery DNS", dn.get("status", ""), txt + " (znane / nowe nazwy)" + ("; " + "; ".join(dn["warnings"]) if dn.get("warnings") else "")))
+    cs = ex.get("czas")                             # zgodność czasu (2026-12-24)
+    if cs:
+        loc = "; ".join(f"{x['server']}: {x['text']}" for x in cs.get("rows") or [] if x.get("local"))
+        rows.append(("Czas w sieci", cs.get("status", ""), "; ".join(cs.get("warnings") or []) or loc or "internetowe serwery czasu dostępne"))
+    sw = next((x for x in r.get("results") or [] if x and x["name"] == "Switch (LLDP)"), {})
+    if (sw.get("details") or {}).get("firmware_age"):
+        rows.append(("Oprogramowanie przełącznika", "UWAGA", sw["details"]["firmware_age"]))
     rb = ex.get("rozgloszenia")                     # pomiar na żywo (2026-12-20)
     if rb:
         st = "BŁĄD" if rb.get("loop_s") or rb.get("peak", 0) >= 1500 else "UWAGA" if rb.get("peak", 0) >= 300 else "OK"

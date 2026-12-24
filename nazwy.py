@@ -29,6 +29,7 @@ import uuid
 
 import lan_autotest as lan
 import producenci
+import wiek
 
 WAIT_S = 2.0
 MDNS = ("224.0.0.251", 5353)
@@ -222,7 +223,7 @@ def by_netbios(ips, ifname):
 UBNT_PORT = 10002          # stały port odpowiedzi – zapora testera wpuszcza tylko „udp sport 10001 dport 10002”
 
 
-def by_ubnt(ips, ifname, models=None):
+def by_ubnt(ips, ifname, models=None, devs=None):
     """Wykrywanie Ubiquiti: pole 0x06 = nazwa z UniFi (z polskimi znakami), 0x0B = nazwa hosta (bez nich).
     Kamery odpowiadają tylko na pytanie rozgłoszeniowe/grupowe, router i punkty dostępowe także na zwykłe."""
     out = {}
@@ -246,6 +247,13 @@ def by_ubnt(ips, ifname, models=None):
                 t, ln = data[i], struct.unpack("!H", data[i + 1:i + 3])[0]
                 tlv.setdefault(t, data[i + 3:i + 3 + ln])
                 i += 3 + ln
+            fw = tlv.get(0x03, b"").decode("utf-8", "replace").strip("\0 ")
+            if devs is not None and fw and src not in {d["ip"] for d in devs}:     # wersja z datą kompilacji (2026-12-24)
+                date = wiek.ubnt_date(fw)
+                w = wiek.old(date) if date else None
+                devs.append({"proto": "Ubiquiti", "vendor": "Ubiquiti", "ip": src, "mac": tlv[1].hex(":") if len(tlv.get(1, b"")) == 6 else "",
+                             "name": "", "model": (tlv.get(0x15) or tlv.get(0x0C) or b"").decode("utf-8", "replace").strip()[:32],
+                             "firmware": fw[:80], "warnings": [w] if w else [], "info": {}})
             md = (tlv.get(0x15) or tlv.get(0x0C) or b"").decode("utf-8", "replace").strip()
             if models is not None and md and (0x15 in tlv or src not in models):     # 0x15 = model urządzenia głównego (UDR)
                 models[src] = md[:32]
@@ -426,8 +434,8 @@ def find(hosts, ifname, own_ip, prefix, dns=None, gateway=None, models=None, dev
         p = ex.submit(by_ptr, ips, local_servers(dns, gateway, own_ip, prefix), ifname)
         m = ex.submit(by_mdns, ips, ifname, own_ip)
         n = ex.submit(by_netbios, ips, ifname)
-        ubm = {}
-        u = ex.submit(by_ubnt, ips, ifname, ubm)
+        ubm, ubd = {}, []
+        u = ex.submit(by_ubnt, ips, ifname, ubm, ubd)
         sd = ex.submit(by_ssdp, ips, ifname, own_ip)
         wd = ex.submit(by_wsd, ips, ifname, own_ip)
         ssdp, wsd = sd.result(), wd.result()
@@ -447,7 +455,7 @@ def find(hosts, ifname, own_ip, prefix, dns=None, gateway=None, models=None, dev
             models.update({ip: d["model"] for ip, d in part.items() if d.get("model")})
         models.update(ubm)                             # Ubiquiti: „UVC G5 Bullet”, „UNVR” (2026-12-20)
     if devices is not None:
-        devices.extend(devs)
+        devices.extend(devs + ubd)
     if hints is not None:
         for ip, v in sv.result().items():
             hints.setdefault(ip, []).extend(v)
