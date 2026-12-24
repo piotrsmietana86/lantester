@@ -172,6 +172,7 @@ class Ctx:
         self.dns = []
         self.dhcp_opts = {}
         self.partner_1000 = None               # wynik cable_probe()
+        self.port_limit = None                 # 100, gdy port na pewno nie umie więcej (ustala t_link)
         rc, out = run(["ip", "-4", "-o", "addr", "show", "dev", ifname])
         m = re.search(r"inet (\d+\.\d+\.\d+\.\d+)/(\d+)", out)
         if m:
@@ -190,11 +191,44 @@ class Ctx:
                     if " = " in kv:
                         k, v = kv.split(" = ", 1)
                         self.dhcp_opts[k.strip()] = v.strip()
+        self.dns_link = list(self.dns)         # tylko z tej karty; resolv.conf może być z Wi-Fi
         if not self.dns:
             self.dns = re.findall(r"^nameserver\s+(\S+)", sysfs("/etc/resolv.conf", "") or "", re.M)
 
 
 # ---------------------------------------------------------------- testy L1
+    @property
+    def no_uplink(self):
+        """Dlaczego nie ma czego sprawdzać za tą siecią (2026-12-24): „adres” = tester nie ma adresu IPv4, „brama” = sieć działa,
+        ale nie podaje bramy (np. zamknięta sieć automatyki). None = brama jest albo powinna być, więc jej brak to błąd."""
+        if not self.ip or self.ip.startswith("169.254."):
+            return "adres"
+        if self.gateway or self.dhcp_opts.get("routers"):
+            return None
+        net = ipaddress.ip_network(f"{self.ip}/{self.prefix}", strict=False)
+        for d in self.dns_link:                # DNS spoza sieci bez bramy jest nieosiągalny – to błąd ustawień, nie sieć zamknięta
+            try:
+                if ipaddress.ip_address(d) not in net:
+                    return None
+            except ValueError:
+                pass
+        return "brama"
+
+
+def not_checked(ctx, layer, name):
+    """Szary kafelek (Brama, Internet, DNS i porty) w sieci bez bramy albo bez adresu; None = normalny test."""
+    why = ctx.no_uplink
+    if why == "adres":
+        return Result(layer, name, SKIP, "nie sprawdzono – tester nie ma adresu IP", {"_short": "nie sprawdzono\ntester nie ma\nadresu IP"})
+    if why == "brama":
+        return Result(layer, name, SKIP, "sieć zamknięta – nie podaje bramy", {
+            "_short": "sieć zamknięta\nbez bramy\ni internetu", "_closed": True,
+            "note": "Ta sieć nie podaje bramy, więc nie ma z niej wyjścia do internetu. W sieci automatyki, kamer albo sterowania "
+                    "budynkiem tak zwykle ma być. Jeśli internet powinien tu działać, w serwerze DHCP albo w stałym adresie "
+                    "brakuje bramy."})
+    return None
+
+
 def t_link(ctx):
     rc, out = run(["ethtool", ctx.ifname])
     get = lambda k: (re.search(rf"{k}:\s*(.+)", out) or [None, None])[1]
@@ -222,6 +256,13 @@ def t_link(ctx):
             restore_speed(ctx.ifname)
             det["note"] = "karta testera miała wyłączone 1000 Mb/s – przywrócone, powtórz test"
             return Result("L1", "Link", WARN, f"{sp} Mb/s – ustawienie testera, powtórz test", det)
+        if ctx.partner_1000 is False and partner and sp == max(partner) == 100:
+            # Port od początku nie oferuje więcej (sprawdził cable_probe) – działa tak szybko, jak umie (Piotr 2026-12-24)
+            det["_port_limit"] = ctx.port_limit = 100
+            det["port_note"] = "port po drugiej stronie umie najwyżej 100 Mb/s (albo tak go ustawiono) i na tyle działa"
+            det["cable_note"] = ("sprawdzone tylko pary 1-2 i 3-6. Pary 4-5 i 7-8 przy 100 Mb/s nie pracują – przed wymianą "
+                                 "switcha na 1 Gb/s sprawdź kabel")
+            return Result("L1", "Link", OK, summary + " · port 100 Mb/s", det)
         if partner and 1000 not in partner:
             det["note"] = (f"druga strona oferuje najwyżej {max(partner)} Mb/s – to port lub urządzenie "
                            "bez 1 Gb/s albo port z ręcznie ograniczoną prędkością. Kabel sprawdzony "
@@ -549,7 +590,7 @@ def t_autoneg(ctx):
     modes = m.group(1).split()
     speeds = sorted({int(re.match(r"\d+", x).group()) for x in modes if re.match(r"\d+", x)})
     summary = "partner: " + "/".join(str(s) for s in speeds)
-    status = OK if 1000 in speeds else WARN
+    status = OK if 1000 in speeds or ctx.port_limit else WARN
     det = {"partner_modes": modes}
     if ctx.partner_1000 and 1000 not in speeds:
         summary = f"partner umie 1000, zszedł na {speeds[-1]} (kabel)"
@@ -951,6 +992,53 @@ def _poe(n):
     return short, " · ".join(L)
 
 
+def _mbps(text):
+    """„1000Base-T” → 1000, „100BaseTXFD - …” → 100, „10GigBaseT…” → 10000; None, gdy nieznane."""
+    m = re.match(r"(\d+)(Gig)?Base", str(text or ""), re.I)
+    return int(m.group(1)) * (1000 if m.group(2) else 1) if m else None
+
+
+def _port_speed(n):
+    """Prędkości portu z LLDP (IEEE 802.3 MAC/PHY): ([proponowane], obecna). Nie każdy switch to wysyła."""
+    an = (n.get("port") or {}).get("auto-negotiation")
+    if not isinstance(an, dict):
+        return [], None
+    adv = an.get("advertised") or []
+    adv = [adv] if isinstance(adv, dict) else adv
+    return sorted({v for v in (_mbps(a.get("type")) for a in adv if isinstance(a, dict)) if v}), _mbps(an.get("current"))
+
+
+def check_port_speed(link, autoneg, lldp):
+    """Porównuje link wolniejszy niż 1 Gb/s z tym, co switch pisze o porcie w LLDP (2026-12-24). Zmienia wyniki Link
+    i Autonegocjacja; True = coś dopisano. Prosty switch bywa, że przepuszcza LLDP z dalszego urządzenia, dlatego samo LLDP
+    nie wystarcza, żeby obwinić kabel – rozstrzyga to, co port proponuje na kablu (cable_probe)."""
+    d = link.details
+    sp = int(re.sub(r"\D", "", d.get("speed") or "") or 0)
+    adv, now = lldp.details.get("_port_adv") or [], lldp.details.get("_port_now")
+    if not adv or not 0 < sp < 1000:
+        return False
+    if now and now != sp:
+        d["lldp_check"] = (f"switch podaje, że jego port działa na {now} Mb/s, a tester ma {sp} – opis pochodzi z dalszego "
+                           "urządzenia, po drodze jest prosty switch")
+    elif d.get("_cable_suspect"):
+        if max(adv) < 1000:
+            return False                       # po nieudanych próbach switch przestaje oferować 1000 także w LLDP
+        d["lldp_check"] = f"potwierdza: port umie {max(adv)} Mb/s, a działa na {sp}"
+    elif max(adv) >= 1000:
+        d["lldp_check"] = f"switch podaje, że port umie {max(adv)} Mb/s, ale na kablu proponuje najwyżej {sp}"
+        d["note"] = ("Switch i kabel mówią co innego. Możliwe: prosty switch 100 Mb/s po drodze, port ograniczony w ustawieniach "
+                     "albo uszkodzony kabel. Sprawdź innym kablem prosto do switcha.")
+        if d.pop("port_note", None):
+            link.status, link.summary = WARN, f"{sp} Mb/s, a wg LLDP port umie {max(adv)}"
+            d["_lldp_more"] = max(adv)
+            if autoneg.status == OK:
+                autoneg.status = WARN
+                autoneg.summary += f" · wg LLDP port umie {max(adv)}"
+    else:
+        d["lldp_check"] = f"potwierdza: port umie najwyżej {max(adv)} Mb/s"
+    return True
+
+
 def _lldp_result(ctx, wait_s, iface, stp):
     if iface is None:
         det = {"note": "switch niezarządzalny albo ma wyłączone LLDP, CDP i EDP. CDP (Cisco) wysyłane jest "
@@ -1022,6 +1110,11 @@ def _lldp_result(ctx, wait_s, iface, stp):
     poe_short, poe = _poe(iface)
     if poe:
         det["poe"], det["_poe_short"] = poe, poe_short
+    adv, now = _port_speed(iface)
+    if adv or now:
+        det["port_speed"] = " · ".join(x for x in (f"działa na {now} Mb/s" if now else "",
+                                                   f"proponuje {'/'.join(map(str, adv))}" if adv else "") if x)
+        det["_port_adv"], det["_port_now"] = adv, now
     det.update(_stp_det(stp))
     if vlan_names:
         det["switch_vlans"] = vlan_names
@@ -1234,6 +1327,10 @@ def t_dhcp_servers(ctx):
             det["note"] = (f"tester ma adres przydzielony przez {lease}, ale serwer nie odpowiedział "
                            f"na zapytania kontrolne ({asked})")
             return Result("L2", "Serwery DHCP", WARN, f"{lease} nie odpowiada na sondę", det)
+        if ctx.no_uplink == "brama":           # stały adres w sieci zamkniętej – brak DHCP to jej cecha, nie usterka
+            det["note"] = "Tester ma stały adres, a sieć nie ma bramy ani DHCP – urządzenia mają tu adresy ustawione ręcznie."
+            det["_short"] = "brak DHCP\nsieć zamknięta,\nadresy stałe"
+            return Result("L2", "Serwery DHCP", SKIP, "brak DHCP – sieć zamknięta, adresy stałe", det)
         return Result("L2", "Serwery DHCP", FAIL, f"żaden serwer nie odpowiedział (zapytania: {asked})", det)
     names = ", ".join(s["server"] + (f" ({s['vendor'].split()[0]})" if s["vendor"] else "") for s in servers)
     n = len(servers)
@@ -1860,6 +1957,8 @@ def t_address(ctx):
 
 
 def t_gateway(ctx):
+    if skip := not_checked(ctx, "L3", "Brama"):
+        return skip
     if not ctx.gateway:
         return Result("L3", "Brama", FAIL, "brak bramy domyślnej na " + ctx.ifname)
     p = ping(ctx.gateway, ctx.ifname)
@@ -2221,6 +2320,8 @@ def big_packets4(ifname, target, gateway):
 
 
 def t_internet(ctx):
+    if skip := not_checked(ctx, "L3", "Internet"):
+        return skip
     with cf.ThreadPoolExecutor(max_workers=1) as ex:
         ext = ex.submit(external_ip, ctx)             # kilka małych zapytań w czasie pingów
         p = ping(INTERNET_PING, ctx.ifname)
@@ -2278,6 +2379,8 @@ def t_tcp(ctx):
 
 def t_dns_tcp(ctx):
     """DNS i porty na jednym kafelku (tak samo w LAN i Wi-Fi, żeby zmieściło się IPv6)."""
+    if skip := not_checked(ctx, "L4", "DNS i porty"):
+        return skip
     with cf.ThreadPoolExecutor(2) as ex:
         d, t = ex.map(lambda f: f(ctx), (t_dns, t_tcp))
     st = max(d.status, t.status, key=(OK, WARN, FAIL).index)
@@ -2570,7 +2673,7 @@ def shorten(r):
     if r.summary.startswith("brak bramy domy"):
         return "brak bramy"
     if r.status == SKIP or (r.status == FAIL and not d):
-        return r.summary
+        return d.get("_short") or r.summary
     n = r.name
     L = []
     try:
@@ -2583,6 +2686,8 @@ def shorten(r):
             if d.get("_port_limit"):
                 L = [f"{sp} Mb/s · {d.get('duplex')}", f"port umie max {d['_port_limit']}",
                      "pary 4-5 i 7-8:", "nie sprawdzono"]
+            if d.get("_lldp_more"):
+                L = [f"{sp} Mb/s", f"LLDP: port {d['_lldp_more']}", "sprawdź kabel", "albo switch", "po drodze"]
             if d.get("_cable_suspect"):
                 L = [f"{sp} Mb/s", "switch umie 1000", "→ sprawdź kabel", "(pary 4-5, 7-8)"]
         elif n == "Autonegocjacja":
@@ -2781,6 +2886,10 @@ def autotest(ifname, lldp_wait, on_result=None, on_event=None):
     if partner_1000 is not None:
         ctx = Ctx(ifname)                      # adres i trasy mogły wrócić dopiero po próbie
         ctx.partner_1000 = partner_1000
+    if ctx.ip and not ctx.gateway:             # adres bywa ułamek sekundy przed bramą – bez niej sieć wyglądałaby na zamkniętą
+        time.sleep(1.5)
+        ctx = Ctx(ifname)
+        ctx.partner_1000 = partner_1000
     link = timed(t_link, ctx)
     results = [link]
     emit(0, link)
@@ -2809,7 +2918,8 @@ def autotest(ifname, lldp_wait, on_result=None, on_event=None):
         first = [i for i, j in enumerate(jobs) if j[0] not in NOISY]
         futs = dict(submit(i) for i in first)
         lat = [f for f, i in futs.items() if jobs[i][0] in LATENCY]
-        noisy_started = False
+        noisy_started = speed_checked = False
+        i_an, i_lldp = (next(i for i, j in enumerate(jobs) if j[0] is fn) for fn in (t_autoneg, t_lldp))
         pending = set(futs)
         while pending:
             done, pending = cf.wait(pending, return_when=cf.FIRST_COMPLETED)
@@ -2817,6 +2927,12 @@ def autotest(ifname, lldp_wait, on_result=None, on_event=None):
                 i = futs[f]
                 slots[i] = f.result()
                 emit(i + 1, slots[i])
+            if not speed_checked and slots[i_an] and slots[i_lldp]:
+                speed_checked = True
+                if check_port_speed(link, slots[i_an], slots[i_lldp]):
+                    for i, r in ((0, link), (i_an + 1, slots[i_an])):      # drugi raz ten sam kafelek – z uzupełnieniem
+                        r.short = shorten(r)
+                        emit(i, r)
             if not noisy_started and all(f.done() for f in lat):
                 noisy_started = True
                 for i, j in enumerate(jobs):

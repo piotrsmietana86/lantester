@@ -73,6 +73,10 @@ def head(text, size, top, new_page=False):
 def extra_rows(r):
     """Porty wychodzące i uwagi bezpieczeństwa z „Usług” (A na liście Sąsiedzi) – (etykieta, stan, tekst). 2026-12-19"""
     ex, rows = r.get("extra") or {}, []
+    link = next((x for x in r.get("results") or [] if x and x["name"] == "Link"), {})
+    if link.get("status") == "OK" and (link.get("details") or {}).get("_port_limit"):      # port 100 Mb/s (2026-12-24)
+        rows.append(("Okablowanie", "", "Łącze 100 Mb/s używa dwóch z czterech par kabla. Pozostałe dwie nie były sprawdzone – "
+                                        "przed wymianą przełącznika na 1 Gb/s sprawdzić kabel."))
     eg = ex.get("porty_wychodzace")
     if eg:
         txt = ("zablokowane: " + ", ".join(map(str, eg["blocked"])) if eg.get("blocked") else "wszystkie sprawdzone przechodzą")

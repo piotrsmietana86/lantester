@@ -234,7 +234,8 @@ LABELS = {  # polskie nazwy pól w szczegółach
     "jitter_ms": "Jitter [ms]", "target": "Cel",
     "ext_ip": "Adres w internecie", "operator": "Operator", "ext_name": "Nazwa tego adresu", "nat": "NAT",
     "outages": "Przerwy od najnowszej", "trace": "Droga do internetu", "trace_end": "Koniec drogi", "last_hop": "Ostatni odpowiada",
-    "poe": "PoE (wg switcha)",
+    "poe": "PoE (wg switcha)", "port_speed": "Prędkość portu (wg switcha)", "port_note": "Port", "cable_note": "Kabel",
+    "lldp_check": "Co mówi LLDP",
     "kinds": "Rodzaje urządzeń",
     "dot1x": "802.1X", "dot1x_text": "Komunikat switcha", "dot1x_note": "Co to znaczy",
     "l2_rate": "Ramki do wszystkich", "l2_top": "Najwięcej wysyła", "l2_loop": "Pętla",
@@ -3466,7 +3467,9 @@ class App(QMainWindow):
                 n, forms = len(bad or warn), ("błąd", "błędy", "błędów") if bad else ("uwaga", "uwagi", "uwag")
                 big = f"{n} {forms[0 if n == 1 else 1 if n < 5 else 2]}"
             took = f"{done_s:.1f} s".replace(".", ",") if done_s else ""
-            lines = [" · ".join(x for x in (f"{len(cnt['OK'])} z {total} OK" if parts else "", took) if x), ""]
+            closed = any((r.get("details") or {}).get("_closed") for r in res.values())      # sieć bez bramy – nie usterka
+            lines = [" · ".join(x for x in (f"{len(cnt['OK'])} z {total} OK" if parts else "", "" if closed and not parts else took) if x)
+                     or "sieć zamknięta", ""]
             link, sw = res.get(0) or {}, (res.get(3) or {}).get("details") or {}
             sp = re.sub(r"\D", "", str((link.get("details") or {}).get("speed") or ""))
             if sp:

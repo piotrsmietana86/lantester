@@ -5,6 +5,8 @@
   sudo python3 testy/udawaj_switch.py edp -i eno1
   sudo python3 testy/udawaj_switch.py lldp --poe at  (PoE: at = 802.3at klasa 4, af = 802.3af, off = port PoE wyłączony,
                                                       bez = port bez PoE; w ramce też LLDP-MED, jak w Cisco/Aruba)
+  sudo python3 testy/udawaj_switch.py lldp --mau kabel  (prędkości portu w LLDP: 1000 = port 1 Gb/s na 1000,
+                                                      kabel = port 1 Gb/s pracuje na 100, 100 = port 100 Mb/s, bez = brak)
 
 Co 5 s wysyła jedną ramkę ogłoszenia. Niczego w systemie nie zmienia.
 """
@@ -55,7 +57,12 @@ def edp(mac, seq):
                                  + struct.pack(">H", ck) + head[6:] + body)
 
 
-def lldp(mac, poe):
+# IEEE 802.3 MAC/PHY: bity prędkości proponowanych (RFC 3636, bit 0 = najstarszy) i typ MAU, na którym port pracuje
+ADV = {10: 0x4000 | 0x2000, 100: 0x0800 | 0x0400, 1000: 0x0001}
+MAU = {"1000": ((10, 100, 1000), 30), "kabel": ((10, 100, 1000), 16), "100": ((10, 100), 16)}
+
+
+def lldp(mac, poe, mau="bez"):
     def tlv(t, v):
         return struct.pack(">H", (t << 9) | len(v)) + v
 
@@ -74,6 +81,9 @@ def lldp(mac, poe):
         # LLDP-MED: możliwości (sieć, PSE) i Extended Power-via-MDI (PSE, źródło główne, priorytet niski)
         body += org("0012bb", 1, struct.pack(">HB", 0x0009, 4))
         body += org("0012bb", 4, bytes([0x00 | 0x10 | 0x03]) + struct.pack(">H", mw))
+    if mau != "bez":
+        speeds, oper = MAU[mau]
+        body += org("00120f", 1, bytes([0x03]) + struct.pack(">HH", sum(ADV[x] for x in speeds), oper))
     return "01:80:c2:00:00:0e", body + tlv(0, b"")
 
 
@@ -81,6 +91,7 @@ def main():
     ap = argparse.ArgumentParser(description="Udaje switch Cisco (CDP) lub Extreme (EDP)")
     ap.add_argument("protokol", choices=["cdp", "edp", "lldp"])
     ap.add_argument("--poe", choices=["at", "af", "off", "bez"], default="at", help="tylko lldp")
+    ap.add_argument("--mau", choices=["1000", "kabel", "100", "bez"], default="bez", help="tylko lldp")
     ap.add_argument("-i", "--interface", default="eno1")
     a = ap.parse_args()
     s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW)
@@ -91,7 +102,7 @@ def main():
     try:
         while True:
             if a.protokol == "lldp":
-                dst, pkt = lldp(mac, a.poe)
+                dst, pkt = lldp(mac, a.poe, a.mau)
                 head = struct.pack(">H", 0x88CC)
             else:
                 dst, pkt = cdp() if a.protokol == "cdp" else edp(mac, n & 0xFFFF)

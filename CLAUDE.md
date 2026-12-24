@@ -186,7 +186,15 @@ Nowe polecenie roota → dopisz regułę w `install.sh`.
   „Inna adresacja” (fioletowa) zaraz pod problemami i nowymi urządzeniami (`rank` 4; prośba Piotra 2026-12-19, wcześniej na dole listy). Enter na takim urządzeniu = `adres.py --alias` (drugi adres w jego /24) i ping; adres zdejmowany po wyjściu
   z pingu, wypięciu kabla, zamknięciu i przy starcie aplikacji. Nasłuch bierze z ramek IPv4 tylko rozgłoszenia/multicast z adresów prywatnych –
   odpowiedź 1.1.1.1 na ping testera przychodzi od routera i router wyglądał na urządzenie z „inną adresacją” 1.1.1.0/24 (inspekcja 2026-12-19). Sprawdzone w `ip netns` (własna 10.20.30.x, znaleziona 192.168.5.20, ping z .249).
-  Do zrobienia: „sieć zamknięta” na szaro zamiast czerwonych kafelków bramy/internetu.
+  **Sieć zamknięta na szaro** (2026-12-24, `Ctx.no_uplink`, `not_checked`): adres jest, a sieć nie podaje bramy → Brama, Internet, DNS i porty (przy stałym
+  adresie też Serwery DHCP) = POMINIĘTO z opisem, kafelek LAN „sieć zamknięta”. Zostaje BŁĄD, gdy DHCP podał bramę albo DNS jest spoza podsieci
+  (błąd ustawień). Bez adresu IP te kafelki też szare („nie sprawdzono”), czerwone zostają Adres IP i Serwery DHCP. Brama jest, a internetu nie ma =
+  dalej BŁĄD: awarii nie da się odróżnić od celowej blokady.
+- **Port 100 Mb/s na zielono** (prośba Piotra 2026-12-24): tylko gdy `cable_probe` sprawdził, że port od początku nie oferuje 1000 (`partner_1000 is False`),
+  link 100 Full; szczegóły i PDF mówią, że pary 4-5 i 7-8 nie są sprawdzone. Kabel (partner umie 1000), 10 Mb/s i nieudana próba = UWAGA, półdupleks = BŁĄD.
+  `check_port_speed`: prędkości portu z LLDP (802.3 MAC/PHY, `auto-negotiation` w lldpctl) potwierdzają wynik; LLDP „umie 1000”, a kabel nie = UWAGA bez
+  przesądzania o kablu, bo prosty switch bywa, że przepuszcza LLDP z dalszego urządzenia. Link i Autonegocjacja przychodzą wtedy z silnika drugi raz.
+  Testy: `testy/test_port100.py` (bez sprzętu), `testy/udawaj_switch.py lldp --mau 1000|kabel|100`. Na testerze jeszcze niesprawdzone.
 - **Pierwsza grupa z listy funkcji** (prośba Piotra 2026-12-20): Usługi – sposoby logowania SSH (zapytanie „none”, bez prób hasła) i udziały SMB
   (`smbclient -N`); DNS i porty · R = porównanie DNS sieci z Cloudflare/Google/Quad9; Internet · X = trasa z jakością przeskoków (`--mtr`, minuta);
   Sąsiedzi · B Opis = historia obecności (pierwszy raz, ostatnio przed wizytą, wizyty – ze spisu), L w opisie = własna nazwa i notatka (spis sieci,

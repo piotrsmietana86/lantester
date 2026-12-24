@@ -96,3 +96,9 @@ Rzeczy, których nie da się zrobić zdalnie. Dopisywać na bieżąco, zrobione 
 - Kafelek VLAN, L „Test w VLAN-ie”: na porcie z VLAN-ami (np. port do punktu dostępowego) wpisz numery i sprawdź, czy znajduje DHCP.
 - Kafelek Internet, X „Trasa”, oraz DNS i porty, R „Porównaj DNS”: czy wyniki wyglądają rozsądnie.
 
+## Do wgrania i sprawdzenia po świętach (kod z 2026-12-24)
+- [ ] **Najpierw aktualizacja** testera (był wyłączony, gdy to powstało): `bash ~/lantester/update.sh`, potem ponowne uruchomienie.
+- [ ] **Port 100 Mb/s:** wpiąć tester dobrym kablem w switch, który umie tylko 100 Mb/s – Link i Autonegocjacja mają być zielone.
+- [ ] **Kabel na dwóch parach** w porcie 1 Gb/s – ma zostać żółte „switch umie 1000, sprawdź kabel”.
+- [ ] **Prędkość portu z LLDP:** kafelek Switch, wiersz „Prędkość portu (wg switcha)” – czy Twoje switche to podają.
+- [ ] **Sieć zamknięta:** ustawić stały adres bez bramy w sieci bez DHCP (np. obiekt z BMS) – Brama, Internet, DNS i porty mają być szare.
