@@ -19,6 +19,7 @@ import select
 import struct
 import sys
 import time
+import unicodedata
 from dataclasses import asdict
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -209,6 +210,74 @@ def channel_advice(nets):
             "score24": score24, "score5": score5, "per_band": count}
 
 
+# ---- podszyty punkt dostępowy (prośba Piotra 2026-12-24): tylko z porównania punktów o tej samej nazwie, więc zawsze podejrzenie
+_BRANDS = {"meraki": "cisco", "hewlett": "aruba", "asustek": "asus"}
+
+
+def _brand(bssid, nets):
+    """Firma punktu (jedno słowo) albo None. Wirtualny BSSID bez producenta bierze go od punktu z tymi samymi bajtami 2–3."""
+    def look(b):
+        v = L.oui_vendor(f"{int(b[:2], 16) & ~0x02:02x}" + b[2:])
+        w = re.sub(r"[^a-z0-9-]", "", v.split()[0].casefold()) if v.split() else ""
+        return _BRANDS.get(w, w) or None
+    return look(bssid) or next((x for n in nets if n["bssid"][3:8] == bssid[3:8] and (x := look(n["bssid"]))), None)
+
+
+def _name_key(ssid):
+    """Nazwa do porównań: bez wielkości liter, akcentów, spacji i znaków, z „0” jak „o” oraz „1” i „l” jak „i”."""
+    s = unicodedata.normalize("NFKD", ssid.casefold().replace("ł", "l"))
+    return "".join(c for c in s if c.isalnum()).translate(str.maketrans("01l", "oii")) or ssid
+
+
+def _is_open(n):
+    return n["security"].startswith(("otwarta", "WEP"))
+
+
+def mark_suspects(nets):
+    """Dopisuje n["suspect"] = {"strong": bool, "why": […]} punktom, które nie pasują do reszty swojej sieci.
+    Mocne: punkt bez hasła albo bez logowania firmowego, gdy inne o tej nazwie je mają. Słabe: inny producent
+    albo nazwa różniąca się drobiazgiem – tak wygląda też zwykły wzmacniacz innej firmy."""
+    groups = {}
+    for n in nets:
+        n.pop("suspect", None)
+        if n["ssid"]:
+            groups.setdefault(_name_key(n["ssid"]), []).append(n)
+    for g in groups.values():
+        if len(g) < 2:
+            continue
+        why = {}
+        def add(n, strong, text):
+            why.setdefault(n["bssid"], []).append((strong, text))
+        safe = [n for n in g if not _is_open(n) and not n["security"].startswith("OWE")]
+        ent = [n for n in g if n["security"].startswith("WPA2/3-Ent")]
+        brands = {n["bssid"]: _brand(n["bssid"], nets) for n in g}
+        cnt = {}
+        for b in filter(None, brands.values()):
+            cnt[b] = cnt.get(b, 0) + 1
+        top = max(cnt.values(), default=0)
+        main = [b for b, c in cnt.items() if c == top]
+        names = {}
+        for n in g:
+            names[n["ssid"]] = names.get(n["ssid"], 0) + 1
+        for n in g:
+            b = brands[n["bssid"]]
+            if safe and _is_open(n):
+                add(n, True, f"{n['security']}, a inne punkty o tej nazwie mają {safe[0]['security']}")
+            elif ent and n not in ent and not n["security"].startswith("OWE"):
+                add(n, True, f"zwykłe hasło ({n['security']}), a inne punkty o tej nazwie mają logowanie firmowe")
+            if len(cnt) > 1 and b and (len(main) > 1 or b not in main):
+                add(n, False, "inny producent niż pozostałe punkty tej sieci")
+            elif not b and cnt and int(n["bssid"][:2], 16) & 0x02:
+                add(n, False, "losowy adres, jak w telefonie albo programowym punkcie dostępowym, a pozostałe punkty są firmowe")
+            if len(names) > 1 and len(cnt) > 1 and names[n["ssid"]] == min(names.values()):
+                add(n, False, "nazwa prawie taka sama jak „" + next(x for x in names if x != n["ssid"]) + "”")
+        for n in g:
+            if n["bssid"] in why:
+                w = why[n["bssid"]]
+                n["suspect"] = {"strong": any(s for s, _ in w), "why": [t for _, t in w]}
+    return nets
+
+
 def iw_scan(ifname=WIFI_IF):
     run(["rfkill", "unblock", "wifi"])
     run(["ip", "link", "set", ifname, "up"])
@@ -228,7 +297,7 @@ def reg_country():
 
 def wifi_scan():
     t0 = time.monotonic()
-    nets = parse_iw_scan(iw_scan())
+    nets = mark_suspects(parse_iw_scan(iw_scan()))
     country = reg_country()
     res = {"type": "wifi_scan", "networks": nets, "country": country,
            "duration_s": round(time.monotonic() - t0, 1)}
@@ -375,10 +444,18 @@ def t_wifi_security(link, nets):
         st = WARN
     det = {"security": me["security"], "pmf": me["pmf"], "tkip": "tak" if me["tkip"] else "nie",
            "wps": "włączone" if me["wps"] else "wyłączone", "warnings": ", ".join(me["warnings"]) or "brak"}
-    r = Result("L2", "Zabezpieczenia", st, me["security"], det)
+    # podszywanie: ten punkt albo inny o tej samej nazwie
+    sus = [n for n in nets if n.get("suspect") and n["ssid"] == me["ssid"]]
+    strong = [n for n in sus if n["suspect"]["strong"]]
+    if sus:
+        det["suspects"] = "\n".join(f"{n['bssid']}{' (ten)' if n is me else ''}: " + "; ".join(n["suspect"]["why"]) for n in sus)
+    if strong and st == OK:
+        st = WARN
+    r = Result("L2", "Zabezpieczenia", st, me["security"] + (" · możliwe podszywanie" if strong else ""), det)
     r.short = "\n".join(x for x in (me["security"], f"PMF: {me['pmf']}",
                                     "WPS włączone!" if me["wps"] else "WPS wyłączone",
-                                    "TKIP!" if me["tkip"] else "") if x)
+                                    "TKIP!" if me["tkip"] else "",
+                                    "podszyty punkt?" if strong else "") if x)
     return r
 
 
@@ -449,7 +526,7 @@ def wifi_autotest(emit, ifname=WIFI_IF):
     try:
         # skan (do kanałów, zabezpieczeń i roamingu) – przed pomiarami opóźnień,
         # bo karta podczas skanu na chwilę opuszcza swój kanał
-        nets = parse_iw_scan(iw_scan(ifname))
+        nets = mark_suspects(parse_iw_scan(iw_scan(ifname)))
         ctx = L.Ctx(ifname)
         radio = [(t_wifi_signal, link), (t_wifi_rate, link), (t_wifi_channel, link, nets),
                  (t_wifi_security, link, nets), (t_wifi_roaming, link, nets)]

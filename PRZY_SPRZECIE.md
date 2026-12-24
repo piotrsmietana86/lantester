@@ -105,3 +105,5 @@ Rzeczy, których nie da się zrobić zdalnie. Dopisywać na bieżąco, zrobione 
 - [ ] **Zgodność czasu:** kafelek „DNS i porty”, przycisk X – u Ciebie ma wyjść „czas w porządku”. U klienta z rejestratorem sprawdzić, czy pokazuje serwer czasu z DHCP.
 - [ ] **Zegar kamery:** lista Sąsiedzi, wybrać kamerę, A – wiersz „Zegar urządzenia” porównać z godziną na obrazie.
 - [ ] **Oprogramowanie urządzeń:** na kafelkach B „Testy”, pozycja „Oprogramowanie urządzeń” – mają być kamery i rejestrator UniFi z wersjami.
+- [ ] **Podszyty punkt:** skan Wi-Fi u siebie – żadna z Twoich sieci nie ma być oznaczona. Próba: telefon jako punkt dostępowy z nazwą Twojej sieci, bez hasła – ma się pojawić czerwone „Możliwe podszywanie”.
+- [ ] **Izolacja gości:** najpierw test LAN po kablu, potem skan Wi-Fi, sieć gości, Start, X „Izolacja gości”. Drugi raz z telefonem w tej samej sieci i blisko tego samego punktu dostępowego.

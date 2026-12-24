@@ -114,6 +114,9 @@ def extra_rows(r):
     if cs:
         loc = "; ".join(f"{x['server']}: {x['text']}" for x in cs.get("rows") or [] if x.get("local"))
         rows.append(("Czas w sieci", cs.get("status", ""), "; ".join(cs.get("warnings") or []) or loc or "internetowe serwery czasu dostępne"))
+    iz = ex.get("izolacja")                         # izolacja gości (2026-12-24)
+    if iz:
+        rows.append(("Izolacja sieci gości", iz.get("status", ""), "; ".join(iz.get("warnings") or []) or iz.get("summary", "")))
     sw = next((x for x in r.get("results") or [] if x and x["name"] == "Switch (LLDP)"), {})
     if (sw.get("details") or {}).get("firmware_age"):
         rows.append(("Oprogramowanie przełącznika", "UWAGA", sw["details"]["firmware_age"]))

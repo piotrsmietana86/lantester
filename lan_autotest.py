@@ -1390,7 +1390,7 @@ def _load_oui():
                         continue
                     if "\t" in line and ":" in line.split("\t", 1)[0]:          # Wireshark manuf
                         cols = line.rstrip("\n").split("\t")
-                        pref, _, bits = cols[0].partition("/")
+                        pref, _, bits = cols[0].strip().partition("/")        # krótkie prefiksy są dopełnione spacjami
                         hexs = pref.replace(":", "").replace("-", "")
                         bits = int(bits) if bits else 24
                         if bits not in db or len(hexs) * 4 < bits:

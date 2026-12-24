@@ -22,6 +22,7 @@ a ten program działa jako zwykły użytkownik i tylko wyświetla wyniki.
 import fcntl
 import glob
 import html
+import ipaddress
 import json
 import os
 import re
@@ -45,6 +46,7 @@ from PySide6.QtWidgets import (
 
 import cele
 import czas
+import izolacja
 import dlugi_ping
 import nagrywanie
 import pomiary
@@ -260,7 +262,7 @@ LABELS = {  # polskie nazwy pól w szczegółach
     "beacon_int": "Interwał beacon [TU]", "dtim": "DTIM", "neighbours_same_channel": "Inne AP na kanale",
     "neighbours_strong": "…w tym silne (≥ −75 dBm)", "stations": "Klienci AP",
     "utilization_pct": "Zajętość kanału [%]", "security": "Zabezpieczenia", "pmf": "Ochrona ramek (PMF)",
-    "tkip": "TKIP (stary szyfr)", "wps": "WPS", "warnings": "Ostrzeżenia",
+    "tkip": "TKIP (stary szyfr)", "wps": "WPS", "warnings": "Ostrzeżenia", "suspects": "Podszywanie?",
     "other_aps": "Inne AP tej sieci", "roaming_kvr": "Roaming 802.11k/v/r",
     "ssid": "Nazwa sieci (SSID)", "signal": "Sygnał [dBm]", "freq": "Częstotliwość [MHz]",
     "width": "Szerokość [MHz]", "vendor": "Producent", "hidden": "Ukryta", "connected": "Połączony",
@@ -3326,6 +3328,9 @@ class App(QMainWindow):
         self.blink_proc = None            # trwa mruganie portem – check_link wtedy nie reaguje
         self.bt_live = False              # trwa skan Bluetooth i lista czeka na wyniki
         self.bt_on, self.bt_idle_at = None, time.monotonic()      # None = nie wiadomo – po starcie wyłączamy
+        self.last_wifi_scan = None
+        self.wifi_then = "test"           # co po połączeniu z wybraną siecią: 12 testów albo „izolacja”
+        self.main_net = None              # adresy z ostatniego testu po kablu (izolacja gości): {"ips", "sub", "time"}
         self.wifi_session = None          # {"prev": nazwa, "connect_s": s} gdy łączyliśmy się sami
         self.pending_net = None
         self.radio = None                 # Wi-Fi: True / False, None = jeszcze nie wiadomo
@@ -4339,6 +4344,10 @@ class App(QMainWindow):
             self.lan_saved = {"plan": self.plan, "results": self.results, "done_s": self.done_s,
                               "time": time.strftime("%Y-%m-%d %H:%M:%S"), "clock_ok": os.path.exists(CLOCK_OK),
                               "extra": self.extra}
+            a = next(((r.get("details") or {}) for r in self.results.values() if r.get("name") == "Adres IP"), {})
+            if a.get("ip") and a.get("prefix"):
+                self.main_net = {"ips": [h["ip"] for h in self.lan_hosts() or []], "time": time.strftime("%H:%M"),
+                                 "sub": str(ipaddress.ip_network(f"{a['ip']}/{a['prefix']}", strict=False))}
         self.update_state()
 
     def update_state(self):
@@ -5288,7 +5297,9 @@ class App(QMainWindow):
                   ("Gniazda i raport PDF", "kafelki · L", "zapisane gniazda, uwagi, raport dla klienta", self.open_sockets)]
         elif mode == "wifi":
             t = [("Lista sieci Wi-Fi", "Wi-Fi · skan", "sieci w okolicy: kanały, sygnał, zabezpieczenia", self.start_wifi_scan),
-                 ("Test wybranej sieci", "lista sieci · Start", "połączenie i 12 testów jak w LAN", self.start_wifi_scan)]
+                 ("Test wybranej sieci", "lista sieci · Start", "połączenie i 12 testów jak w LAN", self.start_wifi_scan),
+                 ("Izolacja gości", "szczegóły sieci · X", "czy gość z Wi-Fi dostanie się do kamer, komputerów i routera", self.pick_guest),
+                 ("Podszyty punkt", "tylko tutaj", "punkty, które nie pasują do reszty swojej sieci, z ostatniego skanu", self.show_suspects)]
             if self.stack.currentWidget() is self.results_page or self.tests_back is self.results_page:
                 t += [("Powtórz test", "kafelki · A", "ten sam test Wi-Fi od nowa", lambda: self.start_test("wifi")),
                       ("Zapisz wynik", "kafelki · Y", "wynik testu Wi-Fi do pliku", self.save_report)]
@@ -5981,6 +5992,9 @@ class App(QMainWindow):
                 f"<b>5 GHz → kanał {data.get('best5')}</b> (bez DFS)")
         if data.get("note"):
             summ += f"<br><span style='color:#d29922'>{data['note']}</span>"
+        strong = sorted({n["ssid"] for n in nets if (n.get("suspect") or {}).get("strong")})
+        if strong:
+            summ += "<br><span style='color:#f85149'>Możliwe podszywanie: " + html.escape(", ".join(strong))[:80] + "</span>"
         items = []
         for n in nets:
             sub = f"k. {n['channel']} · {n['band']} · {n['width']} MHz · {n['security']} · {n['standard']}"
@@ -5988,9 +6002,11 @@ class App(QMainWindow):
                 sub = "● połączony · " + sub
             if n["warnings"]:
                 sub += "  ⚠ " + ", ".join(n["warnings"])
+            if n.get("suspect"):                   # na początku – koniec długiego wiersza bywa ucięty
+                sub = ("⚠ możliwe podszywanie · " if n["suspect"]["strong"] else "⚠ odstaje od reszty sieci · ") + sub
             items.append({"title": n["ssid"] or "(ukryta sieć)",
                           "right": f"{n['signal']} dBm" if n["signal"] is not None else "?",
-                          "sub": sub, "color": sig_color(n["signal"]), "payload": n})
+                          "sub": sub, "color": "#f85149" if (n.get("suspect") or {}).get("strong") else sig_color(n["signal"]), "payload": n})
         self.list_page.bar.title.setText("Wi-Fi · skan")
         self.list_page.back_cb = self.go_home
         self.list_page.set_items(summ, items, self.open_wifi_net, "↑↓ wybór · Start: szczegóły", data)
@@ -5998,6 +6014,13 @@ class App(QMainWindow):
         self.list_page.foot.set_keys([("A", "Skanuj ponownie", self.start_wifi_scan), ("Y", "Zapisz", self.save_list),
                                       ("B", "Testy", self.open_tests)])
         self.stack.setCurrentWidget(self.list_page)
+
+    def pick_guest(self):
+        if self.last_wifi_scan and self.list_kind == "wifi":
+            self.back_to_wifi_list()
+            self.show_overlay("Wybierz sieć gości, Start,\npotem X: Izolacja gości", 3500)
+        else:
+            self.start_wifi_scan()
 
     def back_to_wifi_list(self):
         self.stack.setCurrentWidget(self.list_page)
@@ -6009,8 +6032,10 @@ class App(QMainWindow):
         for k in ("tkip", "wps", "k", "v", "r", "hidden"):
             det[k] = "tak" if det[k] else "nie"
         det["warnings"] = ", ".join(n["warnings"]) or "brak"
+        if n.get("suspect"):
+            det = {"suspects": "\n".join("• " + w for w in n["suspect"]["why"]) + "\n" + self.SUSPECT_NOTE, **det}
         status = "BŁĄD" if n["security"].startswith(("otwarta", "WEP")) else \
-                 "UWAGA" if n["warnings"] else "OK"
+                 "UWAGA" if n["warnings"] or n.get("suspect") else "OK"
         can = n["ssid"] and not n["security"].startswith("WPA2/3-Enterprise")
         hint = ("↑↓ przewijanie · Start: połącz i testuj · Select: lista" if can
                 else "↑↓ przewijanie · Select: lista (tej sieci tester nie połączy)")
@@ -6019,13 +6044,83 @@ class App(QMainWindow):
                                 {"status": status, "summary": "", "details": det},
                                 back=self.back_to_wifi_list, hint=hint,
                                 header=f"{n['signal']} dBm · kanał {n['channel']} · {n['security']}")
+        if can:
+            self.detail.foot.set_keys([("X", "Izolacja gości", lambda: self.wifi_connect_chosen("izolacja"))])
+        self.stack.setCurrentWidget(self.detail)
+
+    SUSPECT_NOTE = ("To podejrzenie, nie dowód: tak samo wygląda wzmacniacz albo router innej firmy z tą samą nazwą. "
+                    "Zapytaj właściciela, czy to jego punkt.")
+
+    def show_suspects(self):
+        """Podejrzane punkty z ostatniego skanu na jednym ekranie."""
+        nets = (self.last_wifi_scan or {}).get("networks") or []
+        if not nets:
+            self.show_overlay("Najpierw skan sieci Wi-Fi", 2500)
+            return
+        self.tests_row = self.tests_page.current()
+        sus = sorted((n for n in nets if n.get("suspect")), key=lambda n: not n["suspect"]["strong"])
+        many = {s for s in (n["ssid"] for n in nets) if s and sum(x["ssid"] == s for x in nets) > 1}
+        det = {f"{n['ssid']} · {n['bssid']}": f"{n['vendor'] or 'producent nieznany'} · kanał {n['channel']} · {n['signal']} dBm\n"
+               + "\n".join("• " + w for w in n["suspect"]["why"]) for n in sus}
+        det["Co to znaczy" if sus else "Wynik"] = self.SUSPECT_NOTE if sus else "żaden punkt nie odstaje od reszty swojej sieci"
+        det["Porównane"] = f"sieci z kilkoma punktami w zasięgu: {len(many)}. Sieci z jednym punktem nie ma z czym porównać"
+        det["Czego nie widać"] = "punktu, który udaje też adres i zabezpieczenia prawdziwego"
+        st = "UWAGA" if any(n["suspect"]["strong"] for n in sus) else "OK"
+        summ = f"do sprawdzenia: {len(sus)}" if sus else "nic podejrzanego"
+        self.pending_net = None
+        self.detail.show_result("L2", "Podszyty punkt", {"status": st, "summary": summ, "details": det}, back=self.back_to_tests,
+                                hint="↑↓ przewijanie   Select: wstecz", header=summ)
+        self.stack.setCurrentWidget(self.detail)
+
+    # --- izolacja sieci gości (2026-12-24): tester łączy się jak gość i sprawdza, do czego się dostaje
+    def start_isolation(self):
+        m = self.main_net or {}
+        self.show_overlay("Sprawdzam, co widzi gość…\nok. 10 s", 0)
+
+        def done(r):
+            self.overlay.hide()
+            self.end_wifi_session()
+            if isinstance(r, Exception):
+                self.msg.bar.title.setText("Izolacja gości")
+                self.msg.text.setText(f"Nie udało się sprawdzić ({type(r).__name__}).")
+                self.stack.setCurrentWidget(self.msg)
+                return
+            log_event(f"izolacja gości: {r['status']}, uwagi {len(r['warnings'])}")       # bez nazw i adresów – dziennik jest jawny
+            if self.link_up:
+                self.attach("izolacja", r)
+            self.show_isolation(r, m)
+        self.run_bg(lambda: izolacja.check(WIFI_IF, m.get("ips") or (), m.get("sub")), done)
+
+    def show_isolation(self, r, m):
+        def dev(x):
+            what = ", ".join(f"port {p}" for p in x["open"]) or ("odpowiada na ping" if x["ping"] else "odmawia połączeń, ale żyje")
+            return f"{x['ip']}  {what}"
+        det = {}
+        if r["warnings"]:
+            det["Uwagi"] = "\n".join("• " + w for w in r["warnings"])
+        if r["notes"]:
+            det["Dobrze wiedzieć"] = "\n".join("• " + w for w in r["notes"])
+        if r.get("subnet"):
+            det["Podsieć gości"] = r["subnet"]
+            det["Sieć główna"] = f"{r['main_subnet']}, z testu po kablu o {m.get('time')}" if r["main_subnet"] else "nieznana"
+            if r["main_checked"]:
+                det["Urządzenia z sieci głównej"] = f"dostępne dla gościa: {len(r['main_reached'])} z {r['main_checked']} sprawdzonych"
+            det["Internet"] = "działa" if r["internet"] else "nie odpowiada"
+            for k, t in (("reached", "Widoczne w podsieci gości"), ("main_reached", "Widoczne w sieci głównej"), ("arp_only", "Tylko adres MAC")):
+                if r[k]:
+                    det[t] = "\n".join(dev(x) if k != "arp_only" else x["ip"] for x in r[k][:30]) + (f"\ni {len(r[k]) - 30} więcej" if len(r[k]) > 30 else "")
+        self.pending_net = None
+        self.detail.show_result("L2", "Izolacja gości", {"status": r["status"], "summary": r["summary"], "details": det},
+                                back=self.back_to_wifi_list, hint="↑↓ przewijanie   Select: lista",
+                                header=f"{r['summary']} · {fmt_dur(r['duration_s'])}")
         self.stack.setCurrentWidget(self.detail)
 
     # --- łączenie z wybraną siecią
-    def wifi_connect_chosen(self):
+    def wifi_connect_chosen(self, then="test"):
         n = self.pending_net
         if not n:
             return
+        self.wifi_then = then
         if n["security"].startswith("otwarta") or n["security"].startswith("OWE"):
             self.wifi_do_connect(n, "")
         else:
@@ -6068,7 +6163,7 @@ class App(QMainWindow):
         self.last_connect_s = res["connect_s"]
         self.wifi_session = res
         log_event(f"Wi-Fi: połączono w {res['connect_s']:.1f} s")
-        QTimer.singleShot(1500, lambda: self.start_test("wifi"))   # chwila na DHCP/trasy
+        QTimer.singleShot(1500, self.start_isolation if self.wifi_then == "izolacja" else lambda: self.start_test("wifi"))   # chwila na DHCP/trasy
 
     def restore_wifi(self, sess):
         prev = sess.get("prev")
