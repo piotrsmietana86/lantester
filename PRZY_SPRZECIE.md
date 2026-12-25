@@ -123,3 +123,8 @@ Sam restart sprawdzony: logowanie i wznowienie obu rozmów w ok. 40 s. Zostaje p
 - [ ] Zamknąć system z menu, poczekać aż zgaśnie, wyjąć wtyczkę na pół minuty, włożyć bez naciskania przycisku. Laptop ma włączyć się sam (ustawienie BIOS-u „AC Power Recovery”). Jeśli nie: włączanie codziennie o stałej godzinie.
 - [ ] To samo z przerwą co najmniej półtorej godziny – czy Claude wznawia rozmowę bez pytania o streszczenie.
 - [ ] Na koniec raz wyjąć wtyczkę przy włączonym laptopie (tak wygląda prawdziwy zanik).
+
+## Karta sieciowa USB na laptopie (testy zaczęte 2026-12-25)
+- [ ] Przejściówka działa tylko jako USB 2.0: odwrócić wtyczkę USB-C w przejściówce na USB-A albo użyć innego niebieskiego portu, potem powtórzyć pomiar prędkości.
+- [ ] Wyjąć i włożyć kabel sieciowy w trakcie czuwania (dotąd zanik łącza tylko udawany programem).
+- [ ] To samo dla koncentratora Baseus.

@@ -350,6 +350,12 @@ Pełny opis: `docs/przystawka/specyfikacja.md` i `docs/przystawka/projekt-elektr
 - **Porównanie z testerami fabrycznymi** (Fluke i 4 inne), lista „możemy / wymaga elektroniki / nie da się”: `POROWNANIE.md` – nie szukać ponownie.
 - **Następne funkcje** (do uzgodnienia): test w wybranym VLAN-ie. IPv6 w teście Wi-Fi zrobione 2026-12-15 (sieć Piotra: „sieć bez IPv6”, test 23 s).
   Zrobione: szczegóły DHCP, zewnętrzny IP/operator, traceroute, nazwy gniazd, długi ping z wykresem, prędkość (internet, iperf3), IPv6, nagrywanie ruchu (PCAP), raport PDF, wybrane urządzenia z listy sąsiadów.
+- **Karta sieciowa USB (RTL8153, `r8152`)** – sprawdzona 2026-12-25 na laptopie (karta w `ip netns` jako eth0, silnik bez zmian), pod kątem testera na innym
+  komputerze: 12 testów OK w 13 s, liczniki, autonegocjacja, VLAN (`tcpdump` widzi tagi mimo rx-vlan-offload), test w VLAN-ach, inna adresacja, „Co zniknęło?”,
+  czuwanie. Ping do bramy ok. 0,4 ms dłuższy niż na karcie wbudowanej. **Nie usypiać PHY (BMCR 0x0800)**: przy trwającym nadawaniu karta się zawiesza (błędy USB,
+  „No such device”; 2 z 2 prób przy stałym ruchu), tak robią `blink` i `cable_probe`. Samo ponowne uzgodnienie (BMCR 0x1200) przy tym samym ruchu: 16 z 16 bez błędu, dioda
+  też gaśnie. Do zmiany dopiero, gdy będzie wersja na taką kartę. `--tdr` pisze w rejestry Broadcoma – na Realteku nie uruchamiać (nie próbowane).
+  Przejściówka łączyła się tylko jako USB 2.0: 360 / 326 Mb/s, przy pobieraniu karta gubiła ramki; pełny 1 Gb/s wymaga USB 3.0.
 - **TDR**: narzędzie uLAN-Cable-Tester (github gali-master) przez MDIO, na testerze w `~/uLAN-Cable-Tester` (poza repo); `ULAN_PHY_ADDR=1`,
   kalibracja 93,8 jedn./m (z 97,4 z uLAN aplikacja pokazała 7,8 m na kablu 8,1 m – poprawione 2026-12-16). Pomiar resetuje PHY i zostawia ogłaszanie tylko 10 Mb/s – po nim `ethtool -s eth0 autoneg on advertise 0x03f`.
   Kabel 8,1 m (2026-12-16): koniec wolny → 4 pary OPEN, 738 / 820 jedn. = 7,6 / 8,4 m (krok ok. 0,84 m, czyli ±0,5 m; kalibracja dobra),
