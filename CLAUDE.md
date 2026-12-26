@@ -363,6 +363,9 @@ Pełny opis: `docs/przystawka/specyfikacja.md` i `docs/przystawka/projekt-elektr
   pokazało przerwy bramy 3 s, których bez maszyny nie było. Długa próba 6 h (2026-12-26): 0 przerw bramy i internetu,
   0 zaników linku, 0 błędów karty; ping do bramy 2,1 ms (karta wbudowana w tym czasie 0,8 ms, też bez strat). Nazwa eth0 przez plik `.link`, stały profil NetworkManagera z `autoconnect-retries 0`,
   pakiet `firmware-realtek`. VirtualBox / VMware na Windowsie i USB 3.0 niesprawdzone.
+- **Koncentrator Baseus z gniazdem sieciowym** (2026-12-26, przez tę samą przejściówkę, USB 2.0): w środku też RTL8153 (`r8152`), za dwoma rozgałęźnikami USB.
+  12 testów OK na laptopie i w maszynie wirtualnej, ping do bramy 1,2 / 2,1 ms, na laptopie 352 / 322 Mb/s (jak sama karta), w maszynie 160–240 Mb/s w obie strony, mruganie, `cable_probe`
+  przy ruchu, VLAN, inna adresacja, „Co zniknęło?” i czuwanie działają, 0 błędów USB.
 - **TDR**: narzędzie uLAN-Cable-Tester (github gali-master) przez MDIO, na testerze w `~/uLAN-Cable-Tester` (poza repo); `ULAN_PHY_ADDR=1`,
   kalibracja 93,8 jedn./m (z 97,4 z uLAN aplikacja pokazała 7,8 m na kablu 8,1 m – poprawione 2026-12-16). Pomiar resetuje PHY i zostawia ogłaszanie tylko 10 Mb/s – po nim `ethtool -s eth0 autoneg on advertise 0x03f`.
   Kabel 8,1 m (2026-12-16): koniec wolny → 4 pary OPEN, 738 / 820 jedn. = 7,6 / 8,4 m (krok ok. 0,84 m, czyli ±0,5 m; kalibracja dobra),
