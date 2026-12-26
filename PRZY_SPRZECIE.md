@@ -125,6 +125,6 @@ Sam restart sprawdzony: logowanie i wznowienie obu rozmów w ok. 40 s. Zostaje p
 - [ ] Na koniec raz wyjąć wtyczkę przy włączonym laptopie (tak wygląda prawdziwy zanik).
 
 ## Karta sieciowa USB na laptopie (testy zaczęte 2026-12-25)
-- [ ] Pomiar pełnej prędkości: potrzebna inna przejściówka z USB-C na USB-A, z oznaczeniem USB 3.0 (5 Gb/s). Z obecną karta w jednym położeniu wtyczki działa tylko jako USB 2.0, a po obróceniu nie widać jej wcale (2026-12-25); port laptopa to USB 3.0, a karta na Windowsie działała jako 3.0.
+- [ ] Pomiar pełnej prędkości: dopiero na docelowym laptopie, który ma złącze USB-C (decyzja Piotra 2026-12-26: przejściówki nie kupujemy). Na laptopie z Linuksem obecna przejściówka z USB-C na USB-A daje tylko USB 2.0, a po obróceniu wtyczki karty nie widać.
 - [ ] Wyjąć i włożyć kabel sieciowy w trakcie czuwania (dotąd zanik łącza tylko udawany programem).
 - [ ] To samo dla koncentratora Baseus.
