@@ -126,7 +126,7 @@ Sam restart sprawdzony: logowanie i wznowienie obu rozmów w ok. 40 s. Zostaje p
 
 ## Karta sieciowa USB na laptopie (testy zaczęte 2026-12-25)
 - [ ] Pomiar pełnej prędkości: dopiero na docelowym laptopie, który ma złącze USB-C (decyzja Piotra 2026-12-26: przejściówki nie kupujemy). Na laptopie z Linuksem obecna przejściówka z USB-C na USB-A daje tylko USB 2.0, a po obróceniu wtyczki karty nie widać.
-- [ ] Wyjąć i włożyć kabel sieciowy w trakcie czuwania (dotąd zanik łącza tylko udawany programem).
+- [x] Wyjąć i włożyć kabel sieciowy w trakcie czuwania – 2026-12-26: zanik i powrót zgłoszone, przerwa 18 s, 1 Gb/s i ten sam adres wróciły same, brama odpowiadała 3 s po powrocie łącza, 0 błędów karty.
 - [ ] To samo dla koncentratora Baseus.
 - [ ] Na testerze po aktualizacji: X „Mrugaj” i pomiar kabla („Kabel (TDR)”) mają działać jak dotąd (zmieniony wspólny kod, 2026-12-26).
 - [ ] Na docelowym laptopie z Windowsem: maszyna wirtualna z kartą wpiętą wprost w USB-C – 12 testów i prędkość (w próbie na Linuksie pobieranie tylko ok. 120 Mb/s).
