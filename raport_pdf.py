@@ -147,20 +147,69 @@ def extra_rows(r):
     return rows
 
 
+def title(recs):
+    return "Raport z pomiarów sieci" + (" LAN" if not any(map(pomiary.is_walk, recs)) else " Wi-Fi" if all(map(pomiary.is_walk, recs)) else " LAN i Wi-Fi")
+
+
+FOOT_WALK = ("<p class='m'><br>Zasięg mierzony anteną testera, wewnątrz jego obudowy. Telefon albo laptop może mieć w tym samym miejscu "
+             "sygnał o kilka dBm inny.</p>")
+
+
+def walk_summary(r):
+    import obchod
+    return obchod.summary(r["walk"]["places"])
+
+
+def walk_html(walks, gap):
+    """Obchód z Wi-Fi (2026-12-26): miejsca od najsłabszego, nadajniki literami zamiast MAC-ów."""
+    if not walks:
+        return []
+    import obchod
+    H = []
+    for r in walks:
+        w = r["walk"]
+        H.append(head(f"Zasięg Wi-Fi: {e(w['ssid'])}", 12, gap(40)))
+        H.append("<p class='m'>Od najsłabszego miejsca. " + ("Pomiar po połączeniu z siecią." if w["connected"] else "Sam sygnał, bez łączenia z siecią.")
+                 + " Sygnał od –67 dBm w górę jest dobry, poniżej –75 dBm bardzo słaby.</p>")
+        con = w["connected"]
+        heads = ["Miejsce", "Wynik", "Sygnał"] + ["Router odpowiada", "Zgubione"] * con + ["Nadajnik", "Uwagi"]
+        H.append("<table class='t' width='100%' style='border-collapse: collapse; border-color: #c4ccd4;' cellspacing='0' cellpadding='4' border='1'><thead><tr>"
+                 + "".join(f"<th align='left' bgcolor='#e8edf3'>{h}</th>" for h in heads) + "</tr></thead>")
+        for p in obchod.ranked(w["places"]):
+            row = [f"<b>{e(p['name'])}</b>", f"<span style='color:{COLOR[p['status']]}'><b>{p['status']}</b></span>",
+                   e(f"{p['signal']} dBm" if p["signal"] is not None else None)]
+            row += [e(f"{p['rtt']:.1f} ms".replace(".", ",") if p.get("rtt") is not None else None),
+                    e(f"{p['loss']}%" if p.get("loss") is not None else None)] if con else []
+            row += [e(obchod.where(p).removeprefix("nadajnik ")), e(p["text"])]
+            H.append("<tr>" + "".join(f"<td>{c}</td>" for c in row) + "</tr>")
+        H.append("</table>")
+        if r.get("note"):
+            H.append(f"<p>Uwagi: {e(r['note'])}</p>")
+    return H
+
+
 def build_html(recs, day, client, author, compact=False):
     """compact: bez przejść do nowej strony – gdy całość mieści się na jednej (1–2 gniazda)."""
     recs = sorted(recs, key=lambda r: r["time"])
+    every, walks = recs, [r for r in recs if pomiary.is_walk(r)]
+    recs = [r for r in recs if not pomiary.is_walk(r)]
     gap = (lambda px: px // 3) if compact else (lambda px: px)     # na jednej stronie mniejsze odstępy
     n = {s: sum(r["status"] == s for r in recs) for s in COLOR}
-    H = [head("Raport z pomiarów sieci LAN", 18, 0), "<table cellpadding='3'>"]
+    H = [head(title(every), 18, 0), "<table cellpadding='3'>"]
     for k, v in (("Klient / obiekt", client), ("Data pomiarów", day_text(day)), ("Wykonawca", author)):
         if v:
             H.append(f"<tr><td><span class='m'>{k}:</span></td><td><b>{e(v)}</b></td></tr>")
-    H.append("</table>" + head("Podsumowanie", 12, gap(40)) + "<p>Sprawdzone gniazda: <b>%d</b>" % len(recs))
-    H += [f" · <span style='color:{COLOR[s]}'><b>{n[s]}</b> {WORD[s]}</span>" for s in COLOR if n[s]]
-    H.append("</p>")
-    if not all(r.get("clock_ok", True) for r in recs):
+    H.append("</table>" + head("Podsumowanie", 12, gap(40)))
+    if recs:
+        H.append("<p>Sprawdzone gniazda: <b>%d</b>" % len(recs))
+        H += [f" · <span style='color:{COLOR[s]}'><b>{n[s]}</b> {WORD[s]}</span>" for s in COLOR if n[s]]
+        H.append("</p>")
+    for r in walks:
+        H.append(f"<p>Zasięg Wi-Fi „{e(r['walk']['ssid'])}”: miejsc {r['total']}, <span style='color:{COLOR[r['status']]}'>{e(walk_summary(r))}</span></p>")
+    if not all(r.get("clock_ok", True) for r in every):
         H.append("<p class='m'>Zegar testera nie był ustawiony przy części pomiarów – data i godzina mogą być błędne.</p>")
+    if not recs:
+        return "".join(H + walk_html(walks, gap) + [FOOT_WALK])
     net, lan = any(pomiary.speed_text(r, "internet") for r in recs), any(pomiary.speed_text(r, "lan") for r in recs)
     heads = ["Gniazdo", "Godz.", "Wynik", "Łącze", "Przełącznik i port"] + ["Internet"] * net + ["Sieć lokalna"] * lan + ["Uwagi"]
     H.append("<table class='t' width='100%' style='border-collapse: collapse; border-color: #c4ccd4;' cellspacing='0' cellpadding='5' border='1'><thead><tr>" +
@@ -180,6 +229,7 @@ def build_html(recs, day, client, author, compact=False):
             H.append(f"<p><span style='color:{COLOR[x['status']]}'><b>{x['status']}</b></span> · <b>{e(r['name'])}</b> · "
                      f"{e(TESTS.get(x['name'], x['name']))}: {e(public(x['summary']))}</p>")
 
+    H += walk_html(walks, gap)
     H.append(head("Wyniki szczegółowe", 12, gap(40) if compact else 0, new_page=not compact))
     used = 3
     for r in recs:
@@ -209,7 +259,7 @@ def build_html(recs, day, client, author, compact=False):
                 (f"; i {len(outs) - 20} kolejnych" if len(outs) > 20 else "") + "</p>")
     H.append("<p class='m'><br>Pomiary sprawdzają działanie sieci na gnieździe w chwili testu. "
              "Raport nie jest certyfikatem okablowania według norm ISO/IEC 11801 ani TIA‑568.</p>")
-    return "".join(H)
+    return "".join(H + [FOOT_WALK] * bool(walks))
 
 
 CSS = """p { margin-top: 3px; margin-bottom: 3px; } .m { color: #57606a; } .t td, .t th { font-size: 8pt; }"""
@@ -222,7 +272,7 @@ def build(recs, day, client, author, path):
     w.setResolution(DPI)
     w.setPageLayout(QPageLayout(QPageSize(QPageSize.PageSizeId.A4), QPageLayout.Orientation.Portrait, QMarginsF(15, 14, 15, 12),
                                 QPageLayout.Unit.Millimeter))
-    w.setTitle("Raport z pomiarów sieci LAN" + (f" – {client}" if client else ""))
+    w.setTitle(title(recs) + (f" – {client}" if client else ""))
     w.setCreator("lantester")
     page = QRectF(0, 0, w.width(), w.height())
     foot_h = DPI * 0.3
@@ -273,7 +323,7 @@ def create(day, client, author):
     """Raport z gniazd danego dnia, zapisany obok nich. Zwraca (ścieżka, liczba gniazd, liczba stron)."""
     recs = [r for r in pomiary.load(100000) if r["time"].startswith(day)]
     if not recs:
-        raise OSError(2, "brak gniazd z tego dnia")
+        raise OSError(2, "brak pomiarów z tego dnia")
     name = "raport_" + (pomiary.slug(client) if client else time.strftime("%H%M%S")) + f"_{day}.pdf"
     path = os.path.join(pomiary.BASE, day, name)
     n = build(recs, day, client, author, path)

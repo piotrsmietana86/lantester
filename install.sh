@@ -7,7 +7,7 @@ cd "$(dirname "$0")"
 USR="${SUDO_USER:-$USER}"
 DEST=/opt/lantester
 
-for f in system/firewall.nft lan_autotest.py lan_gui.py radio_autotest.py battery_log.py pomiary.py dlugi_ping.py predkosc.py nagrywanie.py raport_pdf.py cele.py sejf.py adres.py spis.py nazwy.py uslugi.py producenci.py rodzaj.py czuwanie.py zniknelo.py czas.py wiek.py izolacja.py aktualizacje.py; do
+for f in system/firewall.nft lan_autotest.py lan_gui.py radio_autotest.py battery_log.py pomiary.py dlugi_ping.py predkosc.py nagrywanie.py raport_pdf.py cele.py sejf.py adres.py spis.py nazwy.py uslugi.py producenci.py rodzaj.py czuwanie.py zniknelo.py czas.py wiek.py izolacja.py obchod.py aktualizacje.py; do
   [ -f "$f" ] || { echo "Brak pliku $f w tym folderze."; exit 1; }
 done
 
@@ -19,7 +19,7 @@ sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends s
 
 echo "== 2/6 Program do $DEST (właściciel root, żeby nikt go nie podmienił)"
 sudo install -d -o root -g root -m 755 "$DEST"
-sudo install -o root -g root -m 644 lan_autotest.py lan_gui.py radio_autotest.py battery_log.py pomiary.py dlugi_ping.py predkosc.py nagrywanie.py raport_pdf.py cele.py sejf.py adres.py spis.py nazwy.py uslugi.py producenci.py rodzaj.py czuwanie.py zniknelo.py czas.py wiek.py izolacja.py aktualizacje.py "$DEST/"
+sudo install -o root -g root -m 644 lan_autotest.py lan_gui.py radio_autotest.py battery_log.py pomiary.py dlugi_ping.py predkosc.py nagrywanie.py raport_pdf.py cele.py sejf.py adres.py spis.py nazwy.py uslugi.py producenci.py rodzaj.py czuwanie.py zniknelo.py czas.py wiek.py izolacja.py obchod.py aktualizacje.py "$DEST/"
 # skompilowany kod obok (użytkownik nie może zapisać __pycache__ w /opt) – aplikacja nie kompiluje modułów przy każdym starcie
 sudo python3 -m compileall -q "$DEST" >/dev/null || true
 

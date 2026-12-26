@@ -132,3 +132,11 @@ Sam restart sprawdzony: logowanie i wznowienie obu rozmów w ok. 40 s. Zostaje p
 - [ ] Na testerze po aktualizacji: X „Mrugaj” i pomiar kabla („Kabel (TDR)”) mają działać jak dotąd (zmieniony wspólny kod, 2026-12-26).
 - [ ] Na docelowym laptopie z Windowsem: maszyna wirtualna z kartą wpiętą wprost w USB-C – 12 testów i prędkość (w próbie na Linuksie pobieranie tylko ok. 120 Mb/s).
 - [ ] Na testerze po aktualizacji: czuwanie zostawione na co najmniej godzinę (Brama, X) – urządzenia Wi-Fi nie powinny seryjnie „znikać” i „wracać” (poprawka 2026-12-26).
+
+## Obchód z Wi-Fi (napisany 2026-12-26, na testerze niesprawdzony)
+- [ ] Wi-Fi, lista sieci, wybrana sieć, Y „Obchód”, hasło. Zmierzyć kilka miejsc na różnych piętrach: czy sygnał na żywo się zmienia, czy tester przechodzi na bliższy punkt (inna litera nadajnika).
+- [ ] Jedno miejsce bez zasięgu: ma być „brak połączenia”, a po powrocie w zasięg tester ma sam się połączyć.
+- [ ] To samo bez hasła (puste pole): sama siła sygnału.
+- [ ] Porównać w jednym miejscu z telefonem. Sprawdzić, czy w dobrym miejscu nie pojawia się „giną pakiety” (na testerze ekran zakłóca Wi-Fi).
+- [ ] Select dwa razy, potem Gniazda i R „Raport PDF”: tabela miejsc od najsłabszego. Poprzednie Wi-Fi ma wrócić.
+- [ ] Czuwanie: wyjąć kabel na 20 s i włożyć. Ma być zanik i powrót łącza, bez „brama nie odpowiada”.

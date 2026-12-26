@@ -102,6 +102,32 @@ def save(name, when, duration_s, results, clock_ok=True, extra=None):
     return path
 
 
+def save_walk(name, when, duration_s, walk, clock_ok=True):
+    """Obchód z Wi-Fi (2026-12-26) obok gniazd: ta sama lista, uwagi, wysyłka i raport PDF. Zapis po każdym miejscu do tego samego pliku.
+    walk = {"ssid", "connected", "places": ocenione przez obchod.review}"""
+    day, hms = when.split(" ")
+    folder = os.path.join(BASE, day)
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, f"{hms.replace(':', '')}_{slug(name)}.json")
+    n = {s: [p["name"] for p in walk["places"] if p["status"] == s] for s in ("OK", "UWAGA", "BŁĄD")}
+    rec = {"kind": "obchod", "name": name, "time": when, "clock_ok": clock_ok, "duration_s": duration_s,
+           "status": "BŁĄD" if n["BŁĄD"] else "UWAGA" if n["UWAGA"] else "OK", "ok": len(n["OK"]), "total": len(walk["places"]),
+           "warn": n["UWAGA"], "fail": n["BŁĄD"], "speed": "", "switch": "", "switch_mac": "", "port": "", "poe": "", "ip": "",
+           "results": [], "extra": {}, "walk": walk}
+    try:
+        with open(path) as f:
+            rec["note"] = json.load(f).get("note") or ""
+    except (OSError, ValueError):
+        pass
+    _write(path, rec)
+    unmark_sent(path)
+    return path
+
+
+def is_walk(rec):
+    return rec.get("kind") == "obchod"
+
+
 def _write(path, rec):
     tmp = path + ".tmp"
     with open(tmp, "w") as f:
@@ -150,6 +176,7 @@ def load(limit=300):
 
 def suggest(recs, today, when=None):
     """Podpowiedź nazwy: ten sam test → jego nazwa; „salon 1” → „salon 2”; pierwszy w dniu → „gniazdo 1”."""
+    recs = [r for r in recs if not is_walk(r)]
     same = next((r for r in recs if r["time"] == when), None)
     if same:
         return same["name"]
@@ -158,7 +185,12 @@ def suggest(recs, today, when=None):
         return "gniazdo 1"
     used = {r["name"].lower() for r in day}
     m = re.fullmatch(r"(.*?)(\d+)", day[0]["name"])
-    base, n = (m.group(1), int(m.group(2)) + 1) if m else (day[0]["name"] + " ", 2)
+    return next_number(m or re.fullmatch(r"(.*?)(\d+)", day[0]["name"] + " 1"), used)
+
+
+def next_number(m, used):
+    """Następna wolna nazwa po „salon 1” (m = dopasowanie nazwy i numeru, used = zajęte, małymi literami)."""
+    base, n = m.group(1), int(m.group(2)) + 1
     while f"{base}{n}".lower() in used:
         n += 1
     return f"{base}{n}"
@@ -211,6 +243,8 @@ def day_table(day, recs):
                 f"- {o['start'][11:]}: {fmt_long(o['seconds'])}, {o['cause']}" for o in outs[:50]]
             if len(outs) > 50:
                 L.append(f"- … i {len(outs) - 50} kolejnych")
+    for r in filter(is_walk, recs):
+        L += ["", f"### {c(r['name'])}", ""] + [f"- {c(p['name'])}: {p['status']}, {p['signal']} dBm, {c(p['text'])}" for p in r["walk"]["places"]]
     return "\n".join(L) + "\n"
 
 

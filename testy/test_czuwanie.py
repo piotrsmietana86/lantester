@@ -2,9 +2,14 @@
 """Czuwanie bez sprzętu i bez roota: przysypiające urządzenie Wi-Fi nie „znika”, prawdziwy brak nadal jest zgłaszany.
 
 2026-12-26: 6 h czuwania w spokojnej sieci dało 143 fałszywe zniknięcia, bo szybki skan nie doczekał się odpowiedzi.
+Z rootem dodatkowo prawdziwe zerwanie łącza w ip netns: adres wraca 4 s po linku, więc brak bramy nie może być zgłoszony od razu,
+ale brama, która nie wróciła wcale, ma być zgłoszona.
 """
+import json
 import os
+import subprocess
 import sys
+import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import czuwanie as c                                                        # noqa: E402
@@ -21,6 +26,36 @@ def run(cmd, timeout=0):
     ips = None if "--localnet" in cmd else [a for a in cmd if a[:1].isdigit()]
     rows = [d for d in here if (patient or d != SLEEPY) and (ips is None or d[0] in ips)]
     return 0, "\n".join(f"{ip}\t{mac}\tX" for ip, mac in sorted(rows))
+
+
+def sh(cmd):
+    subprocess.run(cmd, shell=True, check=True)
+
+
+def link_test(back):
+    """Rodzaje zdarzeń (bez startu i DHCP) po zerwaniu łącza na 6 s; back: brama po nim odpowiada."""
+    n, m = "ltczuw", "ltczuwgw"
+    here_ = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "czuwanie.py")
+    try:
+        sh(f"ip netns add {n}; ip netns add {m}; ip link add eth0 netns {n} type veth peer name gw0 netns {m};"
+           f"ip -n {n} link set lo up; ip -n {n} link set eth0 up; ip -n {m} link set gw0 up; ip -n {m} addr add 10.9.0.1/24 dev gw0;"
+           f"ip netns exec {n} sysctl -qw net.ipv4.ping_group_range='0 2147483647';"
+           f"ip -n {n} addr add 10.9.0.2/24 dev eth0; ip -n {n} route add default via 10.9.0.1")
+        p = subprocess.Popen(["ip", "netns", "exec", n, sys.executable, here_], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        time.sleep(5)
+        sh(f"ip -n {m} link set gw0 down; ip -n {n} addr flush dev eth0")
+        time.sleep(6)
+        sh(f"ip -n {m} link set gw0 up")
+        if not back:
+            sh(f"ip -n {m} addr flush dev gw0")
+        time.sleep(4)
+        sh(f"ip -n {n} addr add 10.9.0.2/24 dev eth0; ip -n {n} route add default via 10.9.0.1")
+        time.sleep(4 if back else 15)
+        out = p.communicate("stop\n", timeout=30)[0]
+    finally:
+        subprocess.run(f"ip netns del {n}; ip netns del {m}", shell=True, stderr=subprocess.DEVNULL)
+    ev = [json.loads(x) for x in out.splitlines()]
+    return [e["kind"] for e in ev if e["type"] == "event" and e["kind"] in ("link", "gw")]
 
 
 def main():
@@ -54,6 +89,13 @@ def main():
     check("prawdziwy brak przysypiającego też zgłoszony", scans(2) == [("gone", SLEEPY[0])])
     here.add(WIRED)
     check("powrót zgłoszony", scans(2) == [("back", WIRED[0])])
+    if os.geteuid() == 0:
+        for back in (True, False):
+            kinds = link_test(back)
+            want = ["link", "link"] + ([] if back else ["gw"])
+            check("powrót łącza, brama " + ("wraca z opóźnieniem" if back else "nie wraca: zgłoszona"), kinds == want or print(kinds))
+    else:
+        print("     próba z zerwaniem łącza pominięta (wymaga roota)")
     print("ŹLE: " + ", ".join(bad) if bad else "wszystko dobrze")
     return bool(bad)
 

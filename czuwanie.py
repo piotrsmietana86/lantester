@@ -29,6 +29,7 @@ SCAN_S, DHCP_S, STATUS_S = 120, 600, 10
 PATIENT = 5                        # tyle pytań do urządzeń, które milczą w szybkim skanie (Wi-Fi w uśpieniu)
 GONE_SCANS = 2                     # tyle skanów z rzędu bez urządzenia = zniknęło (ok. 4 min)
 OUTAGE_S = 2                       # przerwa = tyle sekund z rzędu bez odpowiedzi (jak w długim pingu)
+LINK_GRACE_S = 15                  # tyle po powrocie linku karta może odzyskiwać adres – brak odpowiedzi jeszcze nic nie znaczy
 STORM, STORM_S = lan.STORM_WARN, 3
 
 
@@ -54,13 +55,14 @@ class Watch:
         pg, pn = dp.Pinger(self.ifname), dp.Pinger(self.ifname)
         gw = dp.gateway(self.ifname)
         miss = {"gw": 0, "net": 0}
-        down_at = {}
+        down_at, grace = {}, {}            # grace: cel → do kiedy czekamy na pierwszą odpowiedź po powrocie linku
         seq, nxt, last_status = 0, time.monotonic(), 0
         while not self.stop.is_set() and time.monotonic() - self.t0 < MAX_S:
             seq += 1
             link = dp.carrier(self.ifname)
             if link != self.link:
                 self.link = link
+                grace = dict.fromkeys(miss, time.monotonic() + LINK_GRACE_S) if link else {}
                 self.event("OK" if link else "BŁĄD", "link", "link wrócił" if link else "link zniknął (kabel, port switcha albo zasilanie)")
             if link and (not gw or seq % 30 == 0):
                 gw = dp.gateway(self.ifname) or gw
@@ -84,8 +86,11 @@ class Watch:
                     miss[key] = 0
                     continue
                 if ok:
+                    grace.pop(key, None)
                     if key in down_at:
                         self.event("OK", key, f"{name} odpowiada znów (przerwa {lan._n(time.monotonic() - down_at.pop(key), 0)} s)")
+                    miss[key] = 0
+                elif time.monotonic() < grace.get(key, 0):
                     miss[key] = 0
                 else:
                     miss[key] += 1

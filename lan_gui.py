@@ -84,6 +84,7 @@ SHUTDOWN_COUNTDOWN_S = 30
 UPDATE_REMIND_S = 14 * 86400            # po tylu dniach bez sprawdzenia kafelek Ustawienia przypomina o aktualizacjach
 UPDATE_MIN_BAT = 60                    # % baterii potrzebny do instalacji bez ładowarki
 WIFI_IDLE_OFF_S = 300                  # tyle bez dotykania na ekranach Wi-Fi i radio gaśnie (bateria 2026-12-20); Wi-Fi wraca samo przy teście/skanie
+WALK_IDLE_OFF_S = 900                  # obchód z Wi-Fi: tyle bez dotykania i kończy się sam (radio nie może chodzić do pustej baterii)
 WIFI_OFF_DELAY_S = 10                  # tyle po wyjściu z trybu Wi-Fi radio jeszcze działa
 BT_OFF_DELAY_S = 10                    # tyle po skanie Bluetooth radio BT jeszcze działa
 # Wyświetlacz pokazuje obraz ok. 3 s po włączeniu (zmierzone 2026-12-15: 5 s wygaszenia → obraz po ok. 8 s).
@@ -2783,12 +2784,14 @@ class PasswordPage(QWidget):
         box.addWidget(self.note)
         box.addStretch()
         lay.addLayout(box, 1)
-        lay.addWidget(Footer("Start: połącz i testuj · Select: wstecz"))
+        self.foot = Footer("Start: połącz i testuj · Select: wstecz")
+        lay.addWidget(self.foot)
 
-    def ask(self, net):
+    def ask(self, net, optional=False):
         self.label.setText(f"Sieć: <b>{html.escape(net['ssid'])}</b> · {net['security']}<br>"
                            f"AP {net['bssid']} · kanał {net['channel']} · {net['signal']} dBm")
-        self.note.setText(self.NOTE)              # po poprzedniej próbie mógł tu zostać błąd
+        self.note.setText(("Bez hasła zostaw puste: tester zmierzy samą siłę sygnału, bez łączenia.\n\n" if optional else "") + self.NOTE)
+        self.foot.findChild(QLabel).setText("Start: dalej · Select: wstecz" if optional else "Start: połącz i testuj · Select: wstecz")
         self.edit.clear()
         self.edit.setEchoMode(QLineEdit.EchoMode.Password)
         self.show_btn.label("Pokaż")
@@ -3404,6 +3407,89 @@ class Bg(QObject):
     done = Signal(object, object)
 
 
+class WalkPage(QWidget):
+    """Obchód z Wi-Fi (prośba Piotra 2026-12-26): na górze sygnał na żywo, pod nim zmierzone miejsca, ostatnie na górze."""
+
+    def __init__(self, app):
+        super().__init__()
+        self.app = app
+        self.setObjectName("page")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        lay.addWidget(TopBar("Obchód z Wi-Fi", on_back=app.stop_walk))
+        head = QVBoxLayout()
+        head.setContentsMargins(12, 8, 12, 4)
+        head.setSpacing(3)
+        self.now, self.note = QLabel(""), QLabel("")
+        self.note.setStyleSheet(f"color:{MUTED}; font-size:13px;")
+        for w in (self.now, self.note):
+            w.setWordWrap(True)
+            w.setTextFormat(Qt.TextFormat.PlainText)              # nazwa sieci i miejsc to tekst
+            head.addWidget(w)
+        lay.addLayout(head)
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        touch_scroll(self.scroll)
+        lay.addWidget(self.scroll, 1)
+        foot, (self.go_btn,) = button_footer("↑↓ przewijanie   Select: zakończ", ("A|Zmierz tutaj", app.ask_place))
+        lay.addWidget(foot)
+        self.reset("", True)
+
+    def reset(self, ssid, connected):
+        self.ssid, self.connected, self.places = ssid, connected, []
+        self.busy, self.when, self.t0, self.path = "", time.strftime("%Y-%m-%d %H:%M:%S"), time.monotonic(), None
+        self.link, self.asked_pin, self.end_at = None, False, 0
+        self.show_state()
+        self.draw()
+
+    def next_name(self):
+        """„piętro 1” po ostatnim „piętro 0” to zgadywanie – podpowiadamy tylko numer, gdy ostatnia nazwa się nim kończy."""
+        if not self.places:
+            return "miejsce 1"
+        m = re.fullmatch(r"(.*?)(\d+)", self.places[-1]["name"])
+        return pomiary.next_number(m, {p["name"].lower() for p in self.places}) if m else f"miejsce {len(self.places) + 1}"
+
+    def show_state(self):
+        col, li = TEXT, self.link
+        if self.busy:
+            txt = f"Mierzę: {self.busy}. Stój w miejscu…"
+        elif not self.connected:
+            txt = "Stań w miejscu do sprawdzenia i naciśnij A"
+        elif li and li.get("signal") is not None:
+            col = sig_color(li["signal"])
+            txt = f"{li['signal']} dBm · {self.app.obchod.radio.signal_quality(li['signal'])[0]}"
+        elif li is None:
+            txt = "Czekam na odczyt sygnału…"
+        else:
+            txt, col = "Brak połączenia z siecią", STATUS_BG["BŁĄD"]
+        self.now.setText(txt)
+        self.now.setStyleSheet(f"font-size:18px; font-weight:700; color:{col};")
+        how = "" if self.connected else " · bez łączenia, sama siła sygnału"
+        first = "" if self.places else "Stań tam, gdzie ma działać Wi-Fi, i naciśnij A. Pomiar trwa ok. 12 s."
+        lock = "PIN nie podany: wynik zapisze się dopiero po jego wpisaniu na końcu." if sejf.locked() else ""
+        self.note.setText("\n".join(x for x in (f"Sieć: {self.ssid}{how}", self.app.obchod.summary(self.places) if self.places else first, lock) if x))
+        self.go_btn.setEnabled(not self.busy)
+
+    def draw(self):
+        body = QWidget()
+        body.setObjectName("page")
+        v = QVBoxLayout(body)
+        v.setContentsMargins(8, 6, 8, 6)
+        v.setSpacing(5)
+        for p in reversed(self.places):
+            row = LiteRow(p["name"], f"{p['signal']} dBm" if p["signal"] is not None else "brak",
+                          " · ".join(x for x in (p["text"], self.app.obchod.where(p), f"{p['rtt']:.0f} ms" if p.get("rtt") is not None else "") if x),
+                          TILE_EDGE[p["status"]])
+            row.setFocusPolicy(Qt.FocusPolicy.NoFocus)            # wiersze tylko do czytania
+            v.addWidget(row)
+        v.addStretch()
+        self.scroll.setWidget(body)
+
+    def walk(self):
+        return {"ssid": self.ssid, "connected": self.connected, "places": self.places}
+
+
 def sig_color(dbm):
     if dbm is None:
         return "#3a4552"
@@ -3459,6 +3545,10 @@ class App(QMainWindow):
         self.watch_page, self.watch_proc, self.watch_stop_at = WatchPage(self), None, 0
         self.mtr_page, self.mtr_proc = MtrPage(self), None
         self.gone_page, self.gone_proc = GonePage(self), None
+        self._obchod, self.walk_busy_live = None, False
+        self.walk_page = WalkPage(self)
+        self.walk_timer = QTimer(self)
+        self.walk_timer.timeout.connect(self.walk_tick)
         self.disc_page, self.disc_proc = DiscPage(self), None
         self.alias = None                          # dodatkowy adres do pingu urządzenia z inną adresacją: {"net", "ip"}
         QProcess.startDetached("sudo", ["-n", "/usr/bin/python3", ADDR, "--alias-clear"])   # pozostałość po awarii
@@ -3469,7 +3559,7 @@ class App(QMainWindow):
         for p in (self.home, self.results_page, self.detail, self.msg, self.wifi_menu,
                   self.list_page, self.pw_page, self.name_page, self.sockets_page, self.ping_page, self.speed_page,
                   self.record_page, self.recordings_page, self.form_page, self.targets_page, self.neighbors_page,
-                  self.tdr_page, self.settings_page, self.disc_page, self.tests_page, self.l2_page, self.watch_page, self.mtr_page, self.gone_page):
+                  self.tdr_page, self.settings_page, self.disc_page, self.tests_page, self.l2_page, self.watch_page, self.mtr_page, self.gone_page, self.walk_page):
             self.stack.addWidget(p)
         self.kind = "lan"
         self.bg = Bg()
@@ -5030,6 +5120,10 @@ class App(QMainWindow):
 
     def open_socket(self, r):
         det = {x["name"]: f"{x['status']} · {x['summary']}" for x in r["results"] if x}
+        if pomiary.is_walk(r):
+            ob, w = self.obchod, r["walk"]
+            det = {"Wynik": ob.summary(w["places"]), "Sposób": "po połączeniu z siecią" if w["connected"] else "sama siła sygnału, bez łączenia",
+                   **{p["name"]: "\n".join(x for x in (p["status"] + " · " + ob.numbers(p), ob.where(p), p["text"]) if x) for p in ob.ranked(w["places"])}}
         for x in r["results"]:
             for t in (x or {}).get("targets") or []:
                 det["– " + t["name"]] = f"{t['status']} · {t['text']}"
@@ -5196,8 +5290,8 @@ class App(QMainWindow):
             self.pdf_rec = {"path": path, "file": os.path.basename(path), "size": os.path.getsize(path)}
             log_event(f"raport PDF: gniazda {socks}, strony {pages}")      # dziennik jest jawny: bez nazwy klienta
             self.back_to_list(i)
-            self.show_overlay(f"Raport gotowy · gniazda: {socks} · strony: {pages}\nY: na pendrive   X: wyślij na GitHub", 8000)
-        self.form_page.ask("Raport PDF", f"Gniazda z dnia <b>{raport_pdf.day_text(day)}</b>: {n}. Inny dzień: wybierz gniazdo z tego dnia.",
+            self.show_overlay(f"Raport gotowy · pomiary: {socks} · strony: {pages}\nY: na pendrive   X: wyślij na GitHub", 8000)
+        self.form_page.ask("Raport PDF", f"Zapisane pomiary z dnia <b>{raport_pdf.day_text(day)}</b>: {n}. Inny dzień: wybierz gniazdo z tego dnia.",
                            [("Klient / obiekt:", conf.get("klient", ""), 60), ("Wykonawca (tester zapamięta):", conf.get("wykonawca", ""), 60)],
                            "Utwórz raport", done, lambda: self.back_to_list(i))
         self.stack.setCurrentWidget(self.form_page)
@@ -5481,7 +5575,10 @@ class App(QMainWindow):
         elif mode == "wifi":
             t = [("Lista sieci Wi-Fi", "Wi-Fi · skan", "sieci w okolicy: kanały, sygnał, zabezpieczenia", self.start_wifi_scan),
                  ("Test wybranej sieci", "lista sieci · Start", "połączenie i 12 testów jak w LAN", self.start_wifi_scan),
-                 ("Izolacja gości", "szczegóły sieci · X", "czy gość z Wi-Fi dostanie się do kamer, komputerów i routera", self.pick_guest),
+                 ("Izolacja gości", "szczegóły sieci · X", "czy gość z Wi-Fi dostanie się do kamer, komputerów i routera",
+                  lambda: self.pick_net("Wybierz sieć gości, Start,\npotem X: Izolacja")),
+                 ("Obchód z Wi-Fi", "szczegóły sieci · Y", "zasięg w nazwanych miejscach budynku, najsłabsze do raportu PDF",
+                  lambda: self.pick_net("Wybierz sieć, Start,\npotem Y: Obchód")),
                  ("Podszyty punkt", "tylko tutaj", "punkty, które nie pasują do reszty swojej sieci, z ostatniego skanu", self.show_suspects)]
             if self.stack.currentWidget() is self.results_page or self.tests_back is self.results_page:
                 t += [("Powtórz test", "kafelki · A", "ten sam test Wi-Fi od nowa", lambda: self.start_test("wifi")),
@@ -6524,10 +6621,10 @@ class App(QMainWindow):
                                       ("B", "Testy", self.open_tests)])
         self.stack.setCurrentWidget(self.list_page)
 
-    def pick_guest(self):
+    def pick_net(self, text):
         if self.last_wifi_scan and self.list_kind == "wifi":
             self.back_to_wifi_list()
-            self.show_overlay("Wybierz sieć gości, Start,\npotem X: Izolacja gości", 3500)
+            self.show_overlay(text, 3500)
         else:
             self.start_wifi_scan()
 
@@ -6553,8 +6650,9 @@ class App(QMainWindow):
                                 {"status": status, "summary": "", "details": det},
                                 back=self.back_to_wifi_list, hint=hint,
                                 header=f"{n['signal']} dBm · kanał {n['channel']} · {n['security']}")
-        if can:
-            self.detail.foot.set_keys([("X", "Izolacja gości", lambda: self.ask_isolation(n))])
+        if n["ssid"]:
+            self.detail.foot.set_keys(([("X", "Izolacja", lambda: self.ask_isolation(n))] if can else [])
+                                      + [("Y", "Obchód", lambda: self.ask_walk(n))])
         self.stack.setCurrentWidget(self.detail)
 
     SUSPECT_NOTE = ("To podejrzenie, nie dowód: tak samo wygląda wzmacniacz albo router innej firmy z tą samą nazwą. "
@@ -6647,20 +6745,152 @@ class App(QMainWindow):
                                 header=f"{r['summary']} · {fmt_dur(r['duration_s'])}")
         self.stack.setCurrentWidget(self.detail)
 
+    # --- obchód z Wi-Fi (2026-12-26)
+    @property
+    def obchod(self):
+        if self._obchod is None:                   # dopiero gdy potrzebny: ciągnie silniki, a aplikacja ma wstawać szybko
+            import obchod
+            self._obchod = obchod
+        return self._obchod
+
+    def ask_walk(self, n):
+        self.pending_net = n
+        self.wifi_connect_chosen("obchod")
+
+    def start_walk(self, connected):
+        n = self.pending_net
+        self.walk_page.reset(n["ssid"], connected)
+        self.stack.setCurrentWidget(self.walk_page)
+        self.walk_page.setFocus()
+        self.active_at = time.monotonic()
+        log_event("obchód Wi-Fi: start" + ("" if connected else " bez łączenia"))      # bez nazwy sieci – dziennik jest jawny
+        self.walk_timer.start(1000)
+        self.walk_tick()
+
+    def walk_tick(self):
+        """Co sekundę: sygnał na żywo; po kwadransie bez dotykania obchód kończy się sam."""
+        wp = self.walk_page
+        if not wp.busy and time.monotonic() - self.active_at > WALK_IDLE_OFF_S:
+            self.finish_walk()
+            return
+        if not wp.connected or wp.busy or self.dark or self.walk_busy_live or self.stack.currentWidget() is not wp:
+            return
+        self.walk_busy_live = True
+
+        def done(r):
+            self.walk_busy_live = False
+            if not wp.busy and self.walk_timer.isActive():
+                wp.link = r if isinstance(r, dict) and r.get("ssid") == wp.ssid else {}
+                wp.show_state()
+        self.run_bg(lambda: self.obchod.live(WIFI_IF), done)
+
+    def ask_place(self):
+        wp = self.walk_page
+        if wp.busy:
+            return
+
+        def back():
+            self.stack.setCurrentWidget(wp)
+            wp.setFocus()
+
+        def done(name):
+            if not name:
+                self.show_overlay("Wpisz nazwę miejsca,\nnp. „salon”", 2000)
+                return
+            back()
+            if wp.connected:
+                self.measure_place(name)
+            else:                                      # radio mogło zgasnąć po bezczynności
+                self.when_wifi_ready(False, lambda: self.measure_place(name))
+        self.form_page.ask("Nowe miejsce", "Pomiar zacznie się od razu, więc stań już w tym miejscu. "
+                           "Ta sama nazwa drugi raz zastępuje poprzedni pomiar.", [("Nazwa miejsca:", wp.next_name(), 40)], "Zmierz", done, back)
+        self.stack.setCurrentWidget(self.form_page)
+        self.form_page.focus()
+        self.form_page.rows[0][1].selectAll()          # pisanie od razu zastępuje podpowiedź
+
+    def measure_place(self, name):
+        wp = self.walk_page
+        if wp.busy or not self.walk_timer.isActive():
+            return
+        wp.busy = name
+        wp.show_state()
+
+        def done(r):
+            wp.busy = ""
+            self.active_at = time.monotonic()
+            if isinstance(r, Exception):
+                log_event(f"obchód Wi-Fi: błąd pomiaru ({type(r).__name__})")
+                self.show_overlay("Pomiar się nie udał\nspróbuj jeszcze raz", 3000, danger=True)
+            elif r.get("scan_failed"):
+                self.show_overlay("Skan się nie udał\nspróbuj jeszcze raz", 3000, danger=True)
+            else:
+                wp.places = [p for p in wp.places if p["name"].lower() != name.lower()] + [{"name": name, **r}]
+                self.obchod.review(wp.places, wp.connected)
+                self.save_walk()
+                self.screen_on()                       # ktoś stoi i czeka na wynik
+            wp.show_state()
+            wp.draw()
+        self.run_bg(lambda: self.obchod.measure(WIFI_IF, wp.ssid, wp.connected), done)
+
+    def save_walk(self):
+        """Po każdym miejscu – wyczerpana bateria nie zabierze obchodu. False = niezapisane."""
+        wp = self.walk_page
+        if not wp.places or sejf.locked():
+            return not wp.places
+        try:
+            pomiary.save_walk(f"Wi-Fi {wp.ssid}", wp.when, round(time.monotonic() - wp.t0), wp.walk(), os.path.exists(CLOCK_OK))
+            return True
+        except OSError as e:
+            self.show_overlay(f"Nie udało się zapisać\n{e.strerror}", 4000, danger=True)
+            return False
+
+    def stop_walk(self):
+        """Select: pierwszy raz ostrzega, drugi kończy (przypadkowy gest w trakcie chodzenia nie może przerwać obchodu)."""
+        wp = self.walk_page
+        if wp.busy:
+            self.show_overlay("Poczekaj na koniec pomiaru", 1500)
+            return
+        if wp.places and time.monotonic() > wp.end_at:
+            wp.end_at = time.monotonic() + 4
+            self.show_overlay("Select jeszcze raz:\nzakończ obchód", 2500)
+            return
+        if wp.places and sejf.locked() and not wp.asked_pin:
+            wp.asked_pin = True                        # rezygnacja z PIN-u wraca tutaj; następne wyjście jest już bez zapisu
+            wp.end_at = 0
+            self.ask_pin(self.finish_walk)
+            return
+        self.finish_walk()
+
+    def finish_walk(self):
+        wp = self.walk_page
+        self.walk_timer.stop()
+        saved = self.save_walk()
+        self.end_wifi_session()
+        log_event(f"obchód Wi-Fi: koniec, miejsc {len(wp.places)}")
+        if self.stack.currentWidget() in (wp, self.form_page):
+            self.back_to_wifi_list()
+        if wp.places:
+            self.show_overlay((f"Obchód zapisany w Gniazdach\nmiejsc: {len(wp.places)}" if saved else "Obchód niezapisany"), 4000, danger=not saved)
+
     # --- łączenie z wybraną siecią
     def wifi_connect_chosen(self, then="test"):
         n = self.pending_net
         if not n:
             return
         self.wifi_then = then
-        if n["security"].startswith("otwarta") or n["security"].startswith("OWE"):
+        if then == "obchod" and n["security"].startswith("WPA2/3-Enterprise"):      # tester się nie zaloguje, sygnał zmierzy
+            self.start_walk(False)
+        elif n["security"].startswith("otwarta") or n["security"].startswith("OWE"):
             self.wifi_do_connect(n, "")
         else:
-            self.pw_page.ask(n)
+            self.pw_page.ask(n, optional=then == "obchod")
             self.stack.setCurrentWidget(self.pw_page)
 
     def wifi_password_entered(self):
         pw = self.pw_page.edit.text()
+        if not pw and self.wifi_then == "obchod":
+            self.start_walk(False)
+            return
         wep = self.pending_net["security"].startswith("WEP")
         if wep and len(pw) not in (5, 10, 13, 26):
             self.pw_page.note.setText("Klucz WEP ma 5 lub 13 znaków albo 10 lub 26 cyfr szesnastkowych.")
@@ -6678,7 +6908,8 @@ class App(QMainWindow):
         self.wifi_connecting = True
         self.show_overlay(f"Łączę z „{n['ssid']}”…\nna czas testu tester rozłączy bieżące Wi-Fi", 0)
         log_event("Wi-Fi: łączę z wybraną siecią")
-        self.run_bg(lambda: nm_connect(n, pw), self.wifi_connected)
+        walk = self.wifi_then == "obchod"
+        self.run_bg(lambda: nm_connect(n, pw, roam=walk), self.wifi_connected)
 
     def wifi_connected(self, res):
         self.wifi_connecting = False
@@ -6695,7 +6926,7 @@ class App(QMainWindow):
         self.last_connect_s = res["connect_s"]
         self.wifi_session = res
         log_event(f"Wi-Fi: połączono w {res['connect_s']:.1f} s")
-        QTimer.singleShot(1500, self.start_isolation if self.wifi_then == "izolacja" else lambda: self.start_test("wifi"))   # chwila na DHCP/trasy
+        QTimer.singleShot(1500, {"izolacja": self.start_isolation, "obchod": lambda: self.start_walk(True)}.get(self.wifi_then, lambda: self.start_test("wifi")))   # chwila na DHCP/trasy
 
     def restore_wifi(self, sess):
         prev = sess.get("prev")
@@ -7065,6 +7296,15 @@ class App(QMainWindow):
             else:
                 return False
             return True
+        if cur is self.walk_page:
+            if k in (Qt.Key.Key_Escape, Qt.Key.Key_Backspace, Qt.Key.Key_Left):
+                self.stop_walk()
+            elif k in (Qt.Key.Key_Down, Qt.Key.Key_Up):
+                sb = self.walk_page.scroll.verticalScrollBar()
+                sb.setValue(sb.value() + (40 if k == Qt.Key.Key_Down else -40))
+            else:
+                return False
+            return True
         if cur is self.watch_page:
             if k in (Qt.Key.Key_Escape, Qt.Key.Key_Backspace, Qt.Key.Key_Left):
                 self.stop_watch()
@@ -7188,14 +7428,16 @@ def nm_active_wifi():
     return None if name in ("", "--", TMP_CON) else name
 
 
-def nm_connect(n, pw):
-    """Tymczasowy profil przypięty do wybranego AP (BSSID). Zwraca czas połączenia."""
+def nm_connect(n, pw, roam=False):
+    """Tymczasowy profil przypięty do wybranego AP (BSSID). Zwraca czas połączenia.
+    roam (obchód): bez przypięcia, żeby tester przechodził między punktami, i z powrotem po zerwaniu w miejscu bez zasięgu."""
     prev = nm_active_wifi()
     _nm("connection", "delete", TMP_CON, timeout=10)
     # save no: profil (z hasłem) tylko w pamięci, nie na karcie – po zaniku prądu nic po nim nie zostaje
     args = ["connection", "add", "save", "no", "type", "wifi", "ifname", WIFI_IF, "con-name", TMP_CON,
-            "ssid", n["ssid"], "802-11-wireless.bssid", n["bssid"],
-            "connection.autoconnect", "no", "ipv4.may-fail", "no", "ipv6.method", "auto", "ipv6.may-fail", "yes"]
+            "ssid", n["ssid"], *(("connection.autoconnect", "yes", "connection.autoconnect-priority", "100", "connection.autoconnect-retries", "0")
+                                 if roam else ("802-11-wireless.bssid", n["bssid"], "connection.autoconnect", "no")),
+            "ipv4.may-fail", "no", "ipv6.method", "auto", "ipv6.may-fail", "yes"]
     sec = n["security"]
     if sec.startswith("WPA3"):
         args += ["wifi-sec.key-mgmt", "sae", "wifi-sec.psk", pw]
