@@ -6095,7 +6095,7 @@ class App(QMainWindow):
                 nets, n = m.get("nets") or {x["addr"].rsplit(".", 1)[0] + ".0/24": 1 for x in rows if not x.get("v6")}, len(rows)
                 n6 = sum(1 for x in rows if x.get("v6"))
                 if nets:
-                    txt = f"Inna adresacja: {len(nets)} {'sieć' if len(nets) == 1 else 'sieci'}, {n} urz.\nsą na liście na dole"
+                    txt = f"Inna adresacja: {len(nets)} {'sieć' if len(nets) == 1 else 'sieci'}, {n} urz.\nsą na liście Sąsiedzi, fioletowe"
                 elif n6:
                     txt = f"Innej adresacji nie znaleziono\n{n6} urz. odpowiada tylko po IPv6\n– na dole listy, Start = ping IPv6"
                 else:

@@ -353,9 +353,15 @@ Pełny opis: `docs/przystawka/specyfikacja.md` i `docs/przystawka/projekt-elektr
 - **Karta sieciowa USB (RTL8153, `r8152`)** – sprawdzona 2026-12-25 na laptopie (karta w `ip netns` jako eth0, silnik bez zmian), pod kątem testera na innym
   komputerze: 12 testów OK w 13 s, liczniki, autonegocjacja, VLAN (`tcpdump` widzi tagi mimo rx-vlan-offload), test w VLAN-ach, inna adresacja, „Co zniknęło?”,
   czuwanie. Ping do bramy ok. 0,4 ms dłuższy niż na karcie wbudowanej. **Nie usypiać PHY (BMCR 0x0800)**: przy trwającym nadawaniu karta się zawiesza (błędy USB,
-  „No such device”; 2 z 2 prób przy stałym ruchu), tak robią `blink` i `cable_probe`. Samo ponowne uzgodnienie (BMCR 0x1200) przy tym samym ruchu: 16 z 16 bez błędu, dioda
-  też gaśnie. Do zmiany dopiero, gdy będzie wersja na taką kartę. `--tdr` pisze w rejestry Broadcoma – na Realteku nie uruchamiać (nie próbowane).
+  „No such device”). Dlatego `Mii.sleep()` na układzie Realteka (`maker`, rejestr 2 = 0x001C) nic nie robi – link gasi samo ponowne uzgodnienie (0x1200);
+  na Broadcomie Raspberry Pi bez zmian. `tdr` odmawia na innym układzie niż Broadcom. Sprawdzone 2026-12-26 na karcie przy stałym nadawaniu (mruganie 34 s,
+  3 × `cable_probe`, 0 błędów) i w aplikacji (`testy/test_karta_usb.py` bez sprzętu). Na Raspberry Pi sprawdzone tylko udawanymi rejestrami.
   Przejściówka łączyła się tylko jako USB 2.0: 360 / 326 Mb/s, przy pobieraniu karta gubiła ramki; pełny 1 Gb/s wymaga USB 3.0.
+- **Maszyna wirtualna z kartą USB** (próba 2026-12-26 na laptopie, QEMU/KVM, Debian 13, przekazana RTL8153 jako USB 2.0; pliki w `~/maszyny/lantester-vm`,
+  poza repo): 12 testów OK, VLAN, inna adresacja, „Co zniknęło?”, mruganie, `cable_probe` działają. Ping do bramy ok. 2,1 ms (na samym laptopie 1,2), wysyłanie
+  ok. 270 Mb/s, **pobieranie tylko ok. 105–120 Mb/s** (powyżej karta gubi ramki). Czuwanie samo bez fałszywych przerw, ale razem z szukaniem innych adresacji
+  pokazało przerwy bramy 3 s, których bez maszyny nie było. Nazwa eth0 przez plik `.link`, stały profil NetworkManagera z `autoconnect-retries 0`,
+  pakiet `firmware-realtek`. VirtualBox / VMware na Windowsie i USB 3.0 niesprawdzone.
 - **TDR**: narzędzie uLAN-Cable-Tester (github gali-master) przez MDIO, na testerze w `~/uLAN-Cable-Tester` (poza repo); `ULAN_PHY_ADDR=1`,
   kalibracja 93,8 jedn./m (z 97,4 z uLAN aplikacja pokazała 7,8 m na kablu 8,1 m – poprawione 2026-12-16). Pomiar resetuje PHY i zostawia ogłaszanie tylko 10 Mb/s – po nim `ethtool -s eth0 autoneg on advertise 0x03f`.
   Kabel 8,1 m (2026-12-16): koniec wolny → 4 pary OPEN, 738 / 820 jedn. = 7,6 / 8,4 m (krok ok. 0,84 m, czyli ±0,5 m; kalibracja dobra),

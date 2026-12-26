@@ -288,6 +288,9 @@ BLINK_MAX_S, BLINK_OFF_S = 120, 0.1
 BLINK_PATTERN = ((100, 0.8), (100, 0.8), (100, 0.8), (1000, 2.5))
 
 
+PHY_BROADCOM, PHY_REALTEK = 0x600D, 0x001C
+
+
 class Mii:
     """Odczyt / zapis rejestrów układu PHY: mii(rejestr) albo mii(rejestr, wartość). Wymaga roota."""
 
@@ -296,6 +299,7 @@ class Mii:
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.phy = 0
         self.phy = self._io(0x8947, 0)[0]                      # SIOCGMIIPHY
+        self.maker = self(2)                                   # początek numeru układu: 0x600D Broadcom (Pi), 0x001C Realtek
 
     def _io(self, cmd, reg, val=0):
         req = struct.pack("16s4H", self.name, self.phy, reg, val, 0) + b"\0" * 8
@@ -303,6 +307,12 @@ class Mii:
 
     def __call__(self, reg, val=None):
         return self._io(0x8948 if val is None else 0x8949, reg, val or 0)[3]
+
+    def sleep(self):
+        """Uśpienie układu – link znika od razu. Karta USB Realtek (RTL8153) uśpiona w trakcie nadawania zawiesza się
+        razem ze złączem USB (2026-12-25), więc tam nic nie robimy: link gasi samo ponowne uzgodnienie (0x1200)."""
+        if self.maker != PHY_REALTEK:
+            self(0, 0x0800)
 
     def shadow(self, sel, val=None):
         """Rejestr „cień” 0x1C układu Broadcom (np. 0x0A = automatyczne uśpienie, 0x05 = SCR3): 10 bitów danych."""
@@ -395,6 +405,9 @@ def tdr(ifname, emit, rounds=TDR_ROUNDS):
     got, keep = [], {}
     try:
         mii = Mii(ifname)
+        if mii.maker != PHY_BROADCOM:                          # rejestry pomiaru są tylko w układzie Raspberry Pi
+            emit({"type": "tdr_done", "error": "ta karta sieciowa nie umie mierzyć kabla – umie to tylko karta wbudowana w Raspberry Pi"})
+            return
         keep = {sel: mii.shadow(sel) for sel in APD_SHADOWS}
         for n in range(rounds):
             got.append(tdr_round(mii))
@@ -453,7 +466,7 @@ def cable_probe(ctx, event):
     seen, mii = False, None
     try:
         mii = Mii(ifname)
-        mii(0, 0x0800)
+        mii.sleep()
         time.sleep(0.3)
         mii(9, 0x0300)
         mii(0, 0x1200)
@@ -468,7 +481,7 @@ def cable_probe(ctx, event):
                 break
             time.sleep(0.02)
         if seen:                                               # nie czekaj na kolejne próby 1 Gb/s
-            mii(0, 0x0800)
+            mii.sleep()
             time.sleep(0.1)
             mii(9, 0)
             mii(0, 0x1200)
@@ -550,7 +563,7 @@ def blink(ifname, emit):
                     continue
                 n += 1
                 emit({"type": "blink", "on": False, "count": n, "speed": speed, "gigabit": gigabit})
-                mii(0, 0x0800)                                 # PHY uśpiony: dioda gaśnie od razu
+                mii.sleep()                                    # PHY uśpiony: dioda gaśnie od razu
                 stop = stopped(BLINK_OFF_S)
                 mii(9, 0x0300 if speed == 1000 else 0)         # co oferujemy: z 1 Gb/s albo bez
                 mii(0, 0x1200)                                 # autonegocjacja od nowa
