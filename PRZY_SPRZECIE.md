@@ -130,3 +130,4 @@ Sam restart sprawdzony: logowanie i wznowienie obu rozmów w ok. 40 s. Zostaje p
 - [ ] To samo dla koncentratora Baseus.
 - [ ] Na testerze po aktualizacji: X „Mrugaj” i pomiar kabla („Kabel (TDR)”) mają działać jak dotąd (zmieniony wspólny kod, 2026-12-26).
 - [ ] Na docelowym laptopie z Windowsem: maszyna wirtualna z kartą wpiętą wprost w USB-C – 12 testów i prędkość (w próbie na Linuksie pobieranie tylko ok. 120 Mb/s).
+- [ ] Na testerze po aktualizacji: czuwanie zostawione na co najmniej godzinę (Brama, X) – urządzenia Wi-Fi nie powinny seryjnie „znikać” i „wracać” (poprawka 2026-12-26).

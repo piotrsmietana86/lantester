@@ -26,6 +26,7 @@ import lan_autotest as lan         # noqa: E402
 IF = "eth0"
 MAX_S = 24 * 3600
 SCAN_S, DHCP_S, STATUS_S = 120, 600, 10
+PATIENT = 5                        # tyle pytań do urządzeń, które milczą w szybkim skanie (Wi-Fi w uśpieniu)
 GONE_SCANS = 2                     # tyle skanów z rzędu bez urządzenia = zniknęło (ok. 4 min)
 OUTAGE_S = 2                       # przerwa = tyle sekund z rzędu bez odpowiedzi (jak w długim pingu)
 STORM, STORM_S = lan.STORM_WARN, 3
@@ -182,11 +183,23 @@ class Watch:
             for x in new:
                 self.event("UWAGA", "dhcp", f"nowy serwer DHCP: {x['server']} ({x.get('vendor') or x['mac']})", ip=x["server"], mac=x["mac"])
 
-    def arp_scan(self, first):
-        rc, out = lan.run(["arp-scan", "-I", self.ifname, "--localnet", "-x"], timeout=60)
+    def ask(self, *what):
+        """Pytanie ARP; zwraca (czy się udało, wiersze [adres, MAC])."""
+        rc, out = lan.run(["arp-scan", "-I", self.ifname, "-x", *what], timeout=60)
         rows = [ln.split("\t") for ln in out.splitlines() if ln[:1].isdigit() and "\t" in ln]
-        if rc != 0 and not rows:
+        return rc == 0 or bool(rows), rows
+
+    def arp_scan(self, first):
+        # pierwszy skan cierpliwy (ok. 7 s), żeby przysypiające urządzenia Wi-Fi nie wyszły potem na „nowe”
+        ok, rows = self.ask(f"--retry={PATIENT}", "--localnet") if first else self.ask("--localnet")
+        if not ok:
             return
+        if not first:                     # kto nie zdążył odpowiedzieć, dostaje dłuższe pytanie – dopiero cisza liczy się jako brak
+            heard = {r[1].lower() for r in rows if len(r) > 1}
+            quiet = sorted({ip for mac, ips in self.devices.items() if mac not in heard and mac not in self.gone
+                            and not int(mac[1], 16) & 2 for ip in ips})
+            if quiet:
+                rows += self.ask(f"--retry={PATIENT}", *quiet)[1]
         seen, by_ip = {}, {}
         for r in rows:
             if len(r) < 2:
